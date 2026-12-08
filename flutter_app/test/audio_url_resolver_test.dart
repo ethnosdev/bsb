@@ -1,30 +1,43 @@
 import 'package:bsb/infrastructure/audio/audio_url_resolver.dart';
+import 'package:database_builder/database_builder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('AudioUrlResolver', () {
     const resolver = AudioUrlResolver();
 
-    test('generates expected OpenBible Souer stream URLs', () {
+    test('generates expected Barry Hays audio URLs', () {
       expect(
         resolver.getChapterUrl(1, 1),
-        'https://bsb.ethnos.dev/audio/souer/BSB_01_Gen_001.mp3',
+        'https://bsb.ethnos.dev/audio/hays/BSB_01_Gen_001.mp3',
       );
       expect(
         resolver.getChapterUrl(1, 50),
-        'https://bsb.ethnos.dev/audio/souer/BSB_01_Gen_050.mp3',
+        'https://bsb.ethnos.dev/audio/hays/BSB_01_Gen_050.mp3',
       );
       expect(
         resolver.getChapterUrl(19, 119),
-        'https://bsb.ethnos.dev/audio/souer/BSB_19_Psa_119.mp3',
+        'https://bsb.ethnos.dev/audio/hays/BSB_19_Psa_119.mp3',
       );
       expect(
         resolver.getChapterUrl(56, 1),
-        'https://bsb.ethnos.dev/audio/souer/BSB_56_Tts_001.mp3',
+        'https://bsb.ethnos.dev/audio/hays/BSB_56_Tts_001.mp3',
       );
       expect(
         resolver.getChapterUrl(66, 22),
-        'https://bsb.ethnos.dev/audio/souer/BSB_66_Rev_022.mp3',
+        'https://bsb.ethnos.dev/audio/hays/BSB_66_Rev_022.mp3',
+      );
+    });
+
+    test('generates canonical filenames and shares bookIdToAudioPrefix', () {
+      expect(bookIdToAudioPrefix.length, 66);
+      expect(bookIdToAudioPrefix[56], 'BSB_56_Tts');
+      expect(resolver.getChapterFileName(1, 1), 'BSB_01_Gen_001.mp3');
+      expect(resolver.getChapterFileName(19, 119), 'BSB_19_Psa_119.mp3');
+      expect(resolver.getChapterFileName(56, 3), 'BSB_56_Tts_003.mp3');
+      expect(
+        () => resolver.getChapterFileName(99, 1),
+        throwsArgumentError,
       );
     });
 
@@ -45,36 +58,20 @@ void main() {
     });
 
     test('calculates next chapter correctly within book and across books', () {
-      // Within same book
       expect(resolver.getNextChapter(1, 1), (1, 2));
       expect(resolver.getNextChapter(1, 49), (1, 50));
-
-      // Across book boundary
-      expect(resolver.getNextChapter(1, 50), (2, 1)); // Genesis 50 -> Exodus 1
-      expect(resolver.getNextChapter(39, 4), (40, 1)); // Malachi 4 -> Matthew 1
-
-      // End of Bible
+      expect(resolver.getNextChapter(1, 50), (2, 1));
+      expect(resolver.getNextChapter(39, 4), (40, 1));
       expect(resolver.getNextChapter(66, 22), isNull);
     });
 
     test(
       'calculates previous chapter correctly within book and across books',
       () {
-        // Start of Bible
         expect(resolver.getPreviousChapter(1, 1), isNull);
-
-        // Within same book
         expect(resolver.getPreviousChapter(1, 2), (1, 1));
-
-        // Across book boundary
-        expect(resolver.getPreviousChapter(2, 1), (
-          1,
-          50,
-        )); // Exodus 1 -> Genesis 50
-        expect(resolver.getPreviousChapter(40, 1), (
-          39,
-          4,
-        )); // Matthew 1 -> Malachi 4
+        expect(resolver.getPreviousChapter(2, 1), (1, 50));
+        expect(resolver.getPreviousChapter(40, 1), (39, 4));
       },
     );
   });

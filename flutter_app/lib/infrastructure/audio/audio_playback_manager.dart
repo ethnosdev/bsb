@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/bsb_audio_handler.dart';
 import 'package:bsb/infrastructure/audio/verse_timings.dart';
@@ -22,11 +23,16 @@ class PositionData {
 class AudioPlaybackManager {
   final BsbAudioHandler audioHandler;
   final UserSettings? userSettings;
+  final AudioDownloadService? _downloadService;
+
+  AudioDownloadService? get downloadService => _downloadService;
 
   final ValueNotifier<bool> isPlayerVisible = ValueNotifier<bool>(false);
   final ValueNotifier<String?> playbackErrorNotifier = ValueNotifier<String?>(
     null,
   );
+  final ValueNotifier<ChapterDownloadProgress?> downloadProgressNotifier =
+      ValueNotifier<ChapterDownloadProgress?>(null);
   final ValueNotifier<double> speedNotifier;
   final ValueNotifier<bool> pauseBetweenVersesEnabledNotifier;
   final ValueNotifier<int> pauseBetweenVersesSecondsNotifier;
@@ -48,11 +54,14 @@ class AudioPlaybackManager {
   StreamSubscription<Duration>? _positionSaveSub;
   StreamSubscription<int?>? _verseSub;
   StreamSubscription<VersePauseState>? _versePauseSub;
+  StreamSubscription<ChapterDownloadProgress?>? _downloadProgressSub;
 
   int? _lastNotifiedBookId;
   int? _lastNotifiedChapter;
+  Future<bool>? _pendingConfirmation;
 
   void Function(int bookId, int chapter)? onChapterChanged;
+  Future<bool> Function()? confirmFirstDownload;
 
   ChapterTimings? get currentTimings => audioHandler.currentTimings;
 
@@ -72,10 +81,18 @@ class AudioPlaybackManager {
     return null;
   }
 
-  AudioPlaybackManager({required this.audioHandler, this.userSettings})
-    : speedNotifier = ValueNotifier<double>(
-        _resolveInitialSettings(userSettings)?.audioSpeed ?? 1.0,
-      ),
+  AudioPlaybackManager({
+    required this.audioHandler,
+    this.userSettings,
+    AudioDownloadService? downloadService,
+  }) : _downloadService =
+           downloadService ??
+           (getIt.isRegistered<AudioDownloadService>()
+               ? getIt<AudioDownloadService>()
+               : null),
+       speedNotifier = ValueNotifier<double>(
+         _resolveInitialSettings(userSettings)?.audioSpeed ?? 1.0,
+       ),
       pauseBetweenVersesEnabledNotifier = ValueNotifier<bool>(
         _resolveInitialSettings(userSettings)?.audioPauseBetweenVersesEnabled ??
             false,
@@ -120,6 +137,18 @@ class AudioPlaybackManager {
       }
       _clearPlayerUiState();
     };
+    audioHandler.onAutoAdvanceError = (error) {
+      final msg = formatAudioError(error);
+      if (msg != null) {
+        playbackErrorNotifier.value = msg;
+      }
+    };
+
+    _downloadService?.onBeforeDelete = (scope) async {
+      if (audioHandler.isScopeActive(scope)) {
+        await closePlayer();
+      }
+    };
 
     _mediaItemSub = audioHandler.mediaItem.listen((item) {
       if (item == null) return;
@@ -145,6 +174,12 @@ class AudioPlaybackManager {
       versePauseStateNotifier.value = pauseState;
     });
 
+    _downloadProgressSub = audioHandler.downloadProgressStream.listen((
+      progress,
+    ) {
+      downloadProgressNotifier.value = progress;
+    });
+
     _positionSaveSub = audioHandler.player.positionStream
         .throttleTime(const Duration(seconds: 5))
         .listen((pos) {
@@ -153,12 +188,67 @@ class AudioPlaybackManager {
   }
 
   void _saveCurrentState([Duration? pos]) {
+    if (!audioHandler.hasLoadedSource) return;
     final settings = _effectiveSettings;
     final bookId = audioHandler.currentBookId;
     final chap = audioHandler.currentChapter;
     if (settings != null && bookId != null && chap != null) {
       final currentPos = pos ?? audioHandler.player.position;
       settings.saveLastAudioState(bookId, chap, currentPos.inMilliseconds);
+    }
+  }
+
+  static String? formatAudioError(Object error) {
+    if (error is AudioDownloadException) {
+      switch (error.kind) {
+        case AudioDownloadErrorKind.cancelled:
+          return null;
+        case AudioDownloadErrorKind.offline:
+        case AudioDownloadErrorKind.timeout:
+          return 'Unable to download audio. Check your internet connection (downloaded chapters still play offline).';
+        case AudioDownloadErrorKind.insufficientStorage:
+          return 'Not enough storage space to download audio. Free up space or delete chapters in Settings -> Audio Downloads.';
+        case AudioDownloadErrorKind.serverError:
+        case AudioDownloadErrorKind.corruptResponse:
+          return 'Unable to download audio. Please try again.';
+      }
+    }
+    return 'Unable to download audio. Please try again.';
+  }
+
+  void _handlePlaybackError(Object error) {
+    if (error is AudioDownloadException &&
+        error.kind == AudioDownloadErrorKind.cancelled) {
+      return;
+    }
+    if (!audioHandler.hasLoadedSource) {
+      _clearPlayerUiState();
+    }
+    playbackErrorNotifier.value = formatAudioError(error);
+  }
+
+  Future<bool> _ensureFirstDownloadConfirmed(int bookId, int chapter) async {
+    final service = _downloadService;
+    if (service == null) return true;
+    final settings = _effectiveSettings;
+    if (settings != null && settings.hasSeenAudioDownloadNotice) return true;
+    if (await service.isDownloaded(bookId, chapter)) return true;
+    if (_pendingConfirmation != null) return false;
+
+    final future = () async {
+      final confirmed =
+          await (confirmFirstDownload?.call() ?? Future<bool>.value(true));
+      if (confirmed) {
+        await settings?.setHasSeenAudioDownloadNotice(true);
+      }
+      return confirmed;
+    }();
+
+    _pendingConfirmation = future;
+    try {
+      return await future;
+    } finally {
+      _pendingConfirmation = null;
     }
   }
 
@@ -204,17 +294,23 @@ class AudioPlaybackManager {
 
   /// Starts or resumes playing the given chapter and ensures player bar is visible.
   Future<void> playOrToggleChapter(int bookId, int chapter) async {
+    final currentBook = audioHandler.currentBookId;
+    final currentChap = audioHandler.currentChapter;
+    final isSameLoadedChapter =
+        audioHandler.hasLoadedSource &&
+        currentBook == bookId &&
+        currentChap == chapter;
+
+    if (!isSameLoadedChapter) {
+      if (!await _ensureFirstDownloadConfirmed(bookId, chapter)) return;
+    }
+
     _bindActiveTabIfAvailable();
     isPlayerVisible.value = true;
     playbackErrorNotifier.value = null;
 
-    final currentBook = audioHandler.currentBookId;
-    final currentChap = audioHandler.currentChapter;
-
     try {
-      if (audioHandler.hasLoadedSource &&
-          currentBook == bookId &&
-          currentChap == chapter &&
+      if (isSameLoadedChapter &&
           playContextNotifier.value == AudioPlayContext.chapter) {
         if (audioHandler.player.playing || audioHandler.isInVersePause) {
           return;
@@ -228,9 +324,7 @@ class AudioPlaybackManager {
       // the saved chapter-level Repeat preference.
       _resetToChapterContext();
 
-      if (audioHandler.hasLoadedSource &&
-          currentBook == bookId &&
-          currentChap == chapter) {
+      if (isSameLoadedChapter) {
         await audioHandler.playChapter(bookId, chapter);
         return;
       }
@@ -253,27 +347,27 @@ class AudioPlaybackManager {
         initialPosition: resumePos,
       );
     } catch (e) {
-      if (!audioHandler.hasLoadedSource) {
-        _clearPlayerUiState();
-      }
-      playbackErrorNotifier.value =
-          'Unable to play audio. Check internet connection.';
+      _handlePlaybackError(e);
     }
   }
 
   /// Starts playback from [verse] in [bookId] and [chapter].
   Future<void> playFromVerse(int bookId, int chapter, int verse) async {
+    final isSameLoadedChapter =
+        audioHandler.hasLoadedSource &&
+        audioHandler.currentBookId == bookId &&
+        audioHandler.currentChapter == chapter;
+    if (!isSameLoadedChapter) {
+      if (!await _ensureFirstDownloadConfirmed(bookId, chapter)) return;
+    }
+
     _bindActiveTabIfAvailable();
     isPlayerVisible.value = true;
     playbackErrorNotifier.value = null;
     try {
       await audioHandler.playFromVerse(bookId, chapter, verse);
     } catch (e) {
-      if (!audioHandler.hasLoadedSource) {
-        _clearPlayerUiState();
-      }
-      playbackErrorNotifier.value =
-          'Unable to play audio. Check internet connection.';
+      _handlePlaybackError(e);
     }
   }
 
@@ -298,17 +392,28 @@ class AudioPlaybackManager {
         targetVerse: targetVerse,
       );
     } catch (e) {
-      if (!audioHandler.hasLoadedSource) {
-        _clearPlayerUiState();
-      }
-      playbackErrorNotifier.value =
-          'Unable to play audio. Check internet connection.';
+      _handlePlaybackError(e);
     }
   }
 
   Future<void> play() async {
+    if (!audioHandler.hasLoadedSource &&
+        audioHandler.currentBookId != null &&
+        audioHandler.currentChapter != null) {
+      if (!await _ensureFirstDownloadConfirmed(
+        audioHandler.currentBookId!,
+        audioHandler.currentChapter!,
+      )) {
+        return;
+      }
+    }
     isPlayerVisible.value = true;
-    await audioHandler.play();
+    playbackErrorNotifier.value = null;
+    try {
+      await audioHandler.play();
+    } catch (e) {
+      _handlePlaybackError(e);
+    }
   }
 
   Future<void> pause() async {
@@ -321,11 +426,19 @@ class AudioPlaybackManager {
   }
 
   Future<void> skipToNextVerse() async {
-    await audioHandler.skipToNextVerse();
+    try {
+      await audioHandler.skipToNextVerse();
+    } catch (e) {
+      _handlePlaybackError(e);
+    }
   }
 
   Future<void> skipToPreviousVerse() async {
-    await audioHandler.skipToPreviousVerse();
+    try {
+      await audioHandler.skipToPreviousVerse();
+    } catch (e) {
+      _handlePlaybackError(e);
+    }
   }
 
   bool hasNextVerse(Duration position) => audioHandler.hasNextVerse(position);
@@ -378,19 +491,30 @@ class AudioPlaybackManager {
     if (context == AudioPlayContext.range) {
       final range = activeRangeNotifier.value;
       if (range == null) return;
+      final needsJump = !_isCurrentlyWithinPassage(range);
+      if (needsJump) {
+        final isSameLoadedChapter =
+            audioHandler.hasLoadedSource &&
+            audioHandler.currentBookId == range.bookId &&
+            audioHandler.currentChapter == range.chapter;
+        if (!isSameLoadedChapter) {
+          if (!await _ensureFirstDownloadConfirmed(
+            range.bookId,
+            range.chapter,
+          )) {
+            return;
+          }
+        }
+      }
       audioHandler.activeRange = range;
       audioHandler.setPlayContext(AudioPlayContext.range);
-      if (!_isCurrentlyWithinPassage(range)) {
+      if (needsJump) {
         isPlayerVisible.value = true;
         playbackErrorNotifier.value = null;
         try {
           await audioHandler.playPassageStart(range);
         } catch (e) {
-          if (!audioHandler.hasLoadedSource) {
-            _clearPlayerUiState();
-          }
-          playbackErrorNotifier.value =
-              'Unable to play audio. Check internet connection.';
+          _handlePlaybackError(e);
         }
       }
       return;
@@ -445,6 +569,19 @@ class AudioPlaybackManager {
   /// - 2+ verses (or multi-chapter) -> Context = Range, Repeat = Stop
   /// - Whole single chapter -> Context = Chapter, Repeat = Stop
   Future<void> playSelection(Reference reference) async {
+    final isSameLoadedChapter =
+        audioHandler.hasLoadedSource &&
+        audioHandler.currentBookId == reference.bookId &&
+        audioHandler.currentChapter == reference.chapter;
+    if (!isSameLoadedChapter) {
+      if (!await _ensureFirstDownloadConfirmed(
+        reference.bookId,
+        reference.chapter,
+      )) {
+        return;
+      }
+    }
+
     final verse = reference.verse;
     final endChapter = reference.endChapter;
     final endVerse = reference.endVerse;
@@ -493,21 +630,21 @@ class AudioPlaybackManager {
         );
       }
     } catch (e) {
-      if (!audioHandler.hasLoadedSource) {
-        _clearPlayerUiState();
-      }
-      playbackErrorNotifier.value =
-          'Unable to play audio. Check internet connection.';
+      _handlePlaybackError(e);
     }
   }
 
   void dispose() {
+    _downloadService?.onBeforeDelete = null;
+    audioHandler.onAutoAdvanceError = null;
     _mediaItemSub?.cancel();
     _positionSaveSub?.cancel();
     _verseSub?.cancel();
     _versePauseSub?.cancel();
+    _downloadProgressSub?.cancel();
     isPlayerVisible.dispose();
     playbackErrorNotifier.dispose();
+    downloadProgressNotifier.dispose();
     speedNotifier.dispose();
     pauseBetweenVersesEnabledNotifier.dispose();
     pauseBetweenVersesSecondsNotifier.dispose();

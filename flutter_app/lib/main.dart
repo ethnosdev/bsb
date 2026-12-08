@@ -13,6 +13,7 @@ Future<void> main() async {
   setupServiceLocator();
   await getIt<DatabaseHelper>().init();
   await getIt<UserSettings>().init();
+  await getIt<UserSettings>().migrateAudioNarratorIfNeeded();
   await getIt<TabManager>().init();
   await getIt<AppState>().init();
   await getIt<ReadingPlanService>().init();

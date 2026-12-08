@@ -197,4 +197,23 @@ class Schema {
       $atColReference, $atColStartMs, $atColEndMs
     ) VALUES (?, ?, ?)
   ''';
+
+  // Audio chapter sizes table
+  static const String audioChapterSizesTable = "audio_chapter_sizes";
+
+  static const String acsColBookChapter = 'book_chapter';
+  static const String acsColSizeBytes = 'size_bytes';
+
+  static const String createAudioChapterSizesTable = '''
+  CREATE TABLE IF NOT EXISTS $audioChapterSizesTable (
+    $acsColBookChapter INTEGER PRIMARY KEY,
+    $acsColSizeBytes INTEGER NOT NULL
+  )
+  ''';
+
+  static const String insertAudioChapterSize = '''
+    INSERT INTO $audioChapterSizesTable (
+      $acsColBookChapter, $acsColSizeBytes
+    ) VALUES (?, ?)
+  ''';
 }

@@ -219,7 +219,12 @@ class _TextScreenState extends State<TextScreen>
               ? getIt<UserSettings>().keepScreenAwake
               : true);
     final shouldKeepAwake = isVisible && keepAwakeSetting;
-    getIt<ScreenWakeService>().setAwake(shouldKeepAwake);
+    final wakeService = getIt<ScreenWakeService>();
+    if (shouldKeepAwake) {
+      wakeService.acquire('reader');
+    } else {
+      wakeService.release('reader');
+    }
   }
 
   @override

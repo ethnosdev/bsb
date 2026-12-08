@@ -1,5 +1,7 @@
 # Audio Verse Timings: Design & Implementation Plan
 
+> **Note:** Barry Hays audio and verse timings replaced Bob Souer in DB v33; see `docs/designs/barry_hays_audio_downloads.md`.
+
 Status: **Implemented and verified** (2026-11-17).
 Audience: agents/developers implementing the feature. This document is self-contained.
 

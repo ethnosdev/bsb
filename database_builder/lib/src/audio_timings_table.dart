@@ -37,10 +37,10 @@ final RegExp _timingFilenameRegex = RegExp(
   r'^BSB_(\d{2})_(\w{3})_(\d{3})_timing\.txt$',
 );
 
-/// Reads, strictly validates, and inserts all Souer verse timings into `audio_timings`.
+/// Reads, strictly validates, and inserts all Barry Hays verse timings into `audio_timings`.
 Future<void> createAudioTimingsTable(
   DatabaseHelper dbHelper, {
-  String timingsDirPath = 'audio_timings/souer',
+  String timingsDirPath = 'audio_timings/hays',
   int expectedFileCount = 1189,
 }) async {
   final records = await parseAndValidateAudioTimings(

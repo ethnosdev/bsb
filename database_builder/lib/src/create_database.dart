@@ -1,3 +1,4 @@
+import 'package:database_builder/src/audio_chapter_sizes_table.dart';
 import 'package:database_builder/src/audio_timings_table.dart';
 import 'package:database_builder/src/bsb_table.dart';
 import 'package:database_builder/src/database_helper.dart';
@@ -19,6 +20,9 @@ Future<void> createDatabase() async {
 
   print('Creating Audio Timings Table');
   await createAudioTimingsTable(dbHelper);
+
+  print('Creating Audio Chapter Sizes Table');
+  await createAudioChapterSizesTable(dbHelper);
 
   print('Creating Verse Search Table');
   await createVerseSearchTable(dbHelper);

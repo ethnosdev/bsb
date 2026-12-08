@@ -315,6 +315,8 @@ class UserSettings {
   static const _lastAudioBookIdKey = 'lastAudioBookId';
   static const _lastAudioChapterKey = 'lastAudioChapter';
   static const _lastAudioPositionMsKey = 'lastAudioPositionMs';
+  static const _audioNarratorVersionKey = 'audioNarratorVersion';
+  static const _hasSeenAudioDownloadNoticeKey = 'hasSeenAudioDownloadNotice';
 
   double get audioSpeed => _prefs.getDouble(_audioSpeedKey) ?? 1.0;
   Future<void> setAudioSpeed(double speed) =>
@@ -345,6 +347,27 @@ class UserSettings {
   int? get lastAudioBookId => _prefs.getInt(_lastAudioBookIdKey);
   int? get lastAudioChapter => _prefs.getInt(_lastAudioChapterKey);
   int? get lastAudioPositionMs => _prefs.getInt(_lastAudioPositionMsKey);
+  String? get audioNarratorVersion => _prefs.getString(_audioNarratorVersionKey);
+  bool get hasSeenAudioDownloadNotice =>
+      _prefs.getBool(_hasSeenAudioDownloadNoticeKey) ?? false;
+
+  Future<void> setHasSeenAudioDownloadNotice(bool value) async {
+    if (!value) {
+      await _prefs.remove(_hasSeenAudioDownloadNoticeKey);
+    } else {
+      await _prefs.setBool(_hasSeenAudioDownloadNoticeKey, true);
+    }
+  }
+
+  /// Clears saved Bob Souer playback resume coordinates once when upgrading to
+  /// Barry Hays narration.
+  Future<void> migrateAudioNarratorIfNeeded() async {
+    if (audioNarratorVersion == 'hays') return;
+    await _prefs.remove(_lastAudioBookIdKey);
+    await _prefs.remove(_lastAudioChapterKey);
+    await _prefs.remove(_lastAudioPositionMsKey);
+    await _prefs.setString(_audioNarratorVersionKey, 'hays');
+  }
 
   Future<void> saveLastAudioState(
     int bookId,

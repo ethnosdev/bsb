@@ -2,6 +2,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_video_progress_bar/audio_video_progress_bar.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
+import 'package:bsb/ui/audio/audio_download_progress_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AudioPlayerBottomBar extends StatelessWidget {
@@ -160,47 +161,80 @@ class AudioPlayerBottomBar extends StatelessWidget {
                                     : null,
                               ),
 
-                              // Play / Pause / Buffering
-                              StreamBuilder<PlaybackState>(
-                                stream: manager.playbackStateStream,
-                                builder: (context, stateSnapshot) {
-                                  final state = stateSnapshot.data;
-                                  final playing = state?.playing ?? false;
-                                  final processingState =
-                                      state?.processingState ??
-                                      AudioProcessingState.idle;
-
-                                  if (processingState ==
-                                          AudioProcessingState.loading ||
-                                      processingState ==
-                                          AudioProcessingState.buffering) {
-                                    return const SizedBox(
-                                      width: 36,
-                                      height: 36,
-                                      child: Center(
-                                        child: SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
+                              // Play / Pause / Buffering / Downloading
+                              SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: ValueListenableBuilder<
+                                  ChapterDownloadProgress?
+                                >(
+                                  valueListenable:
+                                      manager.downloadProgressNotifier,
+                                  builder: (context, downloadProgress, _) {
+                                    if (downloadProgress != null) {
+                                      return Center(
+                                        child: AudioDownloadProgressIndicator(
+                                          progress: downloadProgress.progress,
+                                          indicatorSize: 30,
+                                          strokeWidth: 2.5,
+                                          fontSize: 9,
+                                          color: colorScheme.primary,
                                         ),
-                                      ),
-                                    );
-                                  }
+                                      );
+                                    }
 
-                                  return IconButton(
-                                    icon: Icon(
-                                      playing ? Icons.pause : Icons.play_arrow,
-                                    ),
-                                    tooltip: playing ? 'Pause' : 'Play',
-                                    iconSize: 26,
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: playing
-                                        ? manager.pause
-                                        : manager.play,
-                                  );
-                                },
+                                    return StreamBuilder<PlaybackState>(
+                                      stream: manager.playbackStateStream,
+                                      builder: (context, stateSnapshot) {
+                                        final state = stateSnapshot.data;
+                                        final playing = state?.playing ?? false;
+                                        final processingState =
+                                            state?.processingState ??
+                                            AudioProcessingState.idle;
+
+                                        if (processingState ==
+                                                AudioProcessingState.loading ||
+                                            processingState ==
+                                                AudioProcessingState
+                                                    .buffering) {
+                                          return const Center(
+                                            child: SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                          );
+                                        }
+
+                                        return IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                                width: 40,
+                                                height: 40,
+                                              ),
+                                          style: IconButton.styleFrom(
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                          icon: Icon(
+                                            playing
+                                                ? Icons.pause
+                                                : Icons.play_arrow,
+                                          ),
+                                          tooltip: playing ? 'Pause' : 'Play',
+                                          iconSize: 26,
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: playing
+                                              ? manager.pause
+                                              : manager.play,
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
                               ),
 
                               IconButton(

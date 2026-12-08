@@ -20,6 +20,7 @@ class DatabaseHelper {
   late PreparedStatement _insertVerseSearchStmt;
   late PreparedStatement _insertLexiconStmt;
   late PreparedStatement _insertAudioTimingStmt;
+  late PreparedStatement _insertAudioChapterSizeStmt;
 
   Database get database => _database;
 
@@ -38,6 +39,7 @@ class DatabaseHelper {
     _database.execute(Schema.createVerseSearchTable);
     _database.execute(Schema.createLexiconEntryTable);
     _database.execute(Schema.createAudioTimingsTable);
+    _database.execute(Schema.createAudioChapterSizesTable);
   }
 
   void _prepareStatements() {
@@ -49,6 +51,7 @@ class DatabaseHelper {
     _insertVerseSearchStmt = _database.prepare(Schema.insertVerseSearch);
     _insertLexiconStmt = _database.prepare(Schema.insertLexiconEntry);
     _insertAudioTimingStmt = _database.prepare(Schema.insertAudioTiming);
+    _insertAudioChapterSizeStmt = _database.prepare(Schema.insertAudioChapterSize);
   }
 
   void beginTransaction() {
@@ -156,6 +159,7 @@ class DatabaseHelper {
     _insertVerseSearchStmt.close();
     _insertLexiconStmt.close();
     _insertAudioTimingStmt.close();
+    _insertAudioChapterSizeStmt.close();
     _database.close();
   }
 
@@ -165,6 +169,13 @@ class DatabaseHelper {
     required int endMs,
   }) {
     _insertAudioTimingStmt.execute([reference, startMs, endMs]);
+  }
+
+  void insertAudioChapterSize({
+    required int bookChapter,
+    required int sizeBytes,
+  }) {
+    _insertAudioChapterSizeStmt.execute([bookChapter, sizeBytes]);
   }
 
   void insertVerseSearch({

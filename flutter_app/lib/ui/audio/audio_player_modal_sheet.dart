@@ -3,6 +3,7 @@ import 'package:audio_video_progress_bar/audio_video_progress_bar.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/ui/audio/audio_download_progress_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Opens the expanded full-featured audio player bottom sheet.
@@ -597,54 +598,71 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                             ),
 
                             // Large Circular Play / Pause
-                            StreamBuilder<PlaybackState>(
-                              stream: manager.playbackStateStream,
-                              builder: (context, stateSnapshot) {
-                                final state = stateSnapshot.data;
-                                final playing = state?.playing ?? false;
-                                final processingState =
-                                    state?.processingState ??
-                                    AudioProcessingState.idle;
+                            ValueListenableBuilder<ChapterDownloadProgress?>(
+                              valueListenable: manager.downloadProgressNotifier,
+                              builder: (context, downloadProgress, _) {
+                                final isDownloading = downloadProgress != null;
+                                return StreamBuilder<PlaybackState>(
+                                  stream: manager.playbackStateStream,
+                                  builder: (context, stateSnapshot) {
+                                    final state = stateSnapshot.data;
+                                    final playing = state?.playing ?? false;
+                                    final processingState =
+                                        state?.processingState ??
+                                        AudioProcessingState.idle;
 
-                                final isLoading =
-                                    processingState ==
-                                        AudioProcessingState.loading ||
-                                    processingState ==
-                                        AudioProcessingState.buffering;
+                                    final isLoading =
+                                        processingState ==
+                                            AudioProcessingState.loading ||
+                                        processingState ==
+                                            AudioProcessingState.buffering;
 
-                                return Material(
-                                  elevation: 4,
-                                  shape: const CircleBorder(),
-                                  color: colorScheme.primary,
-                                  child: InkWell(
-                                    customBorder: const CircleBorder(),
-                                    onTap: isLoading
-                                        ? null
-                                        : (playing
-                                              ? manager.pause
-                                              : manager.play),
-                                    child: Container(
-                                      width: 64,
-                                      height: 64,
-                                      alignment: Alignment.center,
-                                      child: isLoading
-                                          ? SizedBox(
-                                              width: 28,
-                                              height: 28,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 3,
-                                                color: colorScheme.onPrimary,
-                                              ),
-                                            )
-                                          : Icon(
-                                              playing
-                                                  ? Icons.pause
-                                                  : Icons.play_arrow,
-                                              size: 38,
-                                              color: colorScheme.onPrimary,
-                                            ),
-                                    ),
-                                  ),
+                                    return Material(
+                                      elevation: 4,
+                                      shape: const CircleBorder(),
+                                      color: colorScheme.primary,
+                                      child: InkWell(
+                                        customBorder: const CircleBorder(),
+                                        onTap: (isLoading || isDownloading)
+                                            ? null
+                                            : (playing
+                                                  ? manager.pause
+                                                  : manager.play),
+                                        child: Container(
+                                          width: 64,
+                                          height: 64,
+                                          alignment: Alignment.center,
+                                          child: isDownloading
+                                              ? AudioDownloadProgressIndicator(
+                                                  progress:
+                                                      downloadProgress.progress,
+                                                  indicatorSize: 44,
+                                                  strokeWidth: 3,
+                                                  fontSize: 12,
+                                                  color: colorScheme.onPrimary,
+                                                )
+                                              : isLoading
+                                              ? SizedBox(
+                                                  width: 28,
+                                                  height: 28,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 3,
+                                                        color: colorScheme
+                                                            .onPrimary,
+                                                      ),
+                                                )
+                                              : Icon(
+                                                  playing
+                                                      ? Icons.pause
+                                                      : Icons.play_arrow,
+                                                  size: 38,
+                                                  color: colorScheme.onPrimary,
+                                                ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 );
                               },
                             ),

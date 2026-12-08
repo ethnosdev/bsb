@@ -1,39 +1,40 @@
 import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-/// Service responsible for keeping the screen awake while reading.
+/// Lease-based service responsible for keeping the screen awake.
 class ScreenWakeService {
-  bool _isAwake = false;
+  final Set<String> _leases = <String>{};
+  Future<void> _pendingOp = Future<void>.value();
 
-  /// Whether the screen wake lock is currently active.
-  bool get isAwake => _isAwake;
+  /// Whether any screen wake lease is currently held.
+  bool get isAwake => _leases.isNotEmpty;
 
-  /// Enables the wake lock to prevent the screen from turning off.
-  Future<void> enable() async {
-    _isAwake = true;
-    try {
-      await WakelockPlus.enable();
-    } catch (e) {
-      debugPrint('ScreenWakeService.enable error: $e');
-    }
+  /// Acquires a named wake-lock [lease] and enables the wake lock if needed.
+  Future<void> acquire(String lease) {
+    _leases.add(lease);
+    return _enqueueSync();
   }
 
-  /// Disables the wake lock to allow the screen to sleep normally.
-  Future<void> disable() async {
-    _isAwake = false;
-    try {
-      await WakelockPlus.disable();
-    } catch (e) {
-      debugPrint('ScreenWakeService.disable error: $e');
-    }
+  /// Releases a named wake-lock [lease] and disables the wake lock when no
+  /// leases remain.
+  Future<void> release(String lease) {
+    _leases.remove(lease);
+    return _enqueueSync();
   }
 
-  /// Sets the screen wake lock state based on [awake].
-  Future<void> setAwake(bool awake) async {
-    if (awake) {
-      await enable();
-    } else {
-      await disable();
-    }
+  Future<void> _enqueueSync() {
+    _pendingOp = _pendingOp.then((_) async {
+      final shouldBeAwake = _leases.isNotEmpty;
+      try {
+        if (shouldBeAwake) {
+          await WakelockPlus.enable();
+        } else {
+          await WakelockPlus.disable();
+        }
+      } catch (e) {
+        debugPrint('ScreenWakeService sync error: $e');
+      }
+    });
+    return _pendingOp;
   }
 }

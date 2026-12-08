@@ -100,6 +100,33 @@ class _HomePageState extends State<HomePage> {
     manager.isPlayerVisible.addListener(_onPlayerVisibilityChanged);
     manager.playbackErrorNotifier.addListener(_onAudioError);
     manager.onChapterChanged = _onAudioChapterChanged;
+    manager.confirmFirstDownload = _confirmFirstAudioDownload;
+  }
+
+  Future<bool> _confirmFirstAudioDownload() async {
+    if (!mounted) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Download Audio'),
+        content: const Text(
+          'Audio chapters are downloaded to your device for offline listening. '
+          'You can manage downloaded audio anytime in Settings -> Audio Downloads.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Download & Play'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
   }
 
   AudioPlaybackManager? get _audioManager {
@@ -122,6 +149,10 @@ class _HomePageState extends State<HomePage> {
     _cachedAudioManager?.playbackErrorNotifier.removeListener(_onAudioError);
     if (_cachedAudioManager?.onChapterChanged == _onAudioChapterChanged) {
       _cachedAudioManager?.onChapterChanged = null;
+    }
+    if (_cachedAudioManager?.confirmFirstDownload ==
+        _confirmFirstAudioDownload) {
+      _cachedAudioManager?.confirmFirstDownload = null;
     }
     _deepLinkHandler?.dispose();
     _playlistShareHandler?.dispose();
@@ -404,10 +435,6 @@ class _HomePageState extends State<HomePage> {
                                       } else if (value == 'play') {
                                         if (activeTab.bookId != null &&
                                             activeTab.chapter != null) {
-                                          audioManager
-                                                  ?.audioTabIdNotifier
-                                                  .value =
-                                              activeTab.id;
                                           audioManager?.playOrToggleChapter(
                                             activeTab.bookId!,
                                             activeTab.chapter!,

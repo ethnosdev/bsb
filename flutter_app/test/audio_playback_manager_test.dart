@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/audio/bsb_audio_handler.dart';
@@ -12,16 +14,101 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class FakeAudioDownloadService extends AudioDownloadService {
+  final Set<(int, int)> downloadedChapters = <(int, int)>{};
+  final List<(int, int)> downloadCalls = <(int, int)>[];
+  final List<(int, int)> preDownloadCalls = <(int, int)>[];
+
+  Future<File> Function(
+    int bookId,
+    int chapter,
+    AudioCancelToken? cancelToken,
+    void Function(double?)? onProgress,
+  )?
+  onDownloadChapter;
+
+  FakeAudioDownloadService({bool preSeedJohn10And11 = true})
+    : super(isApplePlatform: false) {
+    if (preSeedJohn10And11) {
+      downloadedChapters.add((43, 10));
+      downloadedChapters.add((43, 11));
+    }
+  }
+
+  @override
+  Future<bool> isDownloaded(int bookId, int chapter) async =>
+      downloadedChapters.contains((bookId, chapter));
+
+  @override
+  Future<File?> getLocalFile(int bookId, int chapter) async {
+    if (!downloadedChapters.contains((bookId, chapter))) return null;
+    return File('/tmp/fake_${bookId}_$chapter.mp3');
+  }
+
+  @override
+  Future<File> downloadChapter(
+    int bookId,
+    int chapter, {
+    AudioCancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+    bool isBackgroundPreDownload = false,
+  }) async {
+    downloadCalls.add((bookId, chapter));
+    if (cancelToken?.isCancelled ?? false) {
+      throw const AudioDownloadException(
+        AudioDownloadErrorKind.cancelled,
+        'Download cancelled',
+      );
+    }
+    if (onDownloadChapter != null) {
+      return onDownloadChapter!(bookId, chapter, cancelToken, onProgress);
+    }
+    onProgress?.call(null);
+    onProgress?.call(1.0);
+    downloadedChapters.add((bookId, chapter));
+    return File('/tmp/fake_${bookId}_$chapter.mp3');
+  }
+
+  @override
+  Future<void> preDownloadChapter(int bookId, int chapter) async {
+    preDownloadCalls.add((bookId, chapter));
+    downloadedChapters.add((bookId, chapter));
+  }
+
+  @override
+  Future<void> deleteChapter(int bookId, int chapter) async {
+    final scope = AudioDeleteScope.chapter(bookId, chapter);
+    await onBeforeDelete?.call(scope);
+    downloadedChapters.remove((bookId, chapter));
+  }
+
+  @override
+  Future<void> deleteBook(int bookId) async {
+    final scope = AudioDeleteScope.book(bookId);
+    await onBeforeDelete?.call(scope);
+    downloadedChapters.removeWhere((e) => e.$1 == bookId);
+  }
+
+  @override
+  Future<void> deleteAll() async {
+    const scope = AudioDeleteScope.all();
+    await onBeforeDelete?.call(scope);
+    downloadedChapters.clear();
+  }
+}
+
 class MockAudioPlayer extends AudioPlayer {
   double currentSpeed = 1.0;
   Duration currentPosition = Duration.zero;
   Duration? currentDuration = const Duration(minutes: 5);
   bool isPlaying = false;
   int setAudioSourceCalls = 0;
+  AudioSource? lastAudioSource;
   Duration? lastInitialPosition;
   ProcessingState currentProcessingState = ProcessingState.ready;
   Future<Duration?> Function(AudioSource source, Duration? initialPosition)?
   onSetAudioSource;
+  Future<void> Function(Duration? position)? onSeek;
 
   final StreamController<Duration> positionController =
       StreamController<Duration>.broadcast();
@@ -80,6 +167,7 @@ class MockAudioPlayer extends AudioPlayer {
     bool preload = true,
   }) async {
     setAudioSourceCalls++;
+    lastAudioSource = source;
     lastInitialPosition = initialPosition;
     if (onSetAudioSource != null) {
       final duration = await onSetAudioSource!(source, initialPosition);
@@ -122,6 +210,9 @@ class MockAudioPlayer extends AudioPlayer {
 
   @override
   Future<void> seek(Duration? position, {int? index}) async {
+    if (onSeek != null) {
+      await onSeek!(position);
+    }
     if (position != null) {
       currentPosition = position;
       positionController.add(position);
@@ -198,6 +289,7 @@ void main() {
   late UserSettings userSettings;
   late MockAudioPlayer mockPlayer;
   late MockAudioPlayer mockSilencePlayer;
+  late FakeAudioDownloadService fakeDownloadService;
   late BsbAudioHandler audioHandler;
   late AudioPlaybackManager manager;
 
@@ -208,9 +300,11 @@ void main() {
 
     mockPlayer = MockAudioPlayer();
     mockSilencePlayer = MockAudioPlayer();
+    fakeDownloadService = FakeAudioDownloadService();
     audioHandler = BsbAudioHandler(
       player: mockPlayer,
       silencePlayer: mockSilencePlayer,
+      downloadService: fakeDownloadService,
       timingsLoader: (bookId, chapter) async {
         if (bookId == 43 && chapter == 10) return john10Timings;
         if (bookId == 43 && chapter == 11) return john11Timings;
@@ -220,12 +314,14 @@ void main() {
     manager = AudioPlaybackManager(
       audioHandler: audioHandler,
       userSettings: userSettings,
+      downloadService: fakeDownloadService,
     );
   });
 
   tearDown(() async {
     manager.dispose();
     await audioHandler.dispose();
+    fakeDownloadService.dispose();
   });
 
   group('AudioPlaybackManager logic', () {
@@ -577,10 +673,12 @@ void main() {
     test('OS player mirrors app controls and syncs speed, pause, and stop back to manager', () async {
       final localPlayer = MockAudioPlayer();
       final localSilencePlayer = MockAudioPlayer();
+      final localDownloadService = FakeAudioDownloadService();
       final artUri = Uri.file('/tmp/test_logo.png');
       final customHandler = BsbAudioHandler(
         player: localPlayer,
         silencePlayer: localSilencePlayer,
+        downloadService: localDownloadService,
         artworkUriLoader: () async => artUri,
         timingsLoader: (bookId, chapter) async {
           if (bookId == 43 && chapter == 10) {
@@ -599,6 +697,7 @@ void main() {
       final customManager = AudioPlaybackManager(
         audioHandler: customHandler,
         userSettings: userSettings,
+        downloadService: localDownloadService,
       );
 
       await customManager.playOrToggleChapter(43, 10);
@@ -881,12 +980,14 @@ void main() {
     test('audio interruptions and becomingNoisy during verse pause cancel countdown and stay paused', () async {
       final localPlayer = MockAudioPlayer();
       final localSilencePlayer = MockAudioPlayer();
+      final localDownloadService = FakeAudioDownloadService();
       final interruptionController =
           StreamController<AudioInterruptionEvent>.broadcast();
       final noisyController = StreamController<void>.broadcast();
       final customHandler = BsbAudioHandler(
         player: localPlayer,
         silencePlayer: localSilencePlayer,
+        downloadService: localDownloadService,
         interruptionEvents: interruptionController.stream,
         becomingNoisyEvents: noisyController.stream,
         timingsLoader: (bookId, chapter) async {
@@ -897,6 +998,7 @@ void main() {
       final customManager = AudioPlaybackManager(
         audioHandler: customHandler,
         userSettings: userSettings,
+        downloadService: localDownloadService,
       );
 
       await customManager.setPauseBetweenVerses(enabled: true, seconds: 5);
@@ -1016,6 +1118,429 @@ void main() {
       expect(audioHandler.currentChapter, 10);
       expect(mockPlayer.isPlaying, isFalse);
       expect(manager.currentVerseNotifier.value, 3);
+    });
+
+    test('blocking first-play confirmation gates downloads, guards re-entrancy, and avoids pre-confirm state mutation', () async {
+      fakeDownloadService.downloadedChapters.clear();
+      var promptCalls = 0;
+      final promptCompleter = Completer<bool>();
+      manager.confirmFirstDownload = () {
+        promptCalls++;
+        return promptCompleter.future;
+      };
+
+      // Start two concurrent play attempts: only one prompt should open.
+      final first = manager.playOrToggleChapter(1, 1);
+      final second = manager.playOrToggleChapter(1, 1);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(promptCalls, 1);
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(fakeDownloadService.downloadCalls, isEmpty);
+
+      // Cancel: no download, notice remains unseen, player stays hidden.
+      promptCompleter.complete(false);
+      await Future.wait([first, second]);
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(userSettings.hasSeenAudioDownloadNotice, isFalse);
+      expect(fakeDownloadService.downloadCalls, isEmpty);
+
+      // Cancel on playSelection too: range/context state must not mutate.
+      manager.confirmFirstDownload = () async {
+        promptCalls++;
+        return false;
+      };
+      await manager.playSelection(
+        Reference(bookId: 1, chapter: 2, verse: 1, endChapter: 2, endVerse: 5),
+      );
+      expect(promptCalls, 2);
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(manager.activeRangeNotifier.value, isNull);
+      expect(manager.playContextNotifier.value, AudioPlayContext.chapter);
+
+      // Confirm on playFromVerse: marks notice seen and downloads/plays.
+      manager.confirmFirstDownload = () async {
+        promptCalls++;
+        return true;
+      };
+      await manager.playFromVerse(43, 10, 2);
+      expect(promptCalls, 3);
+      expect(userSettings.hasSeenAudioDownloadNotice, isTrue);
+      expect(manager.isPlayerVisible.value, isTrue);
+      expect(fakeDownloadService.downloadCalls, [(43, 10)]);
+      expect(mockPlayer.isPlaying, isTrue);
+
+      // Subsequent uncached play does not prompt again.
+      await manager.playOrToggleChapter(43, 11);
+      expect(promptCalls, 3);
+      expect(fakeDownloadService.downloadCalls, [(43, 10), (43, 11)]);
+    });
+
+    test('paused chapter swipe defers download, preserves targetVerse, skips saving state, and downloads on play()', () async {
+      // Load John 10 (cached) and pause it.
+      await manager.playOrToggleChapter(43, 10);
+      await manager.pause();
+      await mockPlayer.seek(const Duration(seconds: 20));
+      expect(mockPlayer.isPlaying, isFalse);
+
+      // Mark book 1 chapter 1 as not downloaded.
+      fakeDownloadService.downloadedChapters.remove((1, 1));
+      fakeDownloadService.downloadCalls.clear();
+      await userSettings.saveLastAudioState(43, 10, 20000);
+
+      // Swipe to uncached chapter while paused with targetVerse 3.
+      await manager.navigateTabToChapter(43, 11, targetVerse: 2);
+      // Wait: 43:11 was preSeeded; remove it first for uncached swipe.
+      fakeDownloadService.downloadedChapters.remove((43, 11));
+      fakeDownloadService.downloadCalls.clear();
+      await manager.navigateTabToChapter(43, 11, targetVerse: 2);
+
+      // No download started; player stopped; !hasLoadedSource; state not overwritten.
+      expect(fakeDownloadService.downloadCalls, isEmpty);
+      expect(audioHandler.hasLoadedSource, isFalse);
+      expect(audioHandler.currentBookId, 43);
+      expect(audioHandler.currentChapter, 11);
+      expect(manager.currentVerseNotifier.value, 2);
+      expect(audioHandler.playbackState.value.processingState, AudioProcessingState.idle);
+      expect(userSettings.lastAudioBookId, 43);
+      expect(userSettings.lastAudioChapter, 10);
+
+      // Pause/seek while !hasLoadedSource are no-ops.
+      await manager.seek(const Duration(seconds: 5));
+      await manager.skipToNextVerse();
+      await manager.skipToPreviousVerse();
+      await manager.pause();
+      expect(userSettings.lastAudioChapter, 10);
+
+      // Lock-screen / app play() downloads and resumes at targetVerse 2 position (10000ms).
+      await audioHandler.play();
+      expect(fakeDownloadService.downloadCalls, [(43, 11)]);
+      expect(audioHandler.hasLoadedSource, isTrue);
+      expect(mockPlayer.lastInitialPosition, const Duration(milliseconds: 10000));
+      expect(mockPlayer.isPlaying, isTrue);
+    });
+
+    test('rapid active-swipe download cancellation keeps player visible without snackbar', () async {
+      fakeDownloadService.downloadedChapters.remove((1, 1));
+      fakeDownloadService.downloadedChapters.remove((1, 2));
+
+      final ch1Started = Completer<void>();
+      final ch1TokenHold = Completer<File>();
+      fakeDownloadService.onDownloadChapter = (bookId, chapter, token, onProgress) {
+        if (chapter == 1) {
+          onProgress?.call(0.25);
+          if (!ch1Started.isCompleted) ch1Started.complete();
+          token?.addListener(() {
+            if (!ch1TokenHold.isCompleted) {
+              ch1TokenHold.completeError(
+                const AudioDownloadException(
+                  AudioDownloadErrorKind.cancelled,
+                  'cancelled',
+                ),
+              );
+            }
+          });
+          return ch1TokenHold.future;
+        }
+        fakeDownloadService.downloadedChapters.add((bookId, chapter));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+      };
+
+      await manager.playOrToggleChapter(43, 10);
+      expect(manager.isPlayerVisible.value, isTrue);
+
+      final swipe1 = manager.navigateTabToChapter(1, 1);
+      await ch1Started.future;
+      expect(manager.downloadProgressNotifier.value?.chapter, 1);
+
+      // Rapidly swipe to chapter 2 while chapter 1 is downloading.
+      await manager.navigateTabToChapter(1, 2);
+      await swipe1;
+
+      expect(manager.isPlayerVisible.value, isTrue);
+      expect(manager.playbackErrorNotifier.value, isNull);
+      expect(audioHandler.currentBookId, 1);
+      expect(audioHandler.currentChapter, 2);
+      expect(mockPlayer.isPlaying, isTrue);
+    });
+
+    test('near-end pre-download triggers for short/long chapters, Continue after, multi-chapter Range, and empty timings', () async {
+      // 1. Short chapter (<30s) in Continue after triggers immediately even with empty timings.
+      mockPlayer.currentDuration = const Duration(seconds: 20);
+      await manager.playOrToggleChapter(1, 1);
+      fakeDownloadService.preDownloadCalls.clear();
+      mockPlayer.emitPosition(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeDownloadService.preDownloadCalls, [(1, 2)]);
+
+      // 2. Long chapter (>30s) in Continue after does not trigger until <= 30s remaining (speed-adjusted).
+      mockPlayer.currentDuration = const Duration(minutes: 4);
+      await manager.playOrToggleChapter(43, 10);
+      fakeDownloadService.preDownloadCalls.clear();
+      mockPlayer.emitPosition(const Duration(minutes: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeDownloadService.preDownloadCalls, isEmpty);
+
+      // At 2x speed, 50s remaining audio = 25s real time <= 30s -> triggers!
+      await manager.setSpeed(2.0);
+      mockPlayer.emitPosition(const Duration(minutes: 3, seconds: 10));
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeDownloadService.preDownloadCalls, [(43, 11)]);
+
+      // 3. Multi-chapter Range with Stop repeat still pre-downloads intermediate next chapter.
+      await manager.setSpeed(1.0);
+      mockPlayer.currentDuration = const Duration(minutes: 4);
+      await manager.playSelection(
+        Reference(bookId: 43, chapter: 10, verse: 1, endChapter: 11, endVerse: 2),
+      );
+      fakeDownloadService.preDownloadCalls.clear();
+      mockPlayer.emitPosition(const Duration(minutes: 3, seconds: 40));
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeDownloadService.preDownloadCalls, [(43, 11)]);
+    });
+
+    test('holds silence keepalive during cross-chapter download and verse-pause, and reports auto-advance errors', () async {
+      await manager.playOrToggleChapter(43, 10);
+      fakeDownloadService.downloadedChapters.remove((43, 11));
+
+      final downloadStarted = Completer<void>();
+      final downloadCompleter = Completer<File>();
+      var silenceActiveDuringDownload = false;
+      fakeDownloadService.onDownloadChapter = (bookId, chapter, token, _) {
+        if (bookId == 43 && chapter == 11) {
+          silenceActiveDuringDownload = mockSilencePlayer.isPlaying;
+          if (!downloadStarted.isCompleted) downloadStarted.complete();
+          return downloadCompleter.future;
+        }
+        fakeDownloadService.downloadedChapters.add((bookId, chapter));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+      };
+
+      // Enable pause-between-verses and trigger cross-chapter verse pause at end of John 10.
+      await manager.setPauseBetweenVerses(enabled: true, seconds: 5);
+      mockPlayer.emitPosition(const Duration(milliseconds: 17500));
+      mockPlayer.emitPosition(const Duration(milliseconds: 25000));
+      await downloadStarted.future;
+
+      expect(silenceActiveDuringDownload, isTrue);
+
+      // Simulate network failure on auto-advance.
+      downloadCompleter.completeError(
+        const AudioDownloadException(AudioDownloadErrorKind.offline, 'offline'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(
+        manager.playbackErrorNotifier.value,
+        'Unable to download audio. Check your internet connection (downloaded chapters still play offline).',
+      );
+      expect(mockSilencePlayer.isPlaying, isFalse);
+    });
+
+    test('isScopeActive resets active player on delete while playing and delete during cross-chapter verse-pause', () async {
+      // Delete while playing John 10
+      await manager.playOrToggleChapter(43, 10);
+      expect(manager.isPlayerVisible.value, isTrue);
+      await fakeDownloadService.deleteChapter(43, 10);
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(audioHandler.hasLoadedSource, isFalse);
+
+      // Delete target chapter during cross-chapter verse pause (John 10 -> John 11)
+      fakeDownloadService.downloadedChapters.add((43, 10));
+      fakeDownloadService.downloadedChapters.add((43, 11));
+      await manager.setPauseBetweenVerses(enabled: true, seconds: 5);
+      await manager.playOrToggleChapter(43, 10);
+      mockPlayer.emitPosition(const Duration(milliseconds: 17500));
+      mockPlayer.emitPosition(const Duration(milliseconds: 25000));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(audioHandler.isScopeActive(const AudioDeleteScope.chapter(43, 11)), isTrue);
+      await fakeDownloadService.deleteBook(43);
+      expect(manager.isPlayerVisible.value, isFalse);
+      expect(audioHandler.isInVersePause, isFalse);
+    });
+
+    test('maps typed download errors and suppresses cancelled errors', () async {
+      fakeDownloadService.downloadedChapters.clear();
+
+      AudioDownloadErrorKind nextError = AudioDownloadErrorKind.offline;
+      fakeDownloadService.onDownloadChapter = (_, _, _, _) async {
+        throw AudioDownloadException(nextError, 'test error');
+      };
+
+      await manager.playOrToggleChapter(1, 1);
+      expect(
+        manager.playbackErrorNotifier.value,
+        'Unable to download audio. Check your internet connection (downloaded chapters still play offline).',
+      );
+
+      nextError = AudioDownloadErrorKind.insufficientStorage;
+      await manager.playOrToggleChapter(1, 1);
+      expect(
+        manager.playbackErrorNotifier.value,
+        'Not enough storage space to download audio. Free up space or delete chapters in Settings -> Audio Downloads.',
+      );
+
+      nextError = AudioDownloadErrorKind.corruptResponse;
+      await manager.playOrToggleChapter(1, 1);
+      expect(
+        manager.playbackErrorNotifier.value,
+        'Unable to download audio. Please try again.',
+      );
+
+      nextError = AudioDownloadErrorKind.cancelled;
+      await manager.playOrToggleChapter(1, 1);
+      expect(manager.playbackErrorNotifier.value, isNull);
+    });
+
+    test('migrateAudioNarratorIfNeeded clears saved Souer resume position once', () async {
+      SharedPreferences.setMockInitialValues({
+        'lastAudioBookId': 1,
+        'lastAudioChapter': 1,
+        'lastAudioPositionMs': 45000,
+      });
+      final upgradedSettings = UserSettings();
+      await upgradedSettings.init();
+
+      await upgradedSettings.migrateAudioNarratorIfNeeded();
+      expect(upgradedSettings.audioNarratorVersion, 'hays');
+      expect(upgradedSettings.lastAudioBookId, isNull);
+      expect(upgradedSettings.lastAudioChapter, isNull);
+      expect(upgradedSettings.lastAudioPositionMs, isNull);
+
+      // Saving new Hays position later is preserved on subsequent launches.
+      await upgradedSettings.saveLastAudioState(43, 10, 12000);
+      await upgradedSettings.migrateAudioNarratorIfNeeded();
+      expect(upgradedSettings.lastAudioBookId, 43);
+      expect(upgradedSettings.lastAudioChapter, 10);
+      expect(upgradedSettings.lastAudioPositionMs, 12000);
+    });
+
+    test('completing a chapter with duplicate completed events advances exactly one chapter', () async {
+      fakeDownloadService.downloadedChapters.clear();
+      fakeDownloadService.downloadedChapters.add((43, 10));
+
+      final ch11Started = Completer<void>();
+      final ch11Completer = Completer<File>();
+      fakeDownloadService.onDownloadChapter = (bookId, chapter, token, _) {
+        if (bookId == 43 && chapter == 11) {
+          if (!ch11Started.isCompleted) ch11Started.complete();
+          return ch11Completer.future;
+        }
+        fakeDownloadService.downloadedChapters.add((bookId, chapter));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+      };
+
+      await manager.playOrToggleChapter(43, 10);
+      expect(audioHandler.currentBookId, 43);
+      expect(audioHandler.currentChapter, 10);
+
+      // Simulate just_audio completing while playing=true, followed by a
+      // secondary completed event (e.g. from playing->false transition) while
+      // chapter 11 is downloading.
+      mockPlayer.currentProcessingState = ProcessingState.completed;
+      mockPlayer.playerStateController.add(
+        PlayerState(true, ProcessingState.completed),
+      );
+      await ch11Started.future;
+
+      mockPlayer.playerStateController.add(
+        PlayerState(false, ProcessingState.completed),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      ch11Completer.complete(File('/tmp/fake_43_11.mp3'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(fakeDownloadService.downloadCalls, [(43, 11)]);
+      expect(audioHandler.currentBookId, 43);
+      expect(audioHandler.currentChapter, 11);
+      expect(mockPlayer.isPlaying, isTrue);
+    });
+
+    test('skipToNextVerse and skipToPreviousVerse advance cleanly even when player seek lands short of verse start', () async {
+      await manager.playOrToggleChapter(43, 10);
+      await manager.pause();
+
+      // Seek to verse 1 (4700 ms), then simulate player landing 1 ms early (4699 ms).
+      await manager.skipToNextVerse();
+      expect(manager.currentVerseNotifier.value, 1);
+      mockPlayer.emitPosition(const Duration(milliseconds: 4699));
+      await Future<void>.delayed(Duration.zero);
+      expect(manager.currentVerseNotifier.value, 1);
+
+      // Next verse advances to verse 2 (12950 ms) instead of re-seeking verse 1.
+      await manager.skipToNextVerse();
+      expect(manager.currentVerseNotifier.value, 2);
+      expect(mockPlayer.currentPosition, const Duration(milliseconds: 12950));
+
+      // Simulate VBR TOC seek landing 1200 ms early (11750 ms).
+      mockPlayer.emitPosition(const Duration(milliseconds: 11750));
+      await Future<void>.delayed(Duration.zero);
+      expect(manager.currentVerseNotifier.value, 2);
+
+      // Next verse advances to verse 3 (16690 ms).
+      await manager.skipToNextVerse();
+      expect(manager.currentVerseNotifier.value, 3);
+      expect(mockPlayer.currentPosition, const Duration(milliseconds: 16690));
+
+      // Simulate landing 500 ms short of last verse (16190 ms): hasNextVerse is false.
+      mockPlayer.emitPosition(const Duration(milliseconds: 16190));
+      await Future<void>.delayed(Duration.zero);
+      expect(manager.currentVerseNotifier.value, 3);
+      expect(manager.hasNextVerse(mockPlayer.currentPosition), isFalse);
+
+      // Previous verse steps back cleanly to verse 2 (12950 ms).
+      await manager.skipToPreviousVerse();
+      expect(manager.currentVerseNotifier.value, 2);
+      expect(mockPlayer.currentPosition, const Duration(milliseconds: 12950));
+    });
+
+    test('loads local MP3 with precise Darwin timing and Android MP3 index seeking options', () async {
+      await manager.playOrToggleChapter(43, 10);
+
+      final source = mockPlayer.lastAudioSource;
+      expect(source, isA<ProgressiveAudioSource>());
+      final progressive = source! as ProgressiveAudioSource;
+      expect(progressive.uri, Uri.file('/tmp/fake_43_10.mp3'));
+      expect(
+        progressive.options?.darwinAssetOptions?.preferPreciseDurationAndTiming,
+        isTrue,
+      );
+      expect(
+        progressive
+            .options
+            ?.androidExtractorOptions
+            ?.constantBitrateSeekingEnabled,
+        isFalse,
+      );
+      expect(
+        progressive.options?.androidExtractorOptions?.mp3Flags,
+        AndroidExtractorOptions.flagMp3EnableIndexSeeking,
+      );
+    });
+
+    test('stale pre-seek position during backward skipToPreviousVerse does not falsely end target verse', () async {
+      await manager.setPauseBetweenVerses(enabled: true, seconds: 5);
+      await manager.playOrToggleChapter(43, 10);
+
+      // Move to verse 3 (16690 ms).
+      await manager.skipToNextVerse(); // v1
+      await manager.skipToNextVerse(); // v2
+      await manager.skipToNextVerse(); // v3
+      expect(manager.currentVerseNotifier.value, 3);
+
+      // Simulate a stale pre-seek position tick (17000 ms, >= verse 2 end 16690 ms)
+      // arriving while seeking backward to verse 2 (12950 ms).
+      mockPlayer.onSeek = (_) async {
+        mockPlayer.emitPosition(const Duration(milliseconds: 17000));
+      };
+
+      await manager.skipToPreviousVerse();
+      expect(audioHandler.isInVersePause, isFalse);
+      expect(manager.currentVerseNotifier.value, 2);
+      expect(mockPlayer.currentPosition, const Duration(milliseconds: 12950));
     });
   });
 }

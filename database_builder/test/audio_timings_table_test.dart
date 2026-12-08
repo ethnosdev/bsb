@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:database_builder/database_builder.dart';
 import 'package:database_builder/src/audio_timings_table.dart';
+import 'package:database_builder/src/bsb_table.dart';
 import 'package:database_builder/src/database_helper.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -313,5 +314,14 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('validates all 1189 Barry Hays timing files against BSB bible table', () async {
+    await createBsbTable(dbHelper);
+    final records = await parseAndValidateAudioTimings(
+      dbHelper: dbHelper,
+      timingsDirPath: 'audio_timings/hays',
+    );
+    expect(records.length, 31086);
   });
 }

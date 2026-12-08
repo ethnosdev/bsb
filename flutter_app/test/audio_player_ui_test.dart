@@ -3,6 +3,7 @@ import 'package:audio_video_progress_bar/audio_video_progress_bar.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/audio/bsb_audio_handler.dart';
@@ -11,6 +12,7 @@ import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
+import 'package:bsb/ui/audio/audio_download_progress_indicator.dart';
 import 'package:bsb/ui/audio/audio_player_bottom_bar.dart';
 import 'package:bsb/ui/audio/audio_player_modal_sheet.dart';
 import 'package:bsb/ui/home/home.dart';
@@ -87,6 +89,16 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   final ValueNotifier<String?> playbackErrorNotifier = ValueNotifier<String?>(
     null,
   );
+
+  @override
+  final ValueNotifier<ChapterDownloadProgress?> downloadProgressNotifier =
+      ValueNotifier<ChapterDownloadProgress?>(null);
+
+  @override
+  AudioDownloadService? get downloadService => null;
+
+  @override
+  Future<bool> Function()? confirmFirstDownload;
 
   @override
   final ValueNotifier<double> speedNotifier = ValueNotifier<double>(1.0);
@@ -338,6 +350,7 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   void dispose() {
     isPlayerVisible.dispose();
     playbackErrorNotifier.dispose();
+    downloadProgressNotifier.dispose();
     speedNotifier.dispose();
     pauseBetweenVersesEnabledNotifier.dispose();
     pauseBetweenVersesSecondsNotifier.dispose();
@@ -1440,6 +1453,84 @@ void main() {
         ),
         isTrue,
       );
+    },
+  );
+
+  testWidgets(
+    'AudioPlayerBottomBar renders fixed 40x40 download progress without layout shift and Close cancels',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AudioPlayerBottomBar(manager: audioManager),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final playRect = tester.getRect(find.byTooltip('Play'));
+      final closeRectBefore = tester.getRect(find.byTooltip('Close Player'));
+      final nextRectBefore = tester.getRect(find.byTooltip('Next Verse'));
+      expect(playRect.width, 40);
+      expect(playRect.height, 40);
+
+      // Indeterminate initial download progress
+      audioManager.downloadProgressNotifier.value =
+          const ChapterDownloadProgress(bookId: 1, chapter: 1, progress: null);
+      await tester.pump();
+      expect(find.byType(AudioDownloadProgressIndicator), findsOneWidget);
+      expect(find.textContaining('%'), findsNothing);
+      expect(tester.getRect(find.byTooltip('Close Player')), closeRectBefore);
+      expect(tester.getRect(find.byTooltip('Next Verse')), nextRectBefore);
+
+      // Determinate percentage
+      audioManager.downloadProgressNotifier.value =
+          const ChapterDownloadProgress(bookId: 1, chapter: 1, progress: 0.42);
+      await tester.pump();
+      expect(find.text('42%'), findsOneWidget);
+      expect(tester.getRect(find.byTooltip('Close Player')), closeRectBefore);
+      expect(tester.getRect(find.byTooltip('Next Verse')), nextRectBefore);
+
+      // Tapping Close cancels/closes player
+      await tester.tap(find.byTooltip('Close Player'));
+      expect(audioManager.stopCalled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'AudioPlayerModalSheet renders 64x64 download progress without layout shift and disables Play tap',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AudioPlayerModalSheet(manager: audioManager)),
+        ),
+      );
+      await tester.pump();
+
+      final playIconFinder = find.byIcon(Icons.play_arrow);
+      final buttonContainerBefore = tester.getSize(
+        find.ancestor(of: playIconFinder, matching: find.byType(InkWell)),
+      );
+      expect(buttonContainerBefore, const Size(64, 64));
+
+      audioManager.downloadProgressNotifier.value =
+          const ChapterDownloadProgress(bookId: 1, chapter: 1, progress: 0.65);
+      await tester.pump();
+
+      expect(find.byType(AudioDownloadProgressIndicator), findsOneWidget);
+      expect(find.text('65%'), findsOneWidget);
+
+      final indicatorInkWell = find.ancestor(
+        of: find.byType(AudioDownloadProgressIndicator),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.getSize(indicatorInkWell), const Size(64, 64));
+
+      // Tapping primary circle while downloading must not trigger play or pause
+      await tester.tap(indicatorInkWell);
+      await tester.pump();
+      expect(audioManager.playCalled, isFalse);
+      expect(audioManager.pauseCalled, isFalse);
     },
   );
 }

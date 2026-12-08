@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/audio/bsb_audio_handler.dart';
 import 'package:bsb/infrastructure/database.dart';
@@ -44,14 +45,19 @@ void setupServiceLocator() {
   getIt.registerLazySingleton<TabManager>(() => TabManager());
   getIt.registerLazySingleton<AppState>(() => AppState());
   getIt.registerLazySingleton<ScreenWakeService>(() => ScreenWakeService());
+  getIt.registerLazySingleton<AudioDownloadService>(
+    () => AudioDownloadService(userSettings: getIt<UserSettings>()),
+  );
 }
 
 Future<void> initAudioService() async {
   if (getIt.isRegistered<AudioPlaybackManager>()) return;
 
+  final downloadService = getIt<AudioDownloadService>();
+
   try {
     final audioHandler = await AudioService.init(
-      builder: () => BsbAudioHandler(),
+      builder: () => BsbAudioHandler(downloadService: downloadService),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.ethnos.bsb.audio',
         androidNotificationChannelName: 'BSB Audio Playback',
@@ -63,15 +69,21 @@ Future<void> initAudioService() async {
     getIt.registerSingleton<AudioHandler>(audioHandler);
     getIt.registerSingleton<BsbAudioHandler>(audioHandler);
     getIt.registerSingleton<AudioPlaybackManager>(
-      AudioPlaybackManager(audioHandler: audioHandler),
+      AudioPlaybackManager(
+        audioHandler: audioHandler,
+        downloadService: downloadService,
+      ),
     );
   } catch (e, stack) {
     debugPrint('AudioService.init failed: $e\n$stack');
-    final fallbackHandler = BsbAudioHandler();
+    final fallbackHandler = BsbAudioHandler(downloadService: downloadService);
     getIt.registerSingleton<AudioHandler>(fallbackHandler);
     getIt.registerSingleton<BsbAudioHandler>(fallbackHandler);
     getIt.registerSingleton<AudioPlaybackManager>(
-      AudioPlaybackManager(audioHandler: fallbackHandler),
+      AudioPlaybackManager(
+        audioHandler: fallbackHandler,
+        downloadService: downloadService,
+      ),
     );
   }
 }

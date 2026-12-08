@@ -19,9 +19,10 @@ import 'package:database_builder/database_builder.dart';
 
 class DatabaseHelper {
   static const _databaseName = "database.db";
-  static const _databaseVersion = 32;
+  static const _databaseVersion = 33;
   late Database _database;
   bool _useBritishSpelling = false;
+  Map<int, int>? _audioChapterSizesCache;
 
   bool get useBritishSpelling => _useBritishSpelling;
 
@@ -35,6 +36,7 @@ class DatabaseHelper {
   void setDatabaseForTesting(Database db) {
     _database = db;
     _chapterWordsCache.clear();
+    _audioChapterSizesCache = null;
   }
 
   @visibleForTesting
@@ -782,5 +784,23 @@ class DatabaseHelper {
     return _useBritishSpelling
         ? BsbTextLocalizer.localize(reference, clean)
         : clean;
+  }
+
+  /// Returns a memoized map of `book_chapter` (`bookId * 1000 + chapter`) to
+  /// MP3 byte sizes from `audio_chapter_sizes`.
+  Future<Map<int, int>> getAudioChapterSizes() async {
+    final cached = _audioChapterSizesCache;
+    if (cached != null) return cached;
+
+    final rows = await _database.query(
+      Schema.audioChapterSizesTable,
+      columns: [Schema.acsColBookChapter, Schema.acsColSizeBytes],
+    );
+    final map = <int, int>{
+      for (final row in rows)
+        row[Schema.acsColBookChapter] as int: row[Schema.acsColSizeBytes] as int,
+    };
+    _audioChapterSizesCache = map;
+    return map;
   }
 }

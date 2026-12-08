@@ -49,20 +49,68 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ScreenWakeService', () {
-    test('enable, disable, and setAwake update isAwake safely', () async {
+    test('acquire and release manage single lease safely', () async {
       final service = ScreenWakeService();
       expect(service.isAwake, isFalse);
 
-      await service.enable();
+      await service.acquire('reader');
       expect(service.isAwake, isTrue);
 
-      await service.disable();
+      await service.release('reader');
+      expect(service.isAwake, isFalse);
+    });
+
+    test('supports overlapping reader and audio_download leases and release order', () async {
+      final service = ScreenWakeService();
       expect(service.isAwake, isFalse);
 
-      await service.setAwake(true);
+      await service.acquire('reader');
       expect(service.isAwake, isTrue);
 
-      await service.setAwake(false);
+      await service.acquire('audio_download');
+      expect(service.isAwake, isTrue);
+
+      // Releasing reader keeps wake lock active because audio_download is held.
+      await service.release('reader');
+      expect(service.isAwake, isTrue);
+
+      // Releasing audio_download disables wake lock.
+      await service.release('audio_download');
+      expect(service.isAwake, isFalse);
+
+      // Reverse order: acquire both, release audio_download first.
+      await service.acquire('reader');
+      await service.acquire('audio_download');
+      await service.release('audio_download');
+      expect(service.isAwake, isTrue);
+      await service.release('reader');
+      expect(service.isAwake, isFalse);
+    });
+
+    test('handles idempotent acquire/release and serialized unawaited calls', () async {
+      final service = ScreenWakeService();
+
+      await service.release('nonexistent');
+      expect(service.isAwake, isFalse);
+
+      await service.acquire('reader');
+      await service.acquire('reader');
+      expect(service.isAwake, isTrue);
+      await service.release('reader');
+      expect(service.isAwake, isFalse);
+
+      // Rapid unawaited calls serialize cleanly without racing.
+      final futures = <Future<void>>[
+        service.acquire('reader'),
+        service.acquire('audio_download'),
+        service.release('reader'),
+        service.release('audio_download'),
+        service.acquire('audio_download'),
+      ];
+      await Future.wait(futures);
+      expect(service.isAwake, isTrue);
+
+      await service.release('audio_download');
       expect(service.isAwake, isFalse);
     });
   });

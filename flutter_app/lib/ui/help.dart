@@ -109,8 +109,9 @@ class HelpPage extends StatelessWidget {
                   title: 'Audio playback',
                   content:
                       'Open the chapter menu and tap "Play Audio" to listen to the chapter, or select a verse '
-                      'or passage, tap "More", and choose "Play Audio". The text highlights and follows along verse by verse. '
-                      'Tap the player bar to open controls for playback speed, pause-before-verse memorization delays, '
+                      'or passage, tap "More", and choose "Play Audio". Chapters download locally for offline listening '
+                      'and can be managed in Settings -> Audio Downloads. The text highlights and follows along verse by verse. '
+                      'Tap the player bar to open controls for playback speed, Pause After Verse memorization delays, '
                       'and repeat modes.',
                   titleStyle: titleStyle,
                   contentStyle: contentStyle,

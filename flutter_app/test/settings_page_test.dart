@@ -12,6 +12,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:bsb/app_state.dart';
 import 'package:bsb/core/theme.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
+import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
@@ -58,6 +60,25 @@ class _CountingSearchService extends BibleSearchService {
   }) async {
     searchCallCount++;
     return const [];
+  }
+}
+
+class _FakeAudioDownloadService extends AudioDownloadService {
+  Completer<void>? indexCompleter;
+
+  _FakeAudioDownloadService() : super(isApplePlatform: false);
+
+  @override
+  Future<void> ensureIndexed() async {
+    if (indexCompleter != null) {
+      await indexCompleter!.future;
+    }
+    if (!storageNotifier.value.isInitialized) {
+      storageNotifier.value = const AudioStorageSnapshot(
+        isInitialized: true,
+        downloadedBytesByBook: {},
+      );
+    }
   }
 }
 
@@ -582,5 +603,52 @@ void main() {
 
       searchManager.dispose();
     });
+  });
+
+  group('SettingsPage Audio Downloads tile', () {
+    testWidgets('renders cleanly without AudioDownloadService registered', (
+      tester,
+    ) async {
+      expect(getIt.isRegistered<AudioDownloadService>(), isFalse);
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Audio Downloads'), findsNothing);
+      expect(find.text('Settings'), findsOneWidget);
+    });
+
+    testWidgets(
+      'omits subtitle before indexing, then shows No audio downloaded or formatted size',
+      (tester) async {
+        final fakeDownload = _FakeAudioDownloadService();
+        final completer = Completer<void>();
+        fakeDownload.indexCompleter = completer;
+        getIt.registerSingleton<AudioDownloadService>(fakeDownload);
+
+        await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(find.text('Audio Downloads'), 200);
+        expect(find.text('Audio'), findsOneWidget);
+        expect(find.text('Audio Downloads'), findsOneWidget);
+        expect(find.text('No audio downloaded'), findsNothing);
+        expect(find.textContaining('downloaded'), findsNothing);
+
+        // Complete indexing with 0 bytes
+        completer.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('No audio downloaded'), findsOneWidget);
+
+        // Update snapshot with downloaded bytes
+        fakeDownload.storageNotifier.value = const AudioStorageSnapshot(
+          isInitialized: true,
+          downloadedBytesByBook: {
+            1: {1: 3400000},
+          },
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('3.4 MB downloaded'), findsOneWidget);
+      },
+    );
   });
 }

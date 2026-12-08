@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:bsb/app_state.dart';
 import 'package:bsb/core/font_scale.dart';
+import 'package:bsb/infrastructure/audio/audio_download_service.dart';
+import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/annotations/annotation_file_handler.dart';
+import 'package:bsb/ui/settings/audio/audio_manager_page.dart';
 import 'package:bsb/ui/settings/theme/theme_selection_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +25,9 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     appState = getIt<AppState>();
+    if (getIt.isRegistered<AudioDownloadService>()) {
+      unawaited(getIt<AudioDownloadService>().ensureIndexed());
+    }
   }
 
   @override
@@ -410,6 +418,46 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                 ),
+                if (getIt.isRegistered<AudioDownloadService>()) ...[
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                    child: Text(
+                      'Audio',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  ValueListenableBuilder<AudioStorageSnapshot>(
+                    valueListenable:
+                        getIt<AudioDownloadService>().storageNotifier,
+                    builder: (context, snapshot, _) {
+                      final Widget? subtitle = !snapshot.isInitialized
+                          ? null
+                          : Text(
+                              snapshot.totalDownloadedBytes == 0
+                                  ? 'No audio downloaded'
+                                  : '${formatAudioBytes(snapshot.totalDownloadedBytes)} downloaded',
+                            );
+                      return ListTile(
+                        leading: const Icon(Icons.headphones_outlined),
+                        title: const Text('Audio Downloads'),
+                        subtitle: subtitle,
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const AudioManagerPage(),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
                 const Divider(),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),

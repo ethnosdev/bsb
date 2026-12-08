@@ -1,3 +1,8 @@
+# 2.10.0 - [unpublished]
+
+- Use a newer audio recording (Hays).
+- Download audio before playing.
+
 # 2.9.0 - 2026.11.19
 
 - Redesigned the theme chooser and custom theme editor.
