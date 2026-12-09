@@ -2,6 +2,7 @@
 
 - Use a newer audio recording (Hays).
 - Download audio before playing.
+- Fix typos in Numbers 24:11 ("Therefore , flee") and Jeremiah 22:24 ("evenif").
 
 # 2.9.0 - 2026.11.19
 

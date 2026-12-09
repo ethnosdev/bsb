@@ -441,6 +441,20 @@ void main() {
       expect(job1622, contains('I will go the way of no return.'));
       expect(job1622, isNot(contains('[’’]')));
     });
+
+    test('repaired typos in Num 24:11 and Jer 22:24 have clean text', () {
+      final num2411 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 4024011;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(num2411, contains('Therefore, flee at once to your home!'));
+      expect(num2411, isNot(contains('Therefore , flee')));
+
+      final jer2224 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 24022024;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(jer2224, contains('“even if you, Coniah'));
+      expect(jer2224, isNot(contains('evenif')));
+    });
   });
 
   group('Paragraph Format Invariants', () {
@@ -701,6 +715,19 @@ void main() {
       expect(rows.first['lang'], equals(2)); // Greek
       expect(rows.first['original'], equals('Ἐν'));
       expect(rows.first['english'], equals('In'));
+    });
+
+    test('Numbers 24:11 in interlinear has clean "Therefore, flee" gloss', () {
+      final rows = db.select('''
+        SELECT e.${Schema.engColWord} as english
+        FROM ${Schema.interlinearTable} i
+        JOIN ${Schema.englishTable} e ON i.${Schema.ilColEnglish} = e.${Schema.engColId}
+        WHERE i.${Schema.ilColReference} = 4024011;
+      ''');
+
+      final englishWords = rows.map((r) => r['english'] as String).toList();
+      expect(englishWords, contains('Therefore, flee'));
+      expect(englishWords, isNot(contains('Therefore , flee')));
     });
   });
 

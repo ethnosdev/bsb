@@ -37,7 +37,9 @@ It is highly preferable that the source files be edited by the BSB team at the s
 Known errors:
 
 - Genesis 35:18 (remove "vvv " before "him")
+- Numbers 24:11 (change "Therefore , flee" to "Therefore, flee")
 - Judges 1:6 (move \p marker to the beginning of verse 6)
+- Jeremiah 22:24 (change "evenif" to "even if")
 - Habakkuk 3:19 (change \mr marker to \d and add \b on line above)
 - Luke 9:33 (change "( vvv " to "(")
 - Acts 4:36 (change "(vvv " to "(")
