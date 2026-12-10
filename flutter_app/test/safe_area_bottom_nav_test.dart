@@ -20,6 +20,7 @@ import 'package:bsb/ui/text/note_editor_sheet.dart';
 import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:bsb/ui/text/text_screen.dart';
 import 'package:scripture/scripture.dart';
+import 'package:scripture/usfm_core.dart';
 
 class FakeDatabaseHelper implements DatabaseHelper {
   @override

@@ -17,6 +17,7 @@ import 'package:bsb/ui/playlists/widgets/add_to_playlist_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scripture/scripture.dart';
+import 'package:scripture/usfm_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeDatabaseHelper implements DatabaseHelper {

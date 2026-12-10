@@ -2,8 +2,7 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm.dart';
 
 void main() {
   final sampleLines = [

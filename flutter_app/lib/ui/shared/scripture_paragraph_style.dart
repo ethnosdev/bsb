@@ -2,8 +2,7 @@ import 'package:bsb/app_state.dart';
 import 'package:bsb/core/theme.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm.dart';
 
 /// Builds a [UsfmParagraphStyle] applying full-opacity verse numbers and
 /// optional Words of Jesus coloring from [ScriptureTheme].

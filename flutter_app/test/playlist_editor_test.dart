@@ -7,8 +7,7 @@ import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/playlist_editor_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 class FakePlaylistDbHelper implements AnnotationDatabaseHelper {
   final List<Playlist> _playlists = [];

@@ -12,8 +12,7 @@ import 'package:bsb/infrastructure/word_cluster.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:database_builder/database_builder.dart';
 

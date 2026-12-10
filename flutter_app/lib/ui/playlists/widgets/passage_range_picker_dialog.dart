@@ -11,8 +11,7 @@ import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 class PassageRangePickerResult {
   final Reference reference;

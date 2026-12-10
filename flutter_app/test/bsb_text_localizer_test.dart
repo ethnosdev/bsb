@@ -5,8 +5,7 @@ import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/infrastructure/word_cluster.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

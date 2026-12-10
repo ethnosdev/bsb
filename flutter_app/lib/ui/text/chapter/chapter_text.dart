@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData;
 import 'package:database_builder/database_builder.dart';
 import 'package:scripture/scripture.dart';
+import 'package:scripture/usfm.dart';
 
 class ChapterText extends StatefulWidget {
   const ChapterText({

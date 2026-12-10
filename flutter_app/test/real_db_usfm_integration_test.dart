@@ -18,7 +18,7 @@ import 'package:bsb/ui/text/chapter/chapter_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -391,6 +391,62 @@ void main() {
           isNot(equals(ThemeData.light().colorScheme.onSurface)),
         );
         expect(words[0].style.color, equals(words[2].style.color));
+      },
+    );
+
+    testWidgets(
+      r'PlaylistPresentationPage retains red-letter \wj and \add italics on mid-verse trimmed passage (verse == 0 / id == -1)',
+      (tester) async {
+        await appState.setWordsOfJesusInRed(true);
+
+        final playlist = Playlist(
+          id: 'real-db-mid-verse-test',
+          title: 'Light of the World Mid-Verse',
+          createdAt: DateTime(2026, 12, 10),
+          updatedAt: DateTime(2026, 12, 10),
+          items: [
+            PlaylistItem.reference(
+              id: 'item-1',
+              orderIndex: 0,
+              reference: Reference(
+                bookId: 40,
+                chapter: 5,
+                verse: 14,
+                endVerse: 16,
+              ),
+              startWordId: 40005015001, // "do"
+              endWordId: 40005015005, // "lamp"
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: PlaylistPresentationPage(playlist: playlist),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        expect(find.byType(VerseNumberWidget), findsNothing);
+
+        final words = tester
+            .widgetList<WordWidget>(find.byType(WordWidget))
+            .toList();
+        expect(
+          words.map((w) => w.text).toList(),
+          equals(['do', 'people', 'light', 'a', 'lamp']),
+        );
+
+        final defaultColor = ThemeData.light().colorScheme.onSurface;
+        for (final word in words) {
+          expect(word.style.color, isNot(equals(defaultColor)));
+          expect(word.style.color, equals(words[0].style.color));
+        }
+
+        expect(words[1].style.fontStyle, equals(FontStyle.italic));
+        expect(words[0].style.fontStyle, isNot(equals(FontStyle.italic)));
+        expect(words[2].style.fontStyle, isNot(equals(FontStyle.italic)));
       },
     );
   });

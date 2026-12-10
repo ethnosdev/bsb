@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 import 'book_id.dart';
 import 'database_helper.dart';

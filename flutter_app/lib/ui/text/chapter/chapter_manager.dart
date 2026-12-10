@@ -9,7 +9,7 @@ import 'package:bsb/infrastructure/source_texts.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 class ChapterManager {
   final _dbHelper = getIt<DatabaseHelper>();

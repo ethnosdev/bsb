@@ -1,6 +1,5 @@
 import 'package:bsb/infrastructure/reference.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 /// Information about a single biblical word in a passage, including its packed word ID.
 class ScriptureWordInfo {
@@ -176,135 +175,32 @@ List<UsfmLine> trimPassageLines(
       currentWordOffset = 0;
     }
 
-    final outerTokenizer = RegExp(
-      r'(\\f.+?\\f\*)|(\s+)|((?:\\(?:wj|add)(?:\*|(?![*a-zA-Z])\s?)|(?!\\f(?![a-zA-Z]))[^\s])+)',
-    );
-    final chunkScanner = RegExp(
-      r'(\\wj\*)|(\\wj(?![*a-zA-Z])\s?)|(\\add\*)|(\\add(?![*a-zA-Z])\s?)|([^\\]+|\\)',
-    );
-    final matches = outerTokenizer.allMatches(line.text);
+    final elements = UsfmParser.getWords(line, currentWordOffset);
+    int lineWordCount = 0;
+    final keptWords = <(UsfmWord word, bool attachToPrevious)>[];
+    bool prevWasFootnote = false;
 
-    final buffer = StringBuffer();
-    bool inWj = false;
-    bool inAdd = false;
-    bool wjOpen = false;
-    bool addOpen = false;
-    bool hasKeptWords = false;
-
-    for (final match in matches) {
-      // Footnote token
-      if (match.group(1) != null) continue;
-
-      // Non-whitespace chunk (may contain inline \wj / \add tags)
-      final chunk = match.group(3);
-      if (chunk == null) continue;
-
-      final parts = chunkScanner.allMatches(chunk).toList();
-      final hasText = parts.any((p) => p.group(5) != null);
-
-      if (!hasText) {
-        for (final part in parts) {
-          if (part.group(1) != null) {
-            inWj = false;
-          } else if (part.group(2) != null) {
-            inWj = true;
-          } else if (part.group(3) != null) {
-            inAdd = false;
-          } else if (part.group(4) != null) {
-            inAdd = true;
-          }
-        }
+    for (final element in elements) {
+      if (element is Footnote) {
+        prevWasFootnote = true;
         continue;
       }
-
-      final id = (line.bookChapterVerse * 1000) + currentWordOffset;
-      currentWordOffset++;
-
-      if (id < effectiveStart || id > effectiveEnd) {
-        for (final part in parts) {
-          if (part.group(1) != null) {
-            inWj = false;
-          } else if (part.group(2) != null) {
-            inWj = true;
-          } else if (part.group(3) != null) {
-            inAdd = false;
-          } else if (part.group(4) != null) {
-            inAdd = true;
-          }
+      if (element is UsfmWord) {
+        lineWordCount++;
+        final attach = prevWasFootnote && isPunctuation(element.text);
+        prevWasFootnote = false;
+        if (element.id >= effectiveStart && element.id <= effectiveEnd) {
+          keptWords.add((element, attach));
         }
-        continue;
+      } else {
+        prevWasFootnote = false;
       }
-
-      if (addOpen && !inAdd) {
-        buffer.write(r'\add*');
-        addOpen = false;
-      }
-      if (wjOpen && !inWj) {
-        buffer.write(r'\wj*');
-        wjOpen = false;
-      }
-
-      if (buffer.isNotEmpty) {
-        buffer.write(' ');
-      }
-
-      for (final part in parts) {
-        if (part.group(1) != null) {
-          inWj = false;
-          if (wjOpen) {
-            if (addOpen) {
-              buffer.write(r'\add*');
-              addOpen = false;
-            }
-            buffer.write(r'\wj*');
-            wjOpen = false;
-          }
-        } else if (part.group(2) != null) {
-          inWj = true;
-          if (!wjOpen) {
-            buffer.write(r'\wj ');
-            wjOpen = true;
-          }
-        } else if (part.group(3) != null) {
-          inAdd = false;
-          if (addOpen) {
-            buffer.write(r'\add*');
-            addOpen = false;
-          }
-        } else if (part.group(4) != null) {
-          inAdd = true;
-          if (inWj && !wjOpen) {
-            buffer.write(r'\wj ');
-            wjOpen = true;
-          }
-          if (!addOpen) {
-            buffer.write(r'\add ');
-            addOpen = true;
-          }
-        } else if (part.group(5) != null) {
-          if (inWj && !wjOpen) {
-            buffer.write(r'\wj ');
-            wjOpen = true;
-          }
-          if (inAdd && !addOpen) {
-            buffer.write(r'\add ');
-            addOpen = true;
-          }
-          buffer.write(part.group(5)!);
-        }
-      }
-
-      hasKeptWords = true;
     }
+    currentWordOffset += lineWordCount;
 
-    if (!hasKeptWords) continue;
+    if (keptWords.isEmpty) continue;
 
-    if (addOpen) {
-      buffer.write(r'\add*');
-    }
-    if (wjOpen) {
-      buffer.write(r'\wj*');
-    }
+    final trimmedText = _serializeUsfmWords(keptWords);
 
     // Check if the first word of this verse was trimmed away
     final wasFirstWordOfVerseTrimmed =
@@ -320,11 +216,72 @@ List<UsfmLine> trimPassageLines(
     trimmedLines.add(
       UsfmLine(
         bookChapterVerse: resolvedBookChapterVerse,
-        text: buffer.toString(),
+        text: trimmedText,
         format: line.format,
       ),
     );
   }
 
   return trimmedLines;
+}
+
+/// Serializes kept [UsfmWord] tokens back into USFM text while preserving
+/// strict `\wj` (outer) and `\add` (inner) tag nesting.
+String _serializeUsfmWords(
+  List<(UsfmWord word, bool attachToPrevious)> words,
+) {
+  final buffer = StringBuffer();
+  bool wjOpen = false;
+  bool addOpen = false;
+
+  void closeTagsFor(bool wantWj, bool wantAdd) {
+    if (addOpen && (!wantAdd || wantWj != wjOpen)) {
+      buffer.write(r'\add*');
+      addOpen = false;
+    }
+    if (wjOpen && !wantWj) {
+      buffer.write(r'\wj*');
+      wjOpen = false;
+    }
+  }
+
+  void openTagsFor(bool wantWj, bool wantAdd) {
+    if (wantWj && !wjOpen) {
+      buffer.write(r'\wj ');
+      wjOpen = true;
+    }
+    if (wantAdd && !addOpen) {
+      buffer.write(r'\add ');
+      addOpen = true;
+    }
+  }
+
+  for (final (word, attachToPrevious) in words) {
+    final segments =
+        word.segments ??
+        [
+          UsfmWordSegment(
+            text: word.text,
+            isAdded: word.isAdded,
+            isWordsOfJesus: word.isWordsOfJesus,
+          ),
+        ];
+
+    if (buffer.isNotEmpty) {
+      final first = segments.first;
+      closeTagsFor(first.isWordsOfJesus, first.isAdded);
+      if (!attachToPrevious) {
+        buffer.write(' ');
+      }
+    }
+
+    for (final seg in segments) {
+      closeTagsFor(seg.isWordsOfJesus, seg.isAdded);
+      openTagsFor(seg.isWordsOfJesus, seg.isAdded);
+      buffer.write(seg.text);
+    }
+  }
+
+  closeTagsFor(false, false);
+  return buffer.toString();
 }

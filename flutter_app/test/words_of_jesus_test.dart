@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:bsb/ui/settings/theme/scripture_theme_preview_card.dart';
 import 'package:bsb/ui/settings/theme/theme_selection_page.dart';
 import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeWordsOfJesusDbHelper implements DatabaseHelper {

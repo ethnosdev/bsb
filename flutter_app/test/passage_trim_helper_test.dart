@@ -1,8 +1,7 @@
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scripture/scripture.dart';
-import 'package:scripture/scripture_core.dart';
+import 'package:scripture/usfm_core.dart';
 
 void main() {
   group('Passage Trim Helper Tests', () {
@@ -195,5 +194,87 @@ void main() {
       final trimmedOpen = trimPassageLines(linesOpen, 9013001001, 9013001002);
       expect(trimmedOpen.first.text, equals(r'\wj \add forty-\add*two \add many\add*\wj*'));
     });
+
+    test(
+      r'trimPassageLines attaches footnote-adjacent punctuation without stray space',
+      () {
+        final plainLines = [
+          UsfmLine(
+            bookChapterVerse: 41012011, // Mark 12:11
+            text: r'in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?”',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        final plainWords = extractWordsFromLines(plainLines);
+        expect(
+          plainWords.map((w) => w.word).toList(),
+          equals(['in', 'our', 'eyes’', '?”']),
+        );
+
+        final trimmedPlain = trimPassageLines(
+          plainLines,
+          41012011000,
+          41012011003,
+        );
+        expect(trimmedPlain.single.text, equals('in our eyes’?”'));
+
+        final wjLines = [
+          UsfmLine(
+            bookChapterVerse: 41012011,
+            text: r'\wj in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?”\wj*',
+            format: ParagraphFormat.p,
+          ),
+        ];
+        final trimmedWj = trimPassageLines(wjLines, 41012011000, 41012011003);
+        expect(trimmedWj.single.text, equals(r'\wj in our eyes’?”\wj*'));
+
+        final trimmedMidWj = trimPassageLines(
+          wjLines,
+          41012011002,
+          41012011003,
+        );
+        expect(trimmedMidWj.single.text, equals(r'\wj eyes’?”\wj*'));
+      },
+    );
+
+    test(
+      r'trimPassageLines preserves nested \wj and \add flags across \wj boundaries',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 40005015,
+            text: r'start \add before \wj inside\wj* after\add* end',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        final originalWords = UsfmParser.parse(lines, showHeadings: false)
+            .paragraphs
+            .expand((p) => p.content)
+            .whereType<UsfmWord>()
+            .toList();
+
+        // Trim from "before" (index 1) to "after" (index 3)
+        final trimmed = trimPassageLines(lines, 40005015001, 40005015003);
+        expect(trimmed.length, equals(1));
+
+        final trimmedWords = UsfmParser.parse(trimmed, showHeadings: false)
+            .paragraphs
+            .expand((p) => p.content)
+            .whereType<UsfmWord>()
+            .toList();
+
+        final expectedOriginals = originalWords.sublist(1, 4);
+        expect(trimmedWords.length, equals(expectedOriginals.length));
+        for (var i = 0; i < trimmedWords.length; i++) {
+          final actual = trimmedWords[i];
+          final expected = expectedOriginals[i];
+          expect(actual.text, equals(expected.text));
+          expect(actual.isWordsOfJesus, equals(expected.isWordsOfJesus));
+          expect(actual.isAdded, equals(expected.isAdded));
+        }
+      },
+    );
   });
 }

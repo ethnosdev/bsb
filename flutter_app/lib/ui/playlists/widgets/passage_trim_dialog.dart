@@ -4,6 +4,7 @@ import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
 import 'package:bsb/ui/shared/scripture_paragraph_style.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scripture/scripture.dart';
+import 'package:scripture/usfm.dart';
 
 class PassageTrimResult {
   final int? startWordId;
