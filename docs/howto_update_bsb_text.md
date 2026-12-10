@@ -18,11 +18,8 @@ Download the USFM files and the Translation Tables
 
 ## Prepare translation tables
 
-- Open the file bsb_tables.xlsx
-- Check a verse to make sure it has the latest updates.
-- Sort the rows by Heb Sort then Greek Sort columns (not by the default BSB Sort column)
-- Save as a CSV file with Tab field delimiters.
-- Store in `database_builder/bsb_tables/` folder.
+- Download `bsb_tables.tsv` from the BSB downloads page.
+- Store it directly at `database_builder/bsb_tables/bsb_tables.tsv` in its native `BSB Sort` order (no manual Excel sorting, CSV conversion, or TSV edits are needed; `database_builder` sorts rows by `(Heb Sort, Greek Sort, BSB Sort)` and normalizes stray ` ,` → `,` at build time).
 
 ## Prepare USFM files
 
@@ -34,15 +31,17 @@ Download the USFM files and the Translation Tables
 
 It is highly preferable that the source files be edited by the BSB team at the source, but if there are mistakes that haven't been fixed yet then edit them here.
 
-Known errors:
+Known errors (handled manually in `bsb_usfm/` until fixed upstream):
 
-- Genesis 35:18 (remove "vvv " before "him")
-- Numbers 24:11 (change "Therefore , flee" to "Therefore, flee")
-- Judges 1:6 (move \p marker to the beginning of verse 6)
-- Jeremiah 22:24 (change "evenif" to "even if")
-- Habakkuk 3:19 (change \mr marker to \d and add \b on line above)
-- Luke 9:33 (change "( vvv " to "(")
-- Acts 4:36 (change "(vvv " to "(")
+- Judges 1:6 (move `\p` marker to the beginning of verse 6)
+- Jeremiah 22:24 (change `evenif` to `even if`)
+- Habakkuk 3:19 (add `\b` on the line above `\d For the choirmaster. With stringed instruments.`)
+
+Automated USFM normalizations applied at build time in `database_builder/lib/src/bsb_table.dart` (`_normalizeUsfmLine` / `createBsbTable`):
+
+- `\lf` is mapped to `pmo` in `database.db`.
+- `\add ... \add*` spans are preserved for italic rendering, with chapter-opening `\add “\add*` unwrapped to `“`, trailing space before `\add*` trimmed, and leading commas inside `\add , ...` moved outside.
+- Bare `’’` (and `[’’]`) quote-validation artifacts are stripped, missing spaces after `\f*` before `\add`/`\wj`/`[a-zA-Z]` are inserted, and main-text punctuation/quote/double-space artifacts are cleaned while preserving footnotes and ellipses.
 
 ## Create and verify the database
 

@@ -3,10 +3,10 @@ import 'package:database_builder/database_builder.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('transliterateHebrew achieves >96% match rate across bsb_tables.csv', () {
-    final file = File('bsb_tables/bsb_tables.csv');
+  test('transliterateHebrew achieves >96% match rate across bsb_tables.tsv', () {
+    final file = File(bsbTablesPath);
     if (!file.existsSync()) {
-      print('bsb_tables.csv not found, skipping benchmark test.');
+      print('bsb_tables.tsv not found, skipping benchmark test.');
       return;
     }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:database_builder/src/bsb_tables_loader.dart';
 import 'package:database_builder/src/language/transliterate.dart';
 
 void mapTransliteration() {
@@ -34,7 +35,7 @@ void mapTransliteration() {
 // For the return value, the first string is the greek word
 // and the second string is the transliteration.
 Set<(String, String)> uniqueGreekWords() {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
   int colLanguage = 4;
   int colGreek = 5;
@@ -71,7 +72,7 @@ Set<String> uniqueGreekChars(Set<(String, String)> uniqueWords) {
 
 void testTransliterator() {
   // get the file
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   // get all of the lines in the file
   final lines = file.readAsLinesSync();
   // loop through every line
@@ -112,7 +113,7 @@ final _ignore = {
 };
 
 void testHebrewTransliterator({int maxErrors = 10}) {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
 
   int total = 0;

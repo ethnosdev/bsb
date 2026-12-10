@@ -1,0 +1,397 @@
+import 'dart:io';
+
+import 'package:bsb/app_state.dart';
+import 'package:bsb/infrastructure/annotation_database.dart';
+import 'package:bsb/infrastructure/annotation_models.dart';
+import 'package:bsb/infrastructure/annotation_service.dart';
+import 'package:bsb/infrastructure/database.dart';
+import 'package:bsb/infrastructure/playlist_models.dart';
+import 'package:bsb/infrastructure/playlist_service.dart';
+import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/search/bible_search_service.dart';
+import 'package:bsb/infrastructure/service_locator.dart';
+import 'package:bsb/infrastructure/verse_element.dart';
+import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
+import 'package:bsb/ui/settings/user_settings.dart';
+import 'package:bsb/ui/tabs/tab_manager.dart';
+import 'package:bsb/ui/text/chapter/chapter_text.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:scripture/scripture.dart';
+import 'package:scripture/scripture_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<List<Highlight>> getHighlightsForChapter(
+    int bookId,
+    int chapter,
+  ) async => [];
+
+  @override
+  Future<List<Note>> getNotesForChapter(int bookId, int chapter) async => [];
+
+  @override
+  Future<List<Playlist>> getAllPlaylists() async => [];
+
+  @override
+  Future<Playlist?> getPlaylistById(String id) async => null;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+
+  late Database rawDb;
+  late DatabaseHelper dbHelper;
+  late UserSettings userSettings;
+  late AppState appState;
+
+  setUpAll(() async {
+    final dbPath = '${Directory.current.path}/assets/database/database.db';
+    rawDb = await databaseFactoryFfi.openDatabase(
+      dbPath,
+      options: OpenDatabaseOptions(readOnly: true),
+    );
+  });
+
+  tearDownAll(() async {
+    await rawDb.close();
+  });
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await getIt.reset();
+
+    dbHelper = DatabaseHelper();
+    dbHelper.setDatabaseForTesting(rawDb);
+    getIt.registerSingleton<DatabaseHelper>(dbHelper);
+
+    userSettings = UserSettings();
+    await userSettings.init();
+    getIt.registerSingleton<UserSettings>(userSettings);
+
+    appState = AppState();
+    await appState.init();
+    getIt.registerSingleton<AppState>(appState);
+
+    final annotationDb = _FakeAnnotationDbHelper();
+    getIt.registerSingleton<AnnotationDatabaseHelper>(annotationDb);
+    getIt.registerSingleton<AnnotationService>(
+      AnnotationService(dbHelper: annotationDb),
+    );
+    getIt.registerSingleton<PlaylistService>(
+      PlaylistService(dbHelper: annotationDb),
+    );
+
+    final tabManager = TabManager();
+    await tabManager.init();
+    getIt.registerSingleton<TabManager>(tabManager);
+  });
+
+  tearDown(() async {
+    await getIt.reset();
+  });
+
+  Future<void> pumpUntilWordsLoaded(WidgetTester tester) async {
+    for (int i = 0; i < 40; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+      if (find.byType(WordWidget).evaluate().isNotEmpty) {
+        await tester.pump();
+        return;
+      }
+    }
+    fail('Timed out waiting for WordWidget to load from database.db');
+  }
+
+  group('Real Database UI & Query Integration Tests', () {
+    testWidgets(
+      r'Matthew 5:15 renders nested \wj + \add in red italics in ChapterText',
+      (tester) async {
+        await appState.setWordsOfJesusInRed(true);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 40, chapter: 5)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        // Verse 15 word IDs: 40005015000 = "Neither", 001 = "do", 002 = "people" (\add)
+        final neither = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015000,
+          ),
+        );
+        final people = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015002,
+          ),
+        );
+        final light = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015003,
+          ),
+        );
+
+        expect(neither.text, equals('Neither'));
+        expect(neither.style.color, isNot(equals(ThemeData.light().colorScheme.onSurface)));
+        expect(neither.style.fontStyle, isNot(FontStyle.italic));
+
+        expect(people.text, equals('people'));
+        expect(people.style.color, equals(neither.style.color));
+        expect(people.style.fontStyle, equals(FontStyle.italic));
+
+        expect(light.text, equals('light'));
+        expect(light.style.color, equals(neither.style.color));
+        expect(light.style.fontStyle, isNot(FontStyle.italic));
+      },
+    );
+
+    testWidgets(
+      '1 Samuel 13:1 renders forty-two as one WordWidget with italic/upright spans',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 9, chapter: 13)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        final fortyTwo = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.text == 'forty-two',
+          ),
+        );
+        expect(fortyTwo.spans, isNotNull);
+        expect(fortyTwo.spans!.length, equals(2));
+        expect(fortyTwo.spans![0].text, equals('forty-'));
+        expect(fortyTwo.spans![0].style?.fontStyle, equals(FontStyle.italic));
+        expect(fortyTwo.spans![1].text, equals('two'));
+        expect(fortyTwo.spans![1].style?.fontStyle, isNot(FontStyle.italic));
+      },
+    );
+
+    testWidgets(
+      r'Psalm 9:1 \d title reverses italics on \add words in ChapterText',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 19, chapter: 9)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        final wordWidgets = tester
+            .widgetList<WordWidget>(find.byType(WordWidget))
+            .toList();
+        // Title starts with: "For the choirmaster. To \add the tune of\add* “The Death of the Son.”"
+        final tune = wordWidgets.firstWhere((w) => w.text == 'tune');
+        final death = wordWidgets.firstWhere((w) => w.text == 'Death');
+        final son = wordWidgets.firstWhere((w) => w.text == 'Son.”');
+
+        expect(tune.style.fontStyle, equals(FontStyle.normal));
+        expect(death.style.fontStyle, equals(FontStyle.italic));
+        expect(son.style.fontStyle, equals(FontStyle.italic));
+      },
+    );
+
+    testWidgets(
+      '1 Corinthians 3:5 renders italic "role" with upright "." in a single WordWidget',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 46, chapter: 3)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        final rolePeriod = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) =>
+                w is WordWidget &&
+                w.id ~/ 1000 == 46003005 &&
+                w.text == 'role.',
+          ),
+        );
+        expect(rolePeriod.spans, isNotNull);
+        expect(rolePeriod.spans!.length, equals(2));
+        expect(rolePeriod.spans![0].text, equals('role'));
+        expect(rolePeriod.spans![0].style?.fontStyle, equals(FontStyle.italic));
+        expect(rolePeriod.spans![1].text, equals('.'));
+        expect(rolePeriod.spans![1].style?.fontStyle, isNot(FontStyle.italic));
+      },
+    );
+
+    testWidgets(
+      r'Matthew 20:1 unwraps chapter-opening \add “\add* so opening quote is upright',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 40, chapter: 20)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        final opening = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40020001000,
+          ),
+        );
+        expect(opening.text, equals('“For'));
+        expect(opening.style.fontStyle, isNot(FontStyle.italic));
+        expect(opening.spans, isNull);
+      },
+    );
+
+    test('Genesis 1 (pmo), Judges 1:6, Habakkuk 3:19, and Jeremiah 22:24 load with expected structure and text', () async {
+      final gen1 = await dbHelper.getChapter(1, 1);
+      expect(gen1.any((l) => l.format == ParagraphFormat.pmo), isTrue);
+
+      final jdg1 = await dbHelper.getChapter(7, 1);
+      final jdg16 = jdg1.where((l) => l.verse == 6).toList();
+      expect(jdg16, isNotEmpty);
+      expect(jdg16.first.format, equals(ParagraphFormat.p));
+      expect(jdg16.first.text, startsWith('As Adoni-bezek fled,'));
+
+      final hab3 = await dbHelper.getChapter(35, 3);
+      final habLastTwo = hab3.sublist(hab3.length - 2);
+      expect(habLastTwo[0].format, equals(ParagraphFormat.b));
+      expect(habLastTwo[1].format, equals(ParagraphFormat.d));
+      expect(
+        habLastTwo[1].text,
+        equals('For the choirmaster. With stringed instruments.'),
+      );
+
+      final jer22 = await dbHelper.getChapter(24, 22);
+      final jer2224 = jer22.where((l) => l.verse == 24).map((l) => l.text).join(' ');
+      expect(jer2224, contains('“even if you, Coniah'));
+      expect(jer2224, isNot(contains('evenif')));
+    });
+
+    test('Interlinear Genesis 35:18 and Numbers 24:11 have clean glosses', () async {
+      final gen3518 = await dbHelper.getOriginalLanguageData(
+        Reference(bookId: 1, chapter: 35, verse: 18),
+      );
+      final genWords = gen3518.whereType<OriginalWord>().toList();
+      expect(genWords.any((w) => w.englishGloss == 'him'), isTrue);
+      expect(genWords.any((w) => w.englishGloss.contains('vvv')), isFalse);
+
+      final num2411 = await dbHelper.getOriginalLanguageData(
+        Reference(bookId: 4, chapter: 24, verse: 11),
+      );
+      final numWords = num2411.whereType<OriginalWord>().toList();
+      expect(numWords.any((w) => w.englishGloss == 'Therefore, flee'), isTrue);
+      expect(
+        numWords.any((w) => w.englishGloss.contains('Therefore , flee')),
+        isFalse,
+      );
+    });
+
+    test('Search finds Genesis 2:18 and Matthew 5:15 across US and British modes', () async {
+      final searchService = BibleSearchService(dbHelper: dbHelper);
+      for (final isBritish in [false, true]) {
+        dbHelper.setUseBritishSpelling(isBritish);
+        final gen218 = await searchService.searchVerses(
+          query: 'It is not good for the man',
+          isExact: true,
+        );
+        expect(gen218.map((r) => r.reference.packedVerse), equals([1002018]));
+
+        final matt515 = await searchService.searchVerses(
+          query: 'Neither do people light a lamp',
+          isExact: true,
+        );
+        expect(matt515.map((r) => r.reference.packedVerse), equals([40005015]));
+      }
+    });
+
+    testWidgets(
+      r'British spelling mode converts \add words while preserving italic styling',
+      (tester) async {
+        await appState.setUseBritishSpelling(true);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: const Scaffold(body: ChapterText(bookId: 19, chapter: 101)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        // Psalm 101:6 contains "\add favor\add*" -> "favour" in italics
+        final favour = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) =>
+                w is WordWidget &&
+                w.id ~/ 1000 == 19101006 &&
+                w.text == 'favour',
+          ),
+        );
+        expect(favour.style.fontStyle, equals(FontStyle.italic));
+      },
+    );
+
+    testWidgets(
+      r'PlaylistPresentationPage renders real Matthew 5:14-16 with \add italics and stripped footnotes',
+      (tester) async {
+        await appState.setWordsOfJesusInRed(true);
+
+        final playlist = Playlist(
+          id: 'real-db-test',
+          title: 'Light of the World',
+          createdAt: DateTime(2026, 12, 10),
+          updatedAt: DateTime(2026, 12, 10),
+          items: [
+            PlaylistItem.reference(
+              id: 'item-1',
+              orderIndex: 0,
+              reference: Reference(
+                bookId: 40,
+                chapter: 5,
+                verse: 14,
+                endVerse: 16,
+              ),
+              startWordId: 40005015000, // "Neither"
+              endWordId: 40005015005, // "lamp"
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: PlaylistPresentationPage(playlist: playlist),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        final words = tester
+            .widgetList<WordWidget>(find.byType(WordWidget))
+            .toList();
+        expect(
+          words.map((w) => w.text).toList(),
+          equals(['Neither', 'do', 'people', 'light', 'a', 'lamp']),
+        );
+        expect(words[2].style.fontStyle, equals(FontStyle.italic));
+        expect(
+          words[0].style.color,
+          isNot(equals(ThemeData.light().colorScheme.onSurface)),
+        );
+        expect(words[0].style.color, equals(words[2].style.color));
+      },
+    );
+  });
+}

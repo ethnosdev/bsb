@@ -339,12 +339,13 @@ void main() {
       expect(parensInCrossRefs, equals(0));
     });
 
-    test('zero rows where text starts with a non-wj backslash marker', () {
+    test('zero rows where text starts with a non-wj/non-add backslash marker', () {
       final startsWithBackslash =
           db.select('''
         SELECT count(*) as c FROM ${Schema.bibleTextTable}
         WHERE ${Schema.colText} LIKE '\\%'
-          AND ${Schema.colText} NOT LIKE '\\wj%';
+          AND ${Schema.colText} NOT LIKE '\\wj%'
+          AND ${Schema.colText} NOT LIKE '\\add%';
       ''').first['c']
               as int;
 
@@ -375,7 +376,7 @@ void main() {
       expect(unclosedFootnotes, equals(0));
     });
 
-    test('Matthew 5:15 has properly formatted Words of Jesus', () {
+    test('Matthew 5:15 has properly formatted Words of Jesus and added words', () {
       final rows = db.select('''
         SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable}
         WHERE ${Schema.colReference} = 40005015;
@@ -383,7 +384,8 @@ void main() {
 
       expect(rows, isNotEmpty);
       final text = rows.first['text'] as String;
-      expect(text, contains('Neither do people light a lamp'));
+      expect(cleanVerseText(text), contains('Neither do people light a lamp'));
+      expect(text, contains(r'\add people\add*'));
       expect(text, contains(r'\wj'));
       expect(text, contains(r'\wj*'));
     });
@@ -408,12 +410,80 @@ void main() {
       expect(rows.first['c'] as int, equals(0));
     });
 
-    test('zero rows in bible table containing bracketed quote markers like [’’]', () {
+    test('zero rows in bible table containing quote-validation markers [’’] or ’’', () {
       final rows = db.select('''
         SELECT count(*) as c FROM ${Schema.bibleTextTable}
-        WHERE ${Schema.colText} LIKE '%[’’]%';
+        WHERE ${Schema.colText} LIKE '%[’’]%'
+           OR ${Schema.colText} LIKE '%’’%';
       ''');
       expect(rows.first['c'] as int, equals(0));
+    });
+
+    test('pmo rows exist (mapped from \\lf) and zero lf format rows exist', () {
+      final pmoCount = db.select('''
+        SELECT count(*) as c FROM ${Schema.bibleTextTable}
+        WHERE ${Schema.colFormat} = 'pmo';
+      ''').first['c'] as int;
+      expect(pmoCount, equals(408));
+
+      final lfCount = db.select('''
+        SELECT count(*) as c FROM ${Schema.bibleTextTable}
+        WHERE ${Schema.colFormat} = 'lf';
+      ''').first['c'] as int;
+      expect(lfCount, equals(0));
+    });
+
+    test('all \\add tags are balanced, zero \\add “\\add* remain, and cleanVerseText strips \\add', () {
+      final rows = db.select('''
+        SELECT ${Schema.colReference}, ${Schema.colText} as text FROM ${Schema.bibleTextTable}
+        WHERE ${Schema.colText} LIKE '%\\add%';
+      ''');
+
+      expect(rows.length, greaterThan(10000));
+      final openRegex = RegExp(r'\\add(?![*a-zA-Z])');
+      final closeRegex = RegExp(r'\\add\*');
+
+      for (final row in rows) {
+        final text = row['text'] as String;
+        expect(text, isNot(contains(r'\add “\add*')));
+        final opens = openRegex.allMatches(text).length;
+        final closes = closeRegex.allMatches(text).length;
+        expect(
+          opens,
+          equals(closes),
+          reason:
+              'Row ${row[Schema.colReference]} has $opens \\add opens and $closes closes: $text',
+        );
+        expect(cleanVerseText(text), isNot(contains(r'\add')));
+      }
+      expect(cleanVerseText(r'word\f + \ft note\f*\add saying,\add*'), equals('word saying,'));
+      expect(cleanVerseText(r'“\add It is\add* (\wj good\wj*).'), equals('“It is (good).'));
+    });
+
+    test('zero rows in bible table have stray punctuation/quote/footnote spacing', () {
+      final rows = db.select('''
+        SELECT ${Schema.colReference}, ${Schema.colText} as text FROM ${Schema.bibleTextTable}
+        WHERE ${Schema.colText} != '';
+      ''');
+
+      final footnoteRegex = RegExp(r'\\f\b.*?\\f\*');
+      final strayPunctRegex = RegExp(r' [,;:?!\)\”]|(?<!\.) \.(?!\.| \.)|[“‘\(] | {2,}');
+      final fstarGluedRegex = RegExp(r'\\f\*(?=\\(?:add|wj)(?![*a-zA-Z])|[a-zA-Z])');
+
+      for (final row in rows) {
+        final raw = row['text'] as String;
+        expect(
+          fstarGluedRegex.hasMatch(raw),
+          isFalse,
+          reason: 'Glued \\f* in ${row[Schema.colReference]}: $raw',
+        );
+        final mainText = raw.replaceAll(footnoteRegex, '<FN>');
+        expect(
+          strayPunctRegex.hasMatch(mainText),
+          isFalse,
+          reason: 'Stray punctuation spacing in ${row[Schema.colReference]}: $mainText',
+        );
+      }
     });
 
     test('repaired verses (Gen 35:18, Luke 9:33, Acts 4:36, Job 16:22) have clean text', () {
@@ -454,6 +524,19 @@ void main() {
       ).map((r) => r['text'] as String).join(' ');
       expect(jer2224, contains('“even if you, Coniah'));
       expect(jer2224, isNot(contains('evenif')));
+
+      final jdg16 = db.select(
+        'SELECT ${Schema.colFormat} as format, ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 7001006;',
+      );
+      expect(jdg16, isNotEmpty);
+      expect(jdg16.first['format'], equals('p'));
+      expect(jdg16.first['text'], startsWith('As Adoni-bezek fled,'));
+
+      final hab319Rows = db.select(
+        'SELECT ${Schema.colId}, ${Schema.colReference}, ${Schema.colFormat}, ${Schema.colText} FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} IN (35003019, 35003000) ORDER BY ${Schema.colId};',
+      );
+      expect(hab319Rows.any((r) => r[Schema.colFormat] == 'b'), isTrue);
+      expect(hab319Rows.any((r) => r[Schema.colFormat] == 'd'), isTrue);
     });
   });
 
@@ -728,6 +811,19 @@ void main() {
       final englishWords = rows.map((r) => r['english'] as String).toList();
       expect(englishWords, contains('Therefore, flee'));
       expect(englishWords, isNot(contains('Therefore , flee')));
+    });
+
+    test('Genesis 35:18 in interlinear has clean "him" gloss (no vvv)', () {
+      final rows = db.select('''
+        SELECT e.${Schema.engColWord} as english
+        FROM ${Schema.interlinearTable} i
+        JOIN ${Schema.englishTable} e ON i.${Schema.ilColEnglish} = e.${Schema.engColId}
+        WHERE i.${Schema.ilColReference} = 1035018;
+      ''');
+
+      final englishWords = rows.map((r) => r['english'] as String).toList();
+      expect(englishWords, contains('him'));
+      expect(englishWords, isNot(contains(predicate<String>((w) => w.contains('vvv')))));
     });
   });
 

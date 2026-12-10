@@ -1,1 +1,1 @@
-Don't forget to make sure the table is sorted in Hebrew and Greek order rather than BSB order.
+`bsb_tables.tsv` is stored in its native upstream `BSB Sort` order to keep diffs minimal across updates. `database_builder` automatically sorts rows by `(Heb Sort, Greek Sort, BSB Sort)` and normalizes stray ` ,` → `,` in English glosses at build time, so no manual sorting or edits are needed.

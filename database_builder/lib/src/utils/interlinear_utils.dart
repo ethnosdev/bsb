@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import '../bsb_tables_loader.dart';
+
 void compareColumns() {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
   int count = 0;
 
@@ -24,7 +26,7 @@ void compareColumns() {
 }
 
 void uniqueLanguageValues() {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
   int column = 4;
 
@@ -46,7 +48,7 @@ void uniqueLanguageValues() {
 }
 
 void uniqueOriginalValues() {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
   int column = 18;
 
@@ -66,7 +68,7 @@ void uniqueOriginalValues() {
 }
 
 void uniquePosValues() {
-  final file = File('bsb_tables/bsb_tables.csv');
+  final file = File(bsbTablesPath);
   final lines = file.readAsLinesSync();
   int langColumn = 4;
   int posColumn = 8;

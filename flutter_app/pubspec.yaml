@@ -1,7 +1,7 @@
 name: bsb
 description: "Berean Standard Bible"
 publish_to: 'none' 
-version: 2.9.0+39
+version: 2.10.0+40
 
 environment:
   sdk: ^3.14.0
@@ -19,7 +19,7 @@ dependencies:
   shared_preferences_android: ^2.4.28
   url_launcher: ^6.3.2
   package_info_plus: ^10.2.1
-  scripture: ^0.16.0
+  scripture: ^0.17.0
   # scripture:
   #   path: ../../scripture
   uuid: ^4.6.0

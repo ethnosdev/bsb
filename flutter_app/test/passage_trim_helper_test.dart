@@ -115,7 +115,7 @@ void main() {
       // Verse 16: verse is set to 0 so UsfmParser skips verse number
       expect(trimmed[0].verse, 0);
       expect(trimmed[0].text, startsWith(r'\wj God so loved'));
-      expect(trimmed[0].text, endsWith(r'Son, \wj*'));
+      expect(trimmed[0].text, endsWith(r'Son,\wj*'));
 
       // Verse 17: started at word 0, so verse is preserved as 17
       expect(trimmed[1].verse, 17);
@@ -127,7 +127,73 @@ void main() {
 
       expect(trimmed.length, 1);
       expect(trimmed[0].verse, 16);
-      expect(trimmed[0].text, r'\wj For God so loved the \wj*');
+      expect(trimmed[0].text, r'\wj For God so loved the\wj*');
+    });
+
+    test(r'trimPassageLines preserves \add, nested \wj + \add, and multi-span verses', () {
+      final lines = [
+        UsfmLine(
+          bookChapterVerse: 40005015,
+          text:
+              r'\wj Neither do \add people\add* light a lamp\wj* and \wj put \add it\add* under\wj* a \add basket,\add* no.',
+          format: ParagraphFormat.p,
+        ),
+      ];
+
+      final words = extractWordsFromLines(lines);
+      expect(
+        words.map((w) => w.word).toList(),
+        equals([
+          'Neither',
+          'do',
+          'people',
+          'light',
+          'a',
+          'lamp',
+          'and',
+          'put',
+          'it',
+          'under',
+          'a',
+          'basket,',
+          'no.',
+        ]),
+      );
+
+      // Trim across both \wj spans and into \add basket,
+      final trimmed = trimPassageLines(lines, 40005015002, 40005015011);
+      expect(trimmed.length, equals(1));
+      expect(
+        trimmed.first.text,
+        equals(r'\wj \add people\add* light a lamp\wj* and \wj put \add it\add* under\wj* a \add basket,\add*'),
+      );
+    });
+
+    test(r'trimPassageLines closes \add* before \wj* and preserves punctuation attachment', () {
+      final lines = [
+        UsfmLine(
+          bookChapterVerse: 9013001,
+          text: r'\wj “\add Is\add* \add forty-\add*two \add years\add*,\wj* yes.',
+          format: ParagraphFormat.p,
+        ),
+      ];
+
+      final words = extractWordsFromLines(lines);
+      expect(
+        words.map((w) => w.word).toList(),
+        equals(['“Is', 'forty-two', 'years,', 'yes.']),
+      );
+
+      // Slice inside "years" while both \wj and \add are open (or test closing \add* before \wj*)
+      final linesOpen = [
+        UsfmLine(
+          bookChapterVerse: 9013001,
+          text: r'\wj “\add Is\add* \add forty-\add*two \add many years\add*\wj*',
+          format: ParagraphFormat.p,
+        ),
+      ];
+      final trimmedOpen = trimPassageLines(linesOpen, 9013001001, 9013001002);
+      expect(trimmedOpen.first.text, equals(r'\wj \add forty-\add*two \add many\add*\wj*'));
     });
   });
 }

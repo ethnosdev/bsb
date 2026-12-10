@@ -19,7 +19,7 @@ import 'package:database_builder/database_builder.dart';
 
 class DatabaseHelper {
   static const _databaseName = "database.db";
-  static const _databaseVersion = 34;
+  static const _databaseVersion = 36;
   late Database _database;
   bool _useBritishSpelling = false;
   Map<int, int>? _audioChapterSizesCache;

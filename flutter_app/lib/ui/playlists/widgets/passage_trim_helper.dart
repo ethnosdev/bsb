@@ -176,54 +176,135 @@ List<UsfmLine> trimPassageLines(
       currentWordOffset = 0;
     }
 
-    final tokenizer = RegExp(
-      r'(\\f.+?\\f\*)|(\\[a-zA-Z0-9*]+)|(\s+)|([^\s\\]+)',
+    final outerTokenizer = RegExp(
+      r'(\\f.+?\\f\*)|(\s+)|((?:\\(?:wj|add)(?:\*|(?![*a-zA-Z])\s?)|(?!\\f(?![a-zA-Z]))[^\s])+)',
     );
-    final matches = tokenizer.allMatches(line.text);
+    final chunkScanner = RegExp(
+      r'(\\wj\*)|(\\wj(?![*a-zA-Z])\s?)|(\\add\*)|(\\add(?![*a-zA-Z])\s?)|([^\\]+|\\)',
+    );
+    final matches = outerTokenizer.allMatches(line.text);
 
-    final keptTokens = <String>[];
+    final buffer = StringBuffer();
     bool inWj = false;
+    bool inAdd = false;
+    bool wjOpen = false;
+    bool addOpen = false;
     bool hasKeptWords = false;
 
     for (final match in matches) {
       // Footnote token
       if (match.group(1) != null) continue;
 
-      // USFM tag token
-      final tag = match.group(2);
-      if (tag != null) {
-        if (tag == r'\wj') {
-          inWj = true;
-        } else if (tag == r'\wj*') {
-          inWj = false;
-          if (hasKeptWords && !keptTokens.contains(r'\wj*')) {
-            keptTokens.add(r'\wj*');
+      // Non-whitespace chunk (may contain inline \wj / \add tags)
+      final chunk = match.group(3);
+      if (chunk == null) continue;
+
+      final parts = chunkScanner.allMatches(chunk).toList();
+      final hasText = parts.any((p) => p.group(5) != null);
+
+      if (!hasText) {
+        for (final part in parts) {
+          if (part.group(1) != null) {
+            inWj = false;
+          } else if (part.group(2) != null) {
+            inWj = true;
+          } else if (part.group(3) != null) {
+            inAdd = false;
+          } else if (part.group(4) != null) {
+            inAdd = true;
           }
         }
         continue;
       }
 
-      // Word token
-      final word = match.group(4);
-      if (word != null) {
-        final id = (line.bookChapterVerse * 1000) + currentWordOffset;
-        currentWordOffset++;
+      final id = (line.bookChapterVerse * 1000) + currentWordOffset;
+      currentWordOffset++;
 
-        if (id >= effectiveStart && id <= effectiveEnd) {
-          if (inWj && !keptTokens.contains(r'\wj')) {
-            keptTokens.add(r'\wj');
+      if (id < effectiveStart || id > effectiveEnd) {
+        for (final part in parts) {
+          if (part.group(1) != null) {
+            inWj = false;
+          } else if (part.group(2) != null) {
+            inWj = true;
+          } else if (part.group(3) != null) {
+            inAdd = false;
+          } else if (part.group(4) != null) {
+            inAdd = true;
           }
-          keptTokens.add(word);
-          hasKeptWords = true;
+        }
+        continue;
+      }
+
+      if (addOpen && !inAdd) {
+        buffer.write(r'\add*');
+        addOpen = false;
+      }
+      if (wjOpen && !inWj) {
+        buffer.write(r'\wj*');
+        wjOpen = false;
+      }
+
+      if (buffer.isNotEmpty) {
+        buffer.write(' ');
+      }
+
+      for (final part in parts) {
+        if (part.group(1) != null) {
+          inWj = false;
+          if (wjOpen) {
+            if (addOpen) {
+              buffer.write(r'\add*');
+              addOpen = false;
+            }
+            buffer.write(r'\wj*');
+            wjOpen = false;
+          }
+        } else if (part.group(2) != null) {
+          inWj = true;
+          if (!wjOpen) {
+            buffer.write(r'\wj ');
+            wjOpen = true;
+          }
+        } else if (part.group(3) != null) {
+          inAdd = false;
+          if (addOpen) {
+            buffer.write(r'\add*');
+            addOpen = false;
+          }
+        } else if (part.group(4) != null) {
+          inAdd = true;
+          if (inWj && !wjOpen) {
+            buffer.write(r'\wj ');
+            wjOpen = true;
+          }
+          if (!addOpen) {
+            buffer.write(r'\add ');
+            addOpen = true;
+          }
+        } else if (part.group(5) != null) {
+          if (inWj && !wjOpen) {
+            buffer.write(r'\wj ');
+            wjOpen = true;
+          }
+          if (inAdd && !addOpen) {
+            buffer.write(r'\add ');
+            addOpen = true;
+          }
+          buffer.write(part.group(5)!);
         }
       }
-    }
 
-    if (inWj && hasKeptWords && !keptTokens.contains(r'\wj*')) {
-      keptTokens.add(r'\wj*');
+      hasKeptWords = true;
     }
 
     if (!hasKeptWords) continue;
+
+    if (addOpen) {
+      buffer.write(r'\add*');
+    }
+    if (wjOpen) {
+      buffer.write(r'\wj*');
+    }
 
     // Check if the first word of this verse was trimmed away
     final wasFirstWordOfVerseTrimmed =
@@ -239,7 +320,7 @@ List<UsfmLine> trimPassageLines(
     trimmedLines.add(
       UsfmLine(
         bookChapterVerse: resolvedBookChapterVerse,
-        text: keptTokens.join(' '),
+        text: buffer.toString(),
         format: line.format,
       ),
     );

@@ -47,6 +47,9 @@ Future<void> createBsbTable(DatabaseHelper dbHelper) async {
       String marker = newLine.split(RegExp(r'[ \n]'))[0];
       final remainder = newLine.substring(marker.length).trim();
       marker = marker.replaceAll(r'\', '');
+      if (marker == 'lf') {
+        marker = 'pmo';
+      }
 
       // We will flag if the insert happens normally at the bottom,
       // or if we handle multiple inserts inside the switch case.
@@ -333,11 +336,23 @@ bool _shouldInsertBreak(String oldMarker, String currentMarker) {
   return true;
 }
 
+final _footnoteSpanRegex = RegExp(r'\\f\b.*?\\f\*');
+
+String _cleanMainTextWhitespace(String text) {
+  return text
+      // Collapse spaces before closing/mid-sentence punctuation (except '.')
+      .replaceAllMapped(RegExp(r' +([,;?!\)\”:])'), (m) => m[1]!)
+      // Collapse space before a single '.' without disturbing '. . .' or '...'
+      .replaceAll(RegExp(r'(?<!\.) \.(?!\.| \.)'), '.')
+      // Collapse stray spaces after opening quotes/parens
+      .replaceAllMapped(RegExp(r'([“‘\(]) +'), (m) => m[1]!)
+      // Collapse multiple spaces between words
+      .replaceAll(RegExp(r' {2,}'), ' ');
+}
+
 String _normalizeUsfmLine(String line) {
-  // Strip [’’] quote validation artifacts from Paratext/USFM
-  if (line.contains('[’’]')) {
-    line = line.replaceAll('[’’]', '');
-  }
+  // Strip [’’] and bare ’’ quote-validation artifacts from Paratext/USFM
+  line = line.replaceAll('[’’]', '').replaceAll('’’', '');
 
   // Strip accidental 'vvv' interlinear tags that leaked into the text
   if (line.contains('vvv')) {
@@ -347,12 +362,59 @@ String _normalizeUsfmLine(String line) {
         .replaceAll('vvv', '');
   }
 
+  // Defensive fix for joined 'evenif' typo (e.g. Jer 22:24)
+  if (line.contains('evenif')) {
+    line = line.replaceAll('evenif', 'even if');
+  }
+
+  // Unwrap chapter-opening \add “\add* spans
+  if (line.contains(r'\add “\add*')) {
+    line = line.replaceAll(r'\add “\add*', '“');
+  }
+
+  // Trim trailing spaces before \add* before punctuation whitespace cleanup
+  if (line.contains(r'\add*')) {
+    line = line.replaceAll(RegExp(r' +\\add\*'), r'\add*');
+  }
+
+  // Move leading comma inside \add , ... outside
+  if (line.contains(r'\add')) {
+    line = line.replaceAll(RegExp(r'\s*\\add\s+,\s*'), r', \add ');
+  }
+
+  // Insert missing space after \f* before opening \add, \wj, or ASCII letters
+  if (line.contains(r'\f*')) {
+    line = line.replaceAll(
+      RegExp(r'\\f\*(?=\\(?:add|wj)(?![*a-zA-Z])|[a-zA-Z])'),
+      r'\f* ',
+    );
+  }
+
+  // Clean main-text punctuation/quote whitespace while protecting \f...\f* footnotes
+  if (line.contains(r'\f')) {
+    final buffer = StringBuffer();
+    int lastEnd = 0;
+    for (final match in _footnoteSpanRegex.allMatches(line)) {
+      if (match.start > lastEnd) {
+        buffer.write(_cleanMainTextWhitespace(line.substring(lastEnd, match.start)));
+      }
+      buffer.write(match.group(0)!);
+      lastEnd = match.end;
+    }
+    if (lastEnd < line.length) {
+      buffer.write(_cleanMainTextWhitespace(line.substring(lastEnd)));
+    }
+    line = buffer.toString();
+  } else {
+    line = _cleanMainTextWhitespace(line);
+  }
+
   if (!line.contains(r'\wj')) return line;
 
   // 1. Shift trailing quotes/punctuation before \wj* so word boundaries remain intact
-  // e.g. "receive.’\wj*”" -> "receive.’”\wj*"
+  // e.g. "receive.’\wj*”" -> "receive.’”\wj*" and "\wj*)." -> ").\wj*"
   line = line.replaceAllMapped(
-    RegExp(r'\\wj\*([”\)?]+)'),
+    RegExp(r'\\wj\*([”\)?.]+)'),
     (m) => '${m[1]}\\wj*',
   );
 

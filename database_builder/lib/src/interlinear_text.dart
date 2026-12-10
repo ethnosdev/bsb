@@ -1,8 +1,9 @@
 import 'dart:io';
 
+import 'bsb_tables_loader.dart';
+
 void createInterlinearText() {
-  final file = File('bsb_tables/bsb_tables.csv');
-  final lines = file.readAsLinesSync();
+  final rows = loadSortedBsbTableRows();
   final text = StringBuffer();
   const colLanguage = 4;
   const colHebrew = 5;
@@ -10,9 +11,7 @@ void createInterlinearText() {
   const colEnglish = 18;
   const colPunctuation = 19;
   int lineCount = 0;
-  for (int i = 1; i < lines.length; i++) {
-    var line = lines[i];
-    final columns = line.split('\t');
+  for (final columns in rows) {
     final language = columns[colLanguage];
     if (language == 'Greek') break;
     final hebrew = columns[colHebrew].trim();

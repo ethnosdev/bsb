@@ -3,13 +3,13 @@ import 'schema.dart';
 
 final _footnoteRegex =
     RegExp(r'\\[fx]e?\s*[+-]?\s*.*?(?:\\[fx]e?\*|$)', dotAll: true);
-final _usfmTagRegex = RegExp(r'\\[a-zA-Z0-9*]+');
+final _usfmTagRegex = RegExp(r'\\[a-zA-Z0-9]+\*|\\[a-zA-Z0-9]+\s?');
 final _whitespaceRegex = RegExp(r'\s+');
 
 String cleanVerseText(String rawText) {
   var clean = rawText.replaceAllMapped(_footnoteRegex, (match) {
     if (match.end < match.input.length &&
-        RegExp(r'[a-zA-Z]').hasMatch(match.input[match.end])) {
+        RegExp(r'[a-zA-Z\\]').hasMatch(match.input[match.end])) {
       return ' ';
     }
     return '';

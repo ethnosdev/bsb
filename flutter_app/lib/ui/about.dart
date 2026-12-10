@@ -106,7 +106,7 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                     Center(
                       child: Text(
-                        "BSB text: 3rd printing (7-31-2026)",
+                        "BSB text: 3rd printing (7-31-2026) v5.24",
                         style: contentStyleSmall,
                       ),
                     ),

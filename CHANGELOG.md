@@ -2,7 +2,10 @@
 
 - Use a newer audio recording (Hays).
 - Download audio before playing.
-- Fix typos in Numbers 24:11 ("Therefore , flee") and Jeremiah 22:24 ("evenif").
+- Update BSB USFM text and translation tables (`bsb2usfm` v5.24).
+- Support `\add` translator-added words in italics.
+- Clean up punctuation and spacing (including Numbers 24:11 and Jeremiah 22:24).
+- Fix full-text search to index words adjacent to curly quotes and dashes (`unicode61`).
 
 # 2.9.0 - 2026.11.19
 

@@ -299,6 +299,25 @@ void main() {
       );
     });
 
+    test(r'localize handles \add and \add* tag boundaries cleanly', () {
+      expect(
+        BsbTextLocalizer.localize(1001001, r'\add colors\add* and \add armor\add*.'),
+        equals(r'\add colours\add* and \add armour\add*.'),
+      );
+      expect(
+        BsbTextLocalizer.localize(40005015, r'\wj “\add Honor\add* \add favor\add*,\wj*'),
+        equals(r'\wj “\add Honour\add* \add favour\add*,\wj*'),
+      );
+      expect(
+        BsbTextLocalizer.localize(1001001, r'\add practice\add*'),
+        equals(r'\add practise\add*'),
+      );
+      expect(
+        BsbTextLocalizer.localize(26041007, r'\add stories\add*'),
+        equals(r'\add storeys\add*'),
+      );
+    });
+
     test('expandFtsToken handles 1:1 words, collisions, and prefixes', () {
       expect(BsbTextLocalizer.expandFtsToken(''), isEmpty);
       expect(BsbTextLocalizer.expandFtsToken('grace'), equals(['grace']));

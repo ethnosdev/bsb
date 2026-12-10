@@ -38,7 +38,8 @@ class Schema {
   static const String createVerseSearchTable = '''
   CREATE VIRTUAL TABLE IF NOT EXISTS $verseSearchTable USING fts4(
     $colText,
-    content=""
+    content="",
+    tokenize=unicode61
   )
   ''';
 

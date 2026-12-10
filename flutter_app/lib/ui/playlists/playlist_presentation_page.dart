@@ -32,7 +32,7 @@ List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
       .map((line) {
         final strippedText = line.text.replaceAllMapped(footnoteRegex, (match) {
           if (match.end < match.input.length &&
-              RegExp(r'[a-zA-Z]').hasMatch(match.input[match.end])) {
+              RegExp(r'[a-zA-Z\\]').hasMatch(match.input[match.end])) {
             return ' ';
           }
           return '';

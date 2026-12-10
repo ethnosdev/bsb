@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:database_builder/src/language/language.dart';
 
 import 'book_id.dart';
@@ -7,9 +5,9 @@ import 'database_helper.dart';
 
 /// Returns maps of original/pos/english values and their corresponding row IDs
 (Map<String, int>, Map<String, int>, Map<String, int>) createForeignTables(
-    DatabaseHelper dbHelper) {
-  final file = File('bsb_tables/bsb_tables.csv');
-  final lines = file.readAsLinesSync();
+  DatabaseHelper dbHelper,
+  List<List<String>> rows,
+) {
 
   final Map<String, int> originalMap = {};
   final Set<String> uniqueOriginal = {};
@@ -24,12 +22,11 @@ import 'database_helper.dart';
   int englishColumn = 18;
 
   // Collect unique POS values
-  for (int i = 1; i < lines.length; i++) {
-    if (i % 50000 == 0) {
+  for (int i = 0; i < rows.length; i++) {
+    if (i > 0 && i % 50000 == 0) {
       print('Processing line $i');
     }
-    final line = lines[i];
-    final columns = line.split('\t');
+    final columns = rows[i];
     if (columns.length > englishColumn) {
       final original = columns[originalColumn].trim();
       if (original.isNotEmpty) {
@@ -85,13 +82,11 @@ import 'database_helper.dart';
 
 Future<void> createInterlinearTable(
   DatabaseHelper dbHelper,
+  List<List<String>> rows,
   Map<String, int> originalMap,
   Map<String, int> posMap,
   Map<String, int> englishMap,
 ) async {
-  final file = File('bsb_tables/bsb_tables.csv');
-  final lines = file.readAsLinesSync();
-
   int bookId = 0;
   int chapter = 0;
   int verse = 0;
@@ -99,12 +94,11 @@ Future<void> createInterlinearTable(
   List<InterlinearWord> verseWords = [];
 
   dbHelper.beginTransaction();
-  for (int i = 1; i < lines.length; i++) {
-    if (i % 10000 == 0) {
+  for (int i = 0; i < rows.length; i++) {
+    if (i > 0 && i % 10000 == 0) {
       print('Processing line $i');
     }
-    final line = lines[i];
-    final columns = line.split('\t');
+    final columns = rows[i];
 
     if (columns[5].isEmpty) {
       if (verseWords.isNotEmpty) {
@@ -168,7 +162,11 @@ String _cleanPunctuation(String punct) {
 }
 
 String _cleanEnglish(String text) {
-  return text.replaceAll(_htmlTagRegex, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text
+      .replaceAll(_htmlTagRegex, ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(' ,', ',')
+      .trim();
 }
 
 (int bookId, int chapter, int verse) _parseReference(String reference) {

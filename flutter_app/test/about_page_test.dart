@@ -51,7 +51,7 @@ void main() {
       expect(find.byType(Image), findsOneWidget);
 
       // 2. BSB text
-      expect(find.text('BSB text: 3rd printing (7-31-2026)'), findsOneWidget);
+      expect(find.text('BSB text: 3rd printing (7-31-2026) v5.24'), findsOneWidget);
 
       // 3. App version
       expect(find.text('App version: 2.0.0'), findsOneWidget);

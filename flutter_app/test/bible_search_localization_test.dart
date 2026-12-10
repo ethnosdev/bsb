@@ -402,6 +402,22 @@ void main() {
         limit: 2,
       );
       expect(limited.length, equals(2));
+
+      // Words adjacent to Unicode curly quotes (e.g. Gen 2:18 “It is not good for the man) match
+      for (final isBritish in [false, true]) {
+        dbHelper.setUseBritishSpelling(isBritish);
+        for (final isExact in [false, true]) {
+          final gen218 = await searchService.searchVerses(
+            query: 'It is not good for the man',
+            isExact: isExact,
+          );
+          expect(
+            gen218.map((r) => r.reference.packedVerse).toList(),
+            equals([1002018]),
+            reason: 'Failed for isBritish=$isBritish, isExact=$isExact',
+          );
+        }
+      }
     });
   });
 }

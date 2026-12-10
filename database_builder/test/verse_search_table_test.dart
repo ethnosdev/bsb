@@ -69,7 +69,17 @@ void main() {
       expect(rows, isNotEmpty);
       final sql = (rows.first['sql'] as String).toLowerCase();
       expect(sql, contains('fts4'));
+      expect(sql, contains('unicode61'));
       expect(sql, isNot(contains('fts5')));
+    });
+
+    test('matches words adjacent to Unicode curly quotes (Gen 2:18)', () {
+      final results = db.select('''
+        SELECT docid FROM verses_search
+        WHERE verses_search MATCH ?
+        ORDER BY docid ASC;
+      ''', ['"It is not good for the man"']);
+      expect(results.map((r) => r['docid']).toList(), equals([1002018]));
     });
 
     test('contains all 31,086 canonical verses', () {
