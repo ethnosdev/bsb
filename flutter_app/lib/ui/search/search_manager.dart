@@ -36,7 +36,7 @@ class SearchManager {
     final trimmed = _currentQuery.trim();
     if (trimmed.length >= 2 &&
         _lastSearchUseBritishSpelling != _searchService.useBritishSpelling) {
-      _executeSearch(trimmed);
+      _executeSearch(_currentQuery);
     }
   }
 
@@ -63,7 +63,7 @@ class SearchManager {
     isExactNotifier.value = isExact;
     scrollOffset = 0.0;
     if (_currentQuery.trim().length >= 2) {
-      _executeSearch(_currentQuery.trim());
+      _executeSearch(_currentQuery);
     }
   }
 
@@ -84,7 +84,7 @@ class SearchManager {
     // Debounce text search by 250ms
     _debounceTimer = Timer(const Duration(milliseconds: 250), () {
       if (trimmed.length >= 2) {
-        _executeSearch(trimmed);
+        _executeSearch(query);
       } else {
         _allResults = [];
         resultsNotifier.value = [];
@@ -105,7 +105,7 @@ class SearchManager {
     );
 
     // Only update if query hasn't changed while searching
-    if (_currentQuery.trim() == query.trim()) {
+    if (_currentQuery == query) {
       _lastSearchUseBritishSpelling = usedBritish;
       _allResults = results;
 

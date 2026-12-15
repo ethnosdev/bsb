@@ -448,4 +448,22 @@ void main() {
     expect(fakeDbHelper.lastSearchedExact, isFalse);
     expect(find.text('2 verses found'), findsOneWidget);
   });
+
+  testWidgets('preserves trailing space in exact search query', (tester) async {
+    await tester.pumpWidget(buildTestableWidget());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Exact'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'in the');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(fakeDbHelper.lastSearchedQuery, equals('in the'));
+
+    await tester.enterText(find.byType(TextField), 'in the ');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(fakeDbHelper.lastSearchedQuery, equals('in the '));
+  });
 }

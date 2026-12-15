@@ -6,6 +6,7 @@
 - Support `\add` translator-added words in italics.
 - Clean up punctuation and spacing (including Numbers 24:11 and Jeremiah 22:24).
 - Fix full-text search to index words adjacent to curly quotes and dashes (`unicode61`).
+- Improve full-text search for exact phrases.
 - Support three-letter book abbreviations in `bsb://bible` deep links.
 
 # 2.9.0 - 2026.11.19

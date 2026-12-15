@@ -36,6 +36,14 @@ void main() {
           isExact: true,
           useBritishSpelling: true,
         ),
+        equals(['"in the*"']),
+      );
+      expect(
+        DatabaseHelper.buildFtsCandidateClauses(
+          'in the ',
+          isExact: true,
+          useBritishSpelling: true,
+        ),
         equals(['"in the"']),
       );
       expect(
@@ -44,7 +52,23 @@ void main() {
           isExact: true,
           useBritishSpelling: true,
         ),
+        equals(['burnt OR burned', 'offering*']),
+      );
+      expect(
+        DatabaseHelper.buildFtsCandidateClauses(
+          'burnt offering ',
+          isExact: true,
+          useBritishSpelling: true,
+        ),
         equals(['burnt OR burned', 'offering']),
+      );
+      expect(
+        DatabaseHelper.buildFtsCandidateClauses(
+          "King's favour ",
+          isExact: true,
+          useBritishSpelling: true,
+        ),
+        equals(['king*', 'favor']),
       );
       expect(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -52,7 +76,10 @@ void main() {
           isExact: true,
           useBritishSpelling: true,
         ),
-        equals(['king*', 'favor']),
+        equals([
+          'king*',
+          'favour* OR favor* OR favorable* OR favorably* OR favored* OR favorite* OR favoritism* OR favors*',
+        ]),
       );
       expect(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -335,7 +362,7 @@ void main() {
 
     test('handles exact, mixed, apostrophe, and punctuation-only queries plus Dart limit', () async {
       final exactHisFavour = await searchService.searchVerses(
-        query: 'his favour',
+        query: 'his favour ',
         isExact: true,
       );
       expect(exactHisFavour, isNotEmpty);
@@ -352,6 +379,24 @@ void main() {
         isExact: false,
       );
       expect(quotedInNonExact.length, equals(exactHisFavour.length));
+
+      // Multi-word exact without trailing space matches prefix on last word
+      final prefixHisFavou = await searchService.searchVerses(
+        query: 'his favou',
+        isExact: true,
+      );
+      expect(
+        prefixHisFavou.any((r) => r.reference.packedVerse == 18033020),
+        isTrue,
+      );
+      expect(prefixHisFavou.length, greaterThan(exactHisFavour.length));
+
+      // Single-word exact matches whole words only (not prefixes)
+      final singleWordPartial = await searchService.searchVerses(
+        query: 'hatr',
+        isExact: true,
+      );
+      expect(singleWordPartial, isEmpty);
 
       final mixed = await searchService.searchVerses(
         query: '"his favour" kingdom',
@@ -417,6 +462,43 @@ void main() {
             reason: 'Failed for isBritish=$isBritish, isExact=$isExact',
           );
         }
+
+        // "perfect hatr" matches Psalm 139:22 ("perfect hatred"), while "perfect hatr " does not
+        final perfectHatr = await searchService.searchVerses(
+          query: 'perfect hatr',
+          isExact: true,
+        );
+        expect(
+          perfectHatr.map((r) => r.reference.packedVerse).toList(),
+          equals([19139022]),
+          reason: 'Failed partial exact phrase for isBritish=$isBritish',
+        );
+        final perfectHatrWithSpace = await searchService.searchVerses(
+          query: 'perfect hatr ',
+          isExact: true,
+        );
+        expect(
+          perfectHatrWithSpace,
+          isEmpty,
+          reason: 'Failed trailing space exact phrase for isBritish=$isBritish',
+        );
+
+        // "in the" matches "in them"/"in their", whereas "in the " matches only whole word "the"
+        final inThePrefix = await searchService.searchVerses(
+          query: 'in the',
+          isExact: true,
+        );
+        final inTheExact = await searchService.searchVerses(
+          query: 'in the ',
+          isExact: true,
+        );
+        expect(inThePrefix.length, greaterThan(inTheExact.length));
+        expect(
+          inTheExact.every(
+            (r) => RegExp(r'\bin\W+the\b', caseSensitive: false).hasMatch(r.text),
+          ),
+          isTrue,
+        );
       }
     });
   });

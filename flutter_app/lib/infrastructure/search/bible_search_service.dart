@@ -6,10 +6,12 @@ class _ParsedQueryTokens {
   const _ParsedQueryTokens({
     required this.exactPhrases,
     required this.unquotedTokens,
+    this.allowLastWordPrefix = false,
   });
 
   final List<String> exactPhrases;
   final List<String> unquotedTokens;
+  final bool allowLastWordPrefix;
 
   bool get isEmpty => exactPhrases.isEmpty && unquotedTokens.isEmpty;
 }
@@ -80,17 +82,14 @@ class BibleSearchService {
     }
 
     if (isExact) {
-      var clean = trimmed;
-      if (clean.startsWith('"') && clean.endsWith('"') && clean.length >= 2) {
-        clean = clean.substring(1, clean.length - 1).trim();
-      }
-      clean = clean.replaceAll('"', '').trim();
-      if (clean.isEmpty || !RegExp(r'\w').hasMatch(clean)) {
+      final parsed = ParsedExactQuery.parse(query);
+      if (parsed == null) {
         return const _ParsedQueryTokens(exactPhrases: [], unquotedTokens: []);
       }
       return _ParsedQueryTokens(
-        exactPhrases: [clean],
+        exactPhrases: [parsed.phrase],
         unquotedTokens: const [],
+        allowLastWordPrefix: parsed.allowLastWordPrefix,
       );
     }
 
@@ -118,14 +117,21 @@ class BibleSearchService {
     );
   }
 
-  static RegExp? _buildExactPhraseRegex(String phrase) {
+  static RegExp? _buildExactPhraseRegex(
+    String phrase, {
+    bool allowLastWordPrefix = false,
+  }) {
     final words = phrase
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .map(RegExp.escape)
         .join(r'\s+');
     if (words.isEmpty) return null;
-    return RegExp(r'\b' + words + r'\b', caseSensitive: false);
+    final prefix = RegExp(r'^\w').hasMatch(phrase) ? r'\b' : '';
+    final suffix = (!allowLastWordPrefix && RegExp(r'\w$').hasMatch(phrase))
+        ? r'\b'
+        : '';
+    return RegExp(prefix + words + suffix, caseSensitive: false);
   }
 
   static bool matchesLocalizedText(
@@ -138,7 +144,10 @@ class BibleSearchService {
     if (parsed.isEmpty) return false;
 
     for (final phrase in parsed.exactPhrases) {
-      final regex = _buildExactPhraseRegex(phrase);
+      final regex = _buildExactPhraseRegex(
+        phrase,
+        allowLastWordPrefix: parsed.allowLastWordPrefix,
+      );
       if (regex == null || !regex.hasMatch(localizedText)) {
         return false;
       }
@@ -163,24 +172,13 @@ class BibleSearchService {
     if (parsed.isEmpty) return const [];
 
     if (isExact) {
-      final clean = parsed.exactPhrases.first;
-      final words = clean
-          .split(RegExp(r'\s+'))
-          .where((w) => w.isNotEmpty)
-          .map(RegExp.escape)
-          .join(r'\s+');
-      if (words.isEmpty) return const [];
+      final pattern = _buildExactPhraseRegex(
+        parsed.exactPhrases.first,
+        allowLastWordPrefix: parsed.allowLastWordPrefix,
+      );
+      if (pattern == null) return const [];
 
-      final pattern = RegExp(r'\b' + words + r'\b', caseSensitive: false);
-      final matches = pattern
-          .allMatches(text)
-          .map((m) => (m.start, m.end))
-          .toList();
-      if (matches.isNotEmpty || strictExactBoundary) {
-        return matches;
-      }
-      final fallbackPattern = RegExp(words, caseSensitive: false);
-      return fallbackPattern
+      return pattern
           .allMatches(text)
           .map((m) => (m.start, m.end))
           .toList();

@@ -520,14 +520,11 @@ class DatabaseHelper {
     if (trimmed.isEmpty) return '';
 
     if (isExact) {
-      var clean = trimmed;
-      if (clean.startsWith('"') && clean.endsWith('"') && clean.length >= 2) {
-        clean = clean.substring(1, clean.length - 1).trim();
-      }
-      clean = clean.replaceAll('"', '').trim();
-      clean = clean.replaceAll(RegExp(r'\s+'), ' ');
-      if (!RegExp(r'\w').hasMatch(clean)) return '';
-      return '"$clean"';
+      final parsed = ParsedExactQuery.parse(query);
+      if (parsed == null) return '';
+      return parsed.allowLastWordPrefix
+          ? '"${parsed.phrase}*"'
+          : '"${parsed.phrase}"';
     }
 
     final tokens = <String>[];
@@ -551,7 +548,10 @@ class DatabaseHelper {
     return tokens.join(' AND ');
   }
 
-  static List<String> _expandPhraseToGroups(String rawPhrase) {
+  static List<String> _expandPhraseToGroups(
+    String rawPhrase, {
+    bool allowLastWordPrefix = false,
+  }) {
     final clean = rawPhrase
         .replaceAll('"', '')
         .trim()
@@ -560,10 +560,15 @@ class DatabaseHelper {
 
     final rawWords = clean.split(RegExp(r'\s+'));
     var didAnyExpand = false;
-    for (final rawWord in rawWords) {
+    for (var i = 0; i < rawWords.length; i++) {
+      final rawWord = rawWords[i];
+      final isLastPrefixWord = allowLastWordPrefix && i == rawWords.length - 1;
       for (final m in RegExp(r'\w+').allMatches(rawWord)) {
         final w = m.group(0)!.toLowerCase();
-        final expanded = BsbTextLocalizer.expandFtsToken(w, isPrefix: false);
+        final expanded = BsbTextLocalizer.expandFtsToken(
+          w,
+          isPrefix: isLastPrefixWord,
+        );
         if (expanded.length != 1 || expanded.first != w) {
           didAnyExpand = true;
           break;
@@ -573,11 +578,13 @@ class DatabaseHelper {
     }
 
     if (!didAnyExpand) {
-      return ['"$clean"'];
+      return [allowLastWordPrefix ? '"$clean*"' : '"$clean"'];
     }
 
     final groups = <String>[];
-    for (final rawWord in rawWords) {
+    for (var i = 0; i < rawWords.length; i++) {
+      final rawWord = rawWords[i];
+      final isLastPrefixWord = allowLastWordPrefix && i == rawWords.length - 1;
       final parts = RegExp(r'\w+')
           .allMatches(rawWord)
           .map((m) => m.group(0)!)
@@ -589,10 +596,14 @@ class DatabaseHelper {
         if (_ftsOperatorKeywords.contains(word.toUpperCase())) continue;
         final terms = BsbTextLocalizer.expandFtsToken(
           word.toLowerCase(),
-          isPrefix: false,
+          isPrefix: isLastPrefixWord,
         );
         if (terms.isNotEmpty) {
-          groups.add(terms.join(' OR '));
+          groups.add(
+            isLastPrefixWord
+                ? terms.map((t) => '$t*').join(' OR ')
+                : terms.join(' OR '),
+          );
         }
       } else if (parts.length == 2 && parts[1].length == 1) {
         // Possessive such as "King's" or "God’s": prefix-match stem in FTS4
@@ -638,11 +649,12 @@ class DatabaseHelper {
     if (trimmed.isEmpty) return const [];
 
     if (isExact) {
-      var clean = trimmed;
-      if (clean.startsWith('"') && clean.endsWith('"') && clean.length >= 2) {
-        clean = clean.substring(1, clean.length - 1).trim();
-      }
-      return _expandPhraseToGroups(clean);
+      final parsed = ParsedExactQuery.parse(query);
+      if (parsed == null) return const [];
+      return _expandPhraseToGroups(
+        parsed.phrase,
+        allowLastWordPrefix: parsed.allowLastWordPrefix,
+      );
     }
 
     final groups = <String>[];

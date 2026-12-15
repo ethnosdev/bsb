@@ -65,6 +65,69 @@ void main() {
       );
       expect(spans, equals([(0, 3)]));
       expect(text.substring(spans.first.$1, spans.first.$2), equals('God'));
+
+      expect(
+        BibleSearchService.computeMatchSpans(
+          'His godly people praise Him.',
+          'God',
+          isExact: true,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('exact phrase allows prefix on last word unless trailing space is present', () {
+      const text = 'I hate them with perfect hatred, not imperfect hatred.';
+      final partialSpans = BibleSearchService.computeMatchSpans(
+        text,
+        'perfect hatr',
+        isExact: true,
+      );
+      expect(partialSpans, equals([(17, 29)]));
+      expect(
+        text.substring(partialSpans.first.$1, partialSpans.first.$2),
+        equals('perfect hatr'),
+      );
+
+      expect(
+        BibleSearchService.computeMatchSpans(
+          text,
+          'perfect hatr ',
+          isExact: true,
+        ),
+        isEmpty,
+      );
+
+      expect(
+        BibleSearchService.computeMatchSpans(
+          text,
+          'perf hatr',
+          isExact: true,
+        ),
+        isEmpty,
+      );
+
+      const inThemText = 'In them is light, and in the beginning was truth.';
+      final inThePrefixSpans = BibleSearchService.computeMatchSpans(
+        inThemText,
+        'in the',
+        isExact: true,
+      );
+      expect(inThePrefixSpans.length, equals(2));
+
+      final inTheExactSpans = BibleSearchService.computeMatchSpans(
+        inThemText,
+        'in the ',
+        isExact: true,
+      );
+      expect(inTheExactSpans.length, equals(1));
+      expect(
+        inThemText.substring(
+          inTheExactSpans.first.$1,
+          inTheExactSpans.first.$2,
+        ),
+        equals('in the'),
+      );
     });
 
     test('handles empty or special character inputs without error', () {
