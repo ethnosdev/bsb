@@ -78,7 +78,10 @@ class DeepLinkHandler {
       return;
     }
 
-    final bookId = int.tryParse(segments[0]);
+    final bookSegment = segments[0];
+    final bookId =
+        int.tryParse(bookSegment) ??
+        bookAbbreviationToIdMap[bookSegment.toUpperCase()];
     final chapter = int.tryParse(segments[1]);
     final verse = segments.length == 3 ? int.tryParse(segments[2]) : null;
 

@@ -17,7 +17,7 @@ bsb://bible/<bookId>/<chapter>/<verse>
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `<bookId>` | Integer | Yes | The numeric ID of the Bible book (from `1` for Genesis to `66` for Revelation). |
+| `<bookId>` | Integer or String | Yes | The numeric ID of the Bible book (`1` for Genesis to `66` for Revelation) or its case-insensitive three-letter abbreviation (`GEN`–`REV`) from the [Book ID Reference Table](#book-id-reference-table). |
 | `<chapter>` | Integer | Yes | The chapter number (1-based, up to the book's total chapter count). |
 | `<verse>` | Integer | No | The verse number (1-based, up to the chapter's total verse count). |
 
@@ -25,6 +25,8 @@ bsb://bible/<bookId>/<chapter>/<verse>
 
 * `bsb://bible/43/3` — Opens John chapter 3
 * `bsb://bible/43/3/16` — Opens John chapter 3 and scrolls verse 16 to the top
+* `bsb://bible/jhn/3/16` — Opens John 3:16 (case-insensitive abbreviation, e.g. `JHN` or `jhn`)
+* `bsb://bible/1co/13` — Opens 1 Corinthians chapter 13
 * `bsb://bible/1/1/1` — Opens Genesis 1:1
 * `bsb://bible/19/23` — Opens Psalm 23
 * `bsb://bible/66/22/21` — Opens Revelation 22:21
@@ -36,7 +38,7 @@ bsb://bible/<bookId>/<chapter>/<verse>
 * **Tab Management**: If the requested chapter is already open in a tab, the app switches directly to that tab. If not, a new tab is created and focused.
 * **Verse Navigation**: When a verse number is supplied, the app automatically scrolls the verse into view at the top of the passage.
 * **Modal / Subpage Dismissal**: If the user is currently viewing a modal bottom sheet, dialog, or subpage (such as Settings or Search), the app dismisses it so the scripture is immediately visible.
-* **Validation**: If an invalid book ID (e.g. `< 1` or `> 66`), out-of-range chapter, or out-of-range verse is provided, the app remains on the current screen and displays an `Invalid Bible link` notification.
+* **Validation**: If an invalid book ID (e.g. `< 1`, `> 66`, or an unrecognized abbreviation), out-of-range chapter, or out-of-range verse is provided, the app remains on the current screen and displays an `Invalid Bible link` notification.
 
 ---
 

@@ -150,6 +150,67 @@ void main() {
       expect(mockTabManager.lastTargetVerse, 21);
     });
 
+    testWidgets('accepts case-insensitive three-letter book abbreviations', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestApp());
+      final context = tester.element(find.text('Open SubPage'));
+
+      // Uppercase with verse
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/JHN/3/16'),
+      );
+      expect(mockTabManager.openTabCallCount, 1);
+      expect(mockTabManager.lastBookId, 43);
+      expect(mockTabManager.lastChapter, 3);
+      expect(mockTabManager.lastTargetVerse, 16);
+
+      // Lowercase with verse
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/jhn/3/16'),
+      );
+      expect(mockTabManager.openTabCallCount, 2);
+      expect(mockTabManager.lastBookId, 43);
+      expect(mockTabManager.lastChapter, 3);
+      expect(mockTabManager.lastTargetVerse, 16);
+
+      // Mixed case without verse
+      await handler.handleIncomingUri(context, Uri.parse('bsb://bible/Jhn/3'));
+      expect(mockTabManager.openTabCallCount, 3);
+      expect(mockTabManager.lastBookId, 43);
+      expect(mockTabManager.lastChapter, 3);
+      expect(mockTabManager.lastTargetVerse, isNull);
+
+      // Digit-prefixed abbreviation
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/1co/13'),
+      );
+      expect(mockTabManager.openTabCallCount, 4);
+      expect(mockTabManager.lastBookId, 46);
+      expect(mockTabManager.lastChapter, 13);
+      expect(mockTabManager.lastTargetVerse, isNull);
+
+      // Boundary books by abbreviation
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/gen/1/1'),
+      );
+      expect(mockTabManager.lastBookId, 1);
+      expect(mockTabManager.lastChapter, 1);
+      expect(mockTabManager.lastTargetVerse, 1);
+
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/rev/22/21'),
+      );
+      expect(mockTabManager.lastBookId, 66);
+      expect(mockTabManager.lastChapter, 22);
+      expect(mockTabManager.lastTargetVerse, 21);
+    });
+
     testWidgets('dismisses open subpages back to root when opening link', (
       tester,
     ) async {
@@ -194,10 +255,21 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      // Non-numeric book
+      // Non-numeric book (full name)
       await handler.handleIncomingUri(
         context,
         Uri.parse('bsb://bible/John/3/16'),
+      );
+      await tester.pump();
+      expect(mockTabManager.openTabCallCount, 0);
+      expect(find.text('Invalid Bible link'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+
+      // Unknown three-letter abbreviation
+      await handler.handleIncomingUri(
+        context,
+        Uri.parse('bsb://bible/XYZ/1/1'),
       );
       await tester.pump();
       expect(mockTabManager.openTabCallCount, 0);
@@ -228,6 +300,14 @@ void main() {
 
       // Psalms has 150 chapters, 151 is invalid
       await handler.handleIncomingUri(context, Uri.parse('bsb://bible/19/151'));
+      await tester.pump();
+      expect(mockTabManager.openTabCallCount, 0);
+      expect(find.text('Invalid Bible link'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+
+      // Out-of-range chapter with abbreviation (Jude only has 1 chapter)
+      await handler.handleIncomingUri(context, Uri.parse('bsb://bible/jud/2'));
       await tester.pump();
       expect(mockTabManager.openTabCallCount, 0);
       expect(find.text('Invalid Bible link'), findsOneWidget);
