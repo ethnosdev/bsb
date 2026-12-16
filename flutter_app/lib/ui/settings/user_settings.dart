@@ -189,6 +189,15 @@ class UserSettings {
     await _prefs.setStringList(_recentSearchesKey, list);
   }
 
+  Future<void> removeRecentSearch(String query) async {
+    final list = recentSearches.where((q) => q != query).toList();
+    if (list.isEmpty) {
+      await _prefs.remove(_recentSearchesKey);
+    } else {
+      await _prefs.setStringList(_recentSearchesKey, list);
+    }
+  }
+
   Future<void> clearRecentSearches() async {
     await _prefs.remove(_recentSearchesKey);
   }

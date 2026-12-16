@@ -466,4 +466,123 @@ void main() {
     await tester.pumpAndSettle();
     expect(fakeDbHelper.lastSearchedQuery, equals('in the '));
   });
+
+  testWidgets('deletes single recent search via trailing close button', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildTestableWidget());
+    await tester.pumpAndSettle();
+
+    expect(find.text('grace'), findsOneWidget);
+    expect(find.text('truth'), findsOneWidget);
+
+    final graceTile = find.ancestor(
+      of: find.text('grace'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: graceTile, matching: find.byIcon(Icons.close)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('grace'), findsNothing);
+    expect(find.text('truth'), findsOneWidget);
+    expect(userSettings.recentSearches, equals(['truth']));
+  });
+
+  testWidgets('deletes single recent search by swiping right-to-left', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildTestableWidget());
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('grace'), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('grace'), findsNothing);
+    expect(find.text('truth'), findsOneWidget);
+    expect(userSettings.recentSearches, equals(['truth']));
+  });
+
+  testWidgets(
+    'records searches with results on clear and skips empty-result searches',
+    (tester) async {
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      // Search with results -> Clear saves it
+      await tester.enterText(find.byType(TextField), 'faith');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.clear));
+      await tester.pumpAndSettle();
+
+      expect(userSettings.recentSearches.first, equals('faith'));
+      expect(find.text('faith'), findsOneWidget);
+
+      // Search with 0 results -> Clear does NOT save it
+      await tester.enterText(find.byType(TextField), 'nomatchquery');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('No verses found'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.clear));
+      await tester.pumpAndSettle();
+
+      expect(userSettings.recentSearches, isNot(contains('nomatchquery')));
+    },
+  );
+
+  testWidgets(
+    'records searches with results when navigating back and skips empty-result searches',
+    (tester) async {
+      await tester.pumpWidget(buildTestableApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Search'));
+      await tester.pumpAndSettle();
+
+      // Search with results -> Back saves it
+      await tester.enterText(find.byType(TextField), 'shepherd');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+
+      expect(userSettings.recentSearches.first, equals('shepherd'));
+
+      // Re-open, clear, and search with 0 results -> Back does NOT save it
+      await tester.tap(find.text('Open Search'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.clear));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'nomatchquery');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+
+      expect(userSettings.recentSearches, isNot(contains('nomatchquery')));
+    },
+  );
+
+  testWidgets('submitting via keyboard saves only queries with results', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildTestableWidget());
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'faith');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(userSettings.recentSearches.first, equals('faith'));
+
+    await tester.enterText(find.byType(TextField), 'nomatchquery');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(userSettings.recentSearches, isNot(contains('nomatchquery')));
+  });
 }

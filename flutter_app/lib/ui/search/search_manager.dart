@@ -25,6 +25,7 @@ class SearchManager {
   List<SearchResult> _allResults = [];
   String _currentQuery = '';
   String get currentQuery => _currentQuery;
+  String? _lastCompletedQuery;
   bool? _lastSearchUseBritishSpelling;
 
   double scrollOffset = 0.0;
@@ -106,6 +107,7 @@ class SearchManager {
 
     // Only update if query hasn't changed while searching
     if (_currentQuery == query) {
+      _lastCompletedQuery = query;
       _lastSearchUseBritishSpelling = usedBritish;
       _allResults = results;
 
@@ -139,8 +141,10 @@ class SearchManager {
   }
 
   void clearSearch() {
+    _debounceTimer?.cancel();
     _currentQuery = '';
     _allResults = [];
+    _lastCompletedQuery = null;
     _lastSearchUseBritishSpelling = null;
     scrollOffset = 0.0;
     bookFilterScrollOffset = 0.0;
@@ -148,6 +152,33 @@ class SearchManager {
     resultsNotifier.value = [];
     matchingBooksNotifier.value = [];
     selectedBookIdNotifier.value = null;
+  }
+
+  /// Submits [query], executing immediately if pending, and records it if it
+  /// produces at least one matching verse.
+  Future<void> submitSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.length < 2) return;
+
+    if ((_debounceTimer?.isActive ?? false) ||
+        isLoadingNotifier.value ||
+        _lastCompletedQuery != query) {
+      _debounceTimer?.cancel();
+      await _executeSearch(query);
+    }
+
+    if (_currentQuery == query && _allResults.isNotEmpty) {
+      await recordSearch(query);
+    }
+  }
+
+  /// Records the active search when it has already produced at least one match.
+  Future<void> recordCurrentSearchIfHasResults() async {
+    final trimmed = _currentQuery.trim();
+    if (trimmed.length < 2) return;
+    if (_lastCompletedQuery == _currentQuery && _allResults.isNotEmpty) {
+      await recordSearch(_currentQuery);
+    }
   }
 
   Future<void> recordSearch(String query) async {
@@ -158,9 +189,16 @@ class SearchManager {
     }
   }
 
+  Future<void> removeRecentSearch(String query) async {
+    recentSearchesNotifier.value = recentSearchesNotifier.value
+        .where((q) => q != query)
+        .toList();
+    await _userSettings.removeRecentSearch(query);
+  }
+
   Future<void> clearRecentSearches() async {
-    await _userSettings.clearRecentSearches();
     recentSearchesNotifier.value = [];
+    await _userSettings.clearRecentSearches();
   }
 
   void dispose() {

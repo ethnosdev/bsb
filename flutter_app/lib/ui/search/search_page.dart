@@ -72,6 +72,7 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _manager.recordCurrentSearchIfHasResults();
     if (_scrollController.hasClients) {
       _manager.scrollOffset = _scrollController.offset;
     }
@@ -134,7 +135,7 @@ class _SearchPageState extends State<SearchPage> {
               color: theme.textTheme.bodyMedium?.color?.withAlpha(120),
             ),
           ),
-          onSubmitted: (query) => _manager.recordSearch(query),
+          onSubmitted: (query) => _manager.submitSearch(query),
         ),
         actions: [
           _buildExactPill(colorScheme),
@@ -146,6 +147,7 @@ class _SearchPageState extends State<SearchPage> {
                 icon: const Icon(Icons.clear),
                 tooltip: 'Clear',
                 onPressed: () {
+                  _manager.recordCurrentSearchIfHasResults();
                   _textController.clear();
                   _manager.clearSearch();
                   if (_bookScrollController.hasClients &&
@@ -288,6 +290,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildEmptyQueryView() {
+    final colorScheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder<List<String>>(
       valueListenable: _manager.recentSearchesNotifier,
       builder: (context, recents, child) {
@@ -295,39 +298,60 @@ class _SearchPageState extends State<SearchPage> {
           return const SizedBox.shrink();
         }
         return ListView(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.symmetric(vertical: 16.0),
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Recent Searches',
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                TextButton(
-                  onPressed: _manager.clearRecentSearches,
-                  child: const Text('Clear all'),
-                ),
-              ],
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Recent Searches',
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  TextButton(
+                    onPressed: _manager.clearRecentSearches,
+                    child: const Text('Clear all'),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8.0,
-              runSpacing: 4.0,
-              children: recents.map((query) {
-                return ActionChip(
-                  avatar: const Icon(Icons.history, size: 16),
-                  label: Text(query),
-                  onPressed: () {
+            const SizedBox(height: 4),
+            for (final query in recents)
+              Dismissible(
+                key: ValueKey('recent_search_$query'),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  color: colorScheme.errorContainer,
+                  child: Icon(
+                    Icons.delete_outline,
+                    color: colorScheme.onErrorContainer,
+                  ),
+                ),
+                onDismissed: (_) => _manager.removeRecentSearch(query),
+                child: ListTile(
+                  leading: const Icon(Icons.history, size: 20),
+                  title: Text(
+                    query,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Remove from history',
+                    onPressed: () => _manager.removeRecentSearch(query),
+                  ),
+                  onTap: () {
                     _textController.text = query;
                     _textController.selection = TextSelection.fromPosition(
                       TextPosition(offset: query.length),
                     );
                   },
-                );
-              }).toList(),
-            ),
+                ),
+              ),
           ],
         );
       },
