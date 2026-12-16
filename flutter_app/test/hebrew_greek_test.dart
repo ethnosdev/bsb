@@ -1453,4 +1453,205 @@ void main() {
       );
     });
   });
+
+  group('VersePageManager.findMatchingEnglishWord & HebrewGreekScreen pre-selection', () {
+    OriginalWord makeWord({
+      required String gloss,
+      required int bsbSort,
+      int originalId = 1,
+      String word = 'w',
+      String transliteration = 't',
+      int strongs = 1,
+    }) {
+      return OriginalWord(
+        language: Language.hebrew,
+        word: word,
+        transliteration: transliteration,
+        englishGloss: gloss,
+        strongsNumber: strongs,
+        partOfSpeech: 'n',
+        bsbSort: bsbSort,
+        originalId: originalId,
+      );
+    }
+
+    test('matches single-word, multi-word, repeated, possessive, and unmatched words', () {
+      final words = [
+        makeWord(gloss: 'In the beginning', bsbSort: 1, originalId: 101, strongs: 1),
+        makeWord(gloss: 'God', bsbSort: 2, originalId: 102, strongs: 2),
+        makeWord(gloss: 'created', bsbSort: 3, originalId: 103, strongs: 3),
+        makeWord(gloss: 'the heavens', bsbSort: 4, originalId: 104, strongs: 4),
+        makeWord(gloss: 'seed-bearing', bsbSort: 5, originalId: 105, strongs: 5),
+      ];
+
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'created',
+        )?.originalId,
+        equals(103),
+      );
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'beginning',
+        )?.originalId,
+        equals(101),
+      );
+      // Disambiguate repeated "the": index 1 -> "In the beginning", index 5 -> "the heavens"
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'the',
+          targetWordIndex: 1,
+        )?.originalId,
+        equals(101),
+      );
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'the',
+          targetWordIndex: 5,
+        )?.originalId,
+        equals(104),
+      );
+      // Possessive / hyphenated
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'God’s',
+        )?.originalId,
+        equals(102),
+      );
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'seed',
+        )?.originalId,
+        equals(105),
+      );
+      // Unmatched returns null
+      expect(
+        VersePageManager.findMatchingEnglishWord(
+          words,
+          targetWord: 'nonexistent',
+        ),
+        isNull,
+      );
+    });
+
+    test('requestVerseContent falls back to englishWords.first when unmatched', () async {
+      fakeDb.words.addAll([
+        makeWord(gloss: 'In the beginning', bsbSort: 1, originalId: 101, strongs: 1),
+        makeWord(gloss: 'God', bsbSort: 2, originalId: 102, strongs: 2),
+      ]);
+      final manager = VersePageManager(Language.hebrew);
+      await manager.requestVerseContent(
+        bookId: 1,
+        chapter: 1,
+        verse: 1,
+        initialWordText: 'unmatched',
+        initialWordIndex: 1,
+      );
+      expect(manager.selectedWord?.originalId, equals(101));
+    });
+
+    testWidgets(
+      'HebrewGreekScreen pre-selects initialWordText on initial verse and first word on swiped verse',
+      (tester) async {
+        final multiVerseDb = _MultiVerseFakeHebrewGreekDb(
+          verseWords: {
+            1: [
+              makeWord(
+                gloss: 'In the beginning',
+                bsbSort: 1,
+                originalId: 101,
+                word: 'בְּרֵאשִׁית',
+                strongs: 7225,
+              ),
+              makeWord(
+                gloss: 'created',
+                bsbSort: 2,
+                originalId: 102,
+                word: 'בָּרָא',
+                transliteration: 'bā·rā',
+                strongs: 1254,
+              ),
+            ],
+            2: [
+              makeWord(
+                gloss: 'Now the earth',
+                bsbSort: 1,
+                originalId: 201,
+                word: 'וְהָאָרֶץ',
+                strongs: 776,
+              ),
+              makeWord(
+                gloss: 'was formless',
+                bsbSort: 2,
+                originalId: 202,
+                word: 'הָיְתָה',
+                strongs: 1961,
+              ),
+            ],
+          },
+          lexicons: {
+            7225: 'beginning',
+            1254: 'to create',
+            776: 'earth',
+            1961: 'to be',
+          },
+        );
+        getIt.unregister<DatabaseHelper>();
+        getIt.registerSingleton<DatabaseHelper>(multiVerseDb);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: HebrewGreekScreen(
+              bookId: 1,
+              chapter: 1,
+              verse: 1,
+              language: Language.hebrew,
+              initialWordText: 'created',
+              initialWordIndex: 4,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('bā·rā'), findsOneWidget);
+        expect(find.text('to create'), findsWidgets);
+
+        // Fling from near top-right to verse 2 -> should select verse 2's first word ('Now the earth')
+        await tester.flingFrom(
+          const Offset(700, 100),
+          const Offset(-500, 0),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Genesis 1:2'), findsOneWidget);
+        expect(find.text('Now the earth'), findsWidgets);
+      },
+    );
+  });
+}
+
+class _MultiVerseFakeHebrewGreekDb extends FakeHebrewGreekDatabaseHelper {
+  _MultiVerseFakeHebrewGreekDb({
+    required this.verseWords,
+    required Map<int, String> lexicons,
+  }) {
+    this.lexicons.addAll(lexicons);
+  }
+
+  final Map<int, List<OriginalWord>> verseWords;
+
+  @override
+  Future<int> getVerseCount(int bookId, int chapter) async => verseWords.length;
+
+  @override
+  Future<List<VerseElement>> getOriginalLanguageData(Reference reference) async {
+    return resolveWordClusters(verseWords[reference.verse ?? 1] ?? []);
+  }
 }

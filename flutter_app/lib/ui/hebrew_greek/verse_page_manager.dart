@@ -25,10 +25,85 @@ class VersePageManager extends ChangeNotifier {
   TextDirection get originalTextDirection =>
       language.isLTR ? TextDirection.ltr : TextDirection.rtl;
 
+  static final RegExp _tokenRegex = RegExp(
+    r"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*",
+    unicode: true,
+  );
+
+  static List<String> _tokenize(String text) => _tokenRegex
+      .allMatches(text.toLowerCase())
+      .map((m) => m.group(0)!)
+      .toList();
+
+  static String _stripPossessiveAndSplit(String token) {
+    return token
+        .replaceAll(RegExp(r"['’]s$"), '')
+        .replaceAll(RegExp(r"['’]$"), '');
+  }
+
+  /// Finds the [OriginalWord] in [englishWords] matching [targetWord],
+  /// disambiguating repeated words by closeness to [targetWordIndex].
+  @visibleForTesting
+  static OriginalWord? findMatchingEnglishWord(
+    List<OriginalWord> englishWords, {
+    required String targetWord,
+    int? targetWordIndex,
+  }) {
+    final targetTokens = _tokenize(targetWord);
+    if (targetTokens.isEmpty || englishWords.isEmpty) return null;
+    final target = targetTokens.first;
+    final normalizedTarget = _stripPossessiveAndSplit(target);
+
+    final flattened = <(OriginalWord word, String token, int flatIndex)>[];
+    int flatIndex = 0;
+    for (final word in englishWords) {
+      for (final token in _tokenize(word.englishGloss)) {
+        flattened.add((word, token, flatIndex));
+        flatIndex++;
+      }
+    }
+    if (flattened.isEmpty) return null;
+
+    OriginalWord? pickClosest(
+      Iterable<(OriginalWord, String, int)> candidates,
+    ) {
+      final list = candidates.toList();
+      if (list.isEmpty) return null;
+      if (targetWordIndex == null || list.length == 1) {
+        return list.first.$1;
+      }
+      list.sort(
+        (a, b) => (a.$3 - targetWordIndex).abs().compareTo(
+          (b.$3 - targetWordIndex).abs(),
+        ),
+      );
+      return list.first.$1;
+    }
+
+    // Pass 1: exact lowercase token match (closest to targetWordIndex)
+    final exactMatch = pickClosest(flattened.where((e) => e.$2 == target));
+    if (exactMatch != null) return exactMatch;
+
+    // Pass 2: possessive / hyphen-part match (e.g. "God's" <-> "God", "seed-bearing" <-> "seed")
+    final relaxedMatch = pickClosest(
+      flattened.where((e) {
+        final norm = _stripPossessiveAndSplit(e.$2);
+        if (norm == normalizedTarget) return true;
+        final parts = e.$2.split('-');
+        final targetParts = target.split('-');
+        return parts.any((p) => _stripPossessiveAndSplit(p) == normalizedTarget) ||
+            targetParts.any((p) => _stripPossessiveAndSplit(p) == norm);
+      }),
+    );
+    return relaxedMatch;
+  }
+
   Future<void> requestVerseContent({
     required int bookId,
     required int chapter,
     required int verse,
+    String? initialWordText,
+    int? initialWordIndex,
   }) async {
     isLoading = true;
     notifyListeners();
@@ -44,8 +119,16 @@ class VersePageManager extends ChangeNotifier {
 
     if (selectedWord == null &&
         (englishWords.isNotEmpty || originalWords.isNotEmpty)) {
-      // Highlight the first word in English and its corresponding Hebrew/Greek word
-      final initialWord = englishWords.isNotEmpty
+      OriginalWord? initialWord;
+      if (initialWordText != null && englishWords.isNotEmpty) {
+        initialWord = findMatchingEnglishWord(
+          englishWords,
+          targetWord: initialWordText,
+          targetWordIndex: initialWordIndex,
+        );
+      }
+      // Highlight the matched word (or first word) in English and its Hebrew/Greek word
+      initialWord ??= englishWords.isNotEmpty
           ? englishWords.first
           : originalWords.first;
       await selectWord(initialWord);

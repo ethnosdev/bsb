@@ -499,6 +499,49 @@ void main() {
           ),
           isTrue,
         );
+
+        // Punctuation-stripped exact phrases match across commas and em-dashes
+        expect(
+          BibleSearchService.matchesLocalizedText(
+            'Now faith, hope, and love remain—these three.',
+            'faith hope and love',
+            isExact: true,
+          ),
+          isTrue,
+        );
+        expect(
+          BibleSearchService.matchesLocalizedText(
+            'Now faith, hope, and love remain—these three.',
+            'remain these',
+            isExact: true,
+          ),
+          isTrue,
+        );
+
+        // Real FTS4: exact "faith hope and love" (1 Cor 13:13) and exact 1-char "I"
+        final faithHopeLove = await searchService.searchVerses(
+          query: 'faith hope and love ',
+          isExact: true,
+        );
+        expect(
+          faithHopeLove.any((r) => r.reference.packedVerse == 46013013),
+          isTrue,
+          reason: 'Failed faith hope and love for isBritish=$isBritish',
+        );
+        expect(
+          faithHopeLove
+              .firstWhere((r) => r.reference.packedVerse == 46013013)
+              .matchSpans,
+          isNotEmpty,
+        );
+
+        final exactSingleI = await searchService.searchVerses(
+          query: 'I',
+          isExact: true,
+          limit: 5,
+        );
+        expect(exactSingleI, isNotEmpty);
+        expect(exactSingleI.every((r) => r.matchSpans.isNotEmpty), isTrue);
       }
     });
   });

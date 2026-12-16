@@ -32,10 +32,18 @@ class SearchManager {
   double bookFilterScrollOffset = 0.0;
   Timer? _debounceTimer;
 
+  static bool _meetsMinQueryLength(String query, {required bool isExact}) {
+    if (isExact) {
+      return ParsedExactQuery.parse(query) != null;
+    }
+    return query.trim().length >= 2;
+  }
+
   void init() {
     recentSearchesNotifier.value = _userSettings.recentSearches;
-    final trimmed = _currentQuery.trim();
-    if (trimmed.length >= 2 &&
+    if (!isLoadingNotifier.value &&
+        _lastSearchUseBritishSpelling != null &&
+        _meetsMinQueryLength(_currentQuery, isExact: isExactNotifier.value) &&
         _lastSearchUseBritishSpelling != _searchService.useBritishSpelling) {
       _executeSearch(_currentQuery);
     }
@@ -63,8 +71,51 @@ class SearchManager {
     if (isExactNotifier.value == isExact) return;
     isExactNotifier.value = isExact;
     scrollOffset = 0.0;
-    if (_currentQuery.trim().length >= 2) {
+    if (_meetsMinQueryLength(_currentQuery, isExact: isExact)) {
       _executeSearch(_currentQuery);
+    } else {
+      _debounceTimer?.cancel();
+      _allResults = [];
+      _lastCompletedQuery = null;
+      _lastSearchUseBritishSpelling = null;
+      resultsNotifier.value = [];
+      matchingBooksNotifier.value = [];
+      selectedBookIdNotifier.value = null;
+      isLoadingNotifier.value = false;
+    }
+  }
+
+  /// Replaces the current search session with [query], resets the book filter
+  /// and scroll offsets, sets exact-match mode, and executes immediately
+  /// without debounce.
+  Future<void> launchSearch(String query, {bool isExact = true}) async {
+    final prevQuery = _currentQuery;
+    final prevExact = isExactNotifier.value;
+    final shouldRecordPrev =
+        _meetsMinQueryLength(prevQuery, isExact: prevExact) &&
+        _lastCompletedQuery == prevQuery &&
+        _allResults.isNotEmpty;
+
+    _debounceTimer?.cancel();
+    isExactNotifier.value = isExact;
+    selectedBookIdNotifier.value = null;
+    scrollOffset = 0.0;
+    bookFilterScrollOffset = 0.0;
+    _allResults = [];
+    resultsNotifier.value = [];
+    matchingBooksNotifier.value = [];
+    _lastCompletedQuery = null;
+    _lastSearchUseBritishSpelling = _searchService.useBritishSpelling;
+    _currentQuery = query;
+
+    if (shouldRecordPrev) {
+      unawaited(recordSearch(prevQuery, isExact: prevExact));
+    }
+
+    if (_meetsMinQueryLength(query, isExact: isExact)) {
+      await _executeSearch(query);
+    } else {
+      isLoadingNotifier.value = false;
     }
   }
 
@@ -84,7 +135,7 @@ class SearchManager {
 
     // Debounce text search by 250ms
     _debounceTimer = Timer(const Duration(milliseconds: 250), () {
-      if (trimmed.length >= 2) {
+      if (_meetsMinQueryLength(query, isExact: isExactNotifier.value)) {
         _executeSearch(query);
       } else {
         _allResults = [];
@@ -157,8 +208,7 @@ class SearchManager {
   /// Submits [query], executing immediately if pending, and records it if it
   /// produces at least one matching verse.
   Future<void> submitSearch(String query) async {
-    final trimmed = query.trim();
-    if (trimmed.length < 2) return;
+    if (!_meetsMinQueryLength(query, isExact: isExactNotifier.value)) return;
 
     if ((_debounceTimer?.isActive ?? false) ||
         isLoadingNotifier.value ||
@@ -174,16 +224,20 @@ class SearchManager {
 
   /// Records the active search when it has already produced at least one match.
   Future<void> recordCurrentSearchIfHasResults() async {
-    final trimmed = _currentQuery.trim();
-    if (trimmed.length < 2) return;
+    if (!_meetsMinQueryLength(_currentQuery, isExact: isExactNotifier.value)) {
+      return;
+    }
     if (_lastCompletedQuery == _currentQuery && _allResults.isNotEmpty) {
       await recordSearch(_currentQuery);
     }
   }
 
-  Future<void> recordSearch(String query) async {
+  Future<void> recordSearch(String query, {bool? isExact}) async {
     final trimmed = query.trim();
-    if (trimmed.length >= 2) {
+    if (_meetsMinQueryLength(
+      query,
+      isExact: isExact ?? isExactNotifier.value,
+    )) {
       await _userSettings.addRecentSearch(trimmed);
       recentSearchesNotifier.value = _userSettings.recentSearches;
     }

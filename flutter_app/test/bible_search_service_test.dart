@@ -144,5 +144,85 @@ void main() {
         isEmpty,
       );
     });
+
+    test('exact phrase matches and highlights across inter-word punctuation', () {
+      const text =
+          'In the beginning God created the heavens and the earth, and faith, hope, and love remain—these three.';
+      final heavenEarth = BibleSearchService.computeMatchSpans(
+        'In the beginning God created the heaven, and earth.',
+        'heaven and earth',
+        isExact: true,
+      );
+      expect(heavenEarth, equals([(33, 50)]));
+
+      final remainThese = BibleSearchService.computeMatchSpans(
+        text,
+        'remain these',
+        isExact: true,
+      );
+      expect(remainThese, equals([(82, 94)]));
+      expect(
+        text.substring(remainThese.first.$1, remainThese.first.$2),
+        equals('remain—these'),
+      );
+    });
+
+    test('exact single-character word matches whole word only', () {
+      const text = 'I am in the house and I have a book.';
+      final iSpans = BibleSearchService.computeMatchSpans(
+        text,
+        'I',
+        isExact: true,
+      );
+      expect(iSpans, equals([(0, 1), (22, 23)]));
+
+      final aSpans = BibleSearchService.computeMatchSpans(
+        text,
+        'a',
+        isExact: true,
+      );
+      expect(aSpans, equals([(29, 30)]));
+    });
+  });
+
+  group('BibleSearchService.cleanSelectionForSearch', () {
+    test('strips punctuation while preserving internal apostrophes and hyphens', () {
+      expect(
+        BibleSearchService.cleanSelectionForSearch('beginning,'),
+        equals('beginning'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('“Come,”'),
+        equals('Come'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('God’s,'),
+        equals('God’s'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch("don't"),
+        equals("don't"),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('‘Jesus’'),
+        equals('Jesus'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('seed-bearing'),
+        equals('seed-bearing'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('remain—these'),
+        equals('remain these'),
+      );
+      expect(
+        BibleSearchService.cleanSelectionForSearch('heaven,  and   the earth.'),
+        equals('heaven and the earth'),
+      );
+      expect(BibleSearchService.cleanSelectionForSearch('I'), equals('I'));
+      expect(BibleSearchService.cleanSelectionForSearch('a'), equals('a'));
+      expect(BibleSearchService.cleanSelectionForSearch('???'), equals(''));
+      expect(BibleSearchService.cleanSelectionForSearch('—'), equals(''));
+    });
   });
 }

@@ -20,6 +20,7 @@ import 'package:bsb/ui/text/chapter/verse_scrubber.dart';
 import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData;
 import 'package:database_builder/database_builder.dart';
@@ -38,6 +39,7 @@ class ChapterText extends StatefulWidget {
     this.zoomStartNotifier,
     this.pageIndex,
     this.onSelectionChanged,
+    this.onWordSelectionModeChanged,
     this.onTargetSectionScrolled,
     this.onTargetVerseScrolled,
     this.onToggleDistractionFree,
@@ -54,10 +56,14 @@ class ChapterText extends StatefulWidget {
   final int? pageIndex;
   final void Function(ScriptureSelectionController controller)?
   onSelectionChanged;
+  final ValueChanged<bool>? onWordSelectionModeChanged;
   final VoidCallback? onTargetSectionScrolled;
   final VoidCallback? onTargetVerseScrolled;
   final VoidCallback? onToggleDistractionFree;
   final bool isDistractionFree;
+
+  @visibleForTesting
+  static const Duration continuedLongPressDuration = Duration(milliseconds: 500);
 
   @override
   State<ChapterText> createState() => _ChapterTextState();
@@ -98,6 +104,13 @@ class _ChapterTextState extends State<ChapterText>
   bool _isCurrentVerseOffScreen = false;
   bool _audioScrollScheduled = false;
   bool _hasInitiallyShownScrubber = false;
+
+  final Set<int> _activePointers = {};
+  int? _primaryPointerId;
+  Offset? _pointerDownPosition;
+  bool _pointerMovedBeyondSlop = false;
+  Timer? _continuedLongPressTimer;
+  bool _isWordSelectionMode = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -315,6 +328,12 @@ class _ChapterTextState extends State<ChapterText>
       _lastManualScrollTime = null;
       _isCurrentVerseOffScreen = false;
       _verseScrubberTimer?.cancel();
+      _cancelContinuedLongPressTimer();
+      _setWordSelectionMode(false);
+      _activePointers.clear();
+      _primaryPointerId = null;
+      _pointerDownPosition = null;
+      _pointerMovedBeyondSlop = false;
       manager.requestText(bookId: widget.bookId, chapter: widget.chapter);
     }
     if (widget.targetSection == null) {
@@ -339,6 +358,7 @@ class _ChapterTextState extends State<ChapterText>
 
   @override
   void dispose() {
+    _cancelContinuedLongPressTimer();
     _verseScrubberTimer?.cancel();
     _sectionScrollTimer?.cancel();
     _verseScrollTimer?.cancel();
@@ -354,9 +374,83 @@ class _ChapterTextState extends State<ChapterText>
     super.dispose();
   }
 
+  void _cancelContinuedLongPressTimer() {
+    _continuedLongPressTimer?.cancel();
+    _continuedLongPressTimer = null;
+  }
+
+  void _setWordSelectionMode(bool value) {
+    if (_isWordSelectionMode == value) return;
+    _isWordSelectionMode = value;
+    if (mounted) {
+      widget.onWordSelectionModeChanged?.call(value);
+    }
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _activePointers.add(event.pointer);
+    if (_activePointers.length == 1) {
+      _primaryPointerId = event.pointer;
+      _pointerDownPosition = event.position;
+      _pointerMovedBeyondSlop = false;
+    } else {
+      // Multi-touch (e.g. pinch-to-zoom) cancels escalation
+      _pointerMovedBeyondSlop = true;
+      _cancelContinuedLongPressTimer();
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _primaryPointerId || _pointerDownPosition == null) {
+      return;
+    }
+    if ((event.position - _pointerDownPosition!).distance > kTouchSlop) {
+      _pointerMovedBeyondSlop = true;
+      _cancelContinuedLongPressTimer();
+    }
+  }
+
+  void _handlePointerUpOrCancel(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (event.pointer == _primaryPointerId) {
+      _cancelContinuedLongPressTimer();
+      _primaryPointerId = null;
+      _pointerDownPosition = null;
+    }
+  }
+
+  void _handleSelectionRequested(int wordId, List<UsfmLine> verseLines) {
+    _cancelContinuedLongPressTimer();
+    _setWordSelectionMode(false);
+    ScriptureLogic.highlightVerse(_selectionController, verseLines, wordId);
+
+    if (_primaryPointerId != null && !_pointerMovedBeyondSlop) {
+      _continuedLongPressTimer = Timer(
+        ChapterText.continuedLongPressDuration,
+        () => _promoteToWordSelection(wordId),
+      );
+    }
+  }
+
+  void _promoteToWordSelection(int wordId) {
+    _continuedLongPressTimer = null;
+    if (!mounted ||
+        _primaryPointerId == null ||
+        _pointerMovedBeyondSlop ||
+        !_selectionController.hasSelection) {
+      return;
+    }
+    HapticFeedback.selectionClick();
+    _setWordSelectionMode(true);
+    _selectionController.selectWord(wordId);
+  }
+
   void _handleSelectionChange() {
     if (_selectionController.hasSelection) {
       _hideVerseScrubber();
+    } else {
+      _cancelContinuedLongPressTimer();
+      _setWordSelectionMode(false);
     }
     if (mounted && widget.onSelectionChanged != null) {
       widget.onSelectionChanged!(_selectionController);
@@ -1301,48 +1395,61 @@ class _ChapterTextState extends State<ChapterText>
                                                 textAlign: TextAlign.center,
                                               ),
                                             ),
-                                            UsfmWidget(
-                                              verseLines: verseLines,
-                                              selectionController:
-                                                  _selectionController,
-                                              autoScrollEdgeInsets:
-                                                  EdgeInsets.only(
-                                                    top: _topPadding,
-                                                    bottom: 80.0,
-                                                  ),
-                                              highlights: highlights,
-                                              noteMarkers: noteMarkers,
-                                              onFootnoteTapped:
-                                                  _onFootnoteTapped,
-                                              onNoteTapped: _onNoteTapped,
-                                              onAmbiguousTapped:
-                                                  _onAmbiguousTapped,
-                                              onTapWhitespace: _handleReaderTap,
-                                              onWordTapped: (id) {
-                                                log("Tapped word $id");
-                                                _handleReaderTap();
-                                              },
-                                              onSelectionRequested: (wordId) {
-                                                ScriptureLogic.highlightVerse(
-                                                  _selectionController,
-                                                  verseLines,
-                                                  wordId,
-                                                );
-                                              },
-                                              styleBuilder: (format) =>
-                                                  buildScriptureParagraphStyle(
-                                                    context,
-                                                    format: format,
-                                                    baseStyle: Theme.of(context)
-                                                        .textTheme
-                                                        .bodyMedium!
-                                                        .copyWith(
-                                                          fontSize:
-                                                              currentTextSize,
+                                            Listener(
+                                              behavior:
+                                                  HitTestBehavior.translucent,
+                                              onPointerDown:
+                                                  _handlePointerDown,
+                                              onPointerMove:
+                                                  _handlePointerMove,
+                                              onPointerUp:
+                                                  _handlePointerUpOrCancel,
+                                              onPointerCancel:
+                                                  _handlePointerUpOrCancel,
+                                              child: UsfmWidget(
+                                                verseLines: verseLines,
+                                                selectionController:
+                                                    _selectionController,
+                                                autoScrollEdgeInsets:
+                                                    EdgeInsets.only(
+                                                      top: _topPadding,
+                                                      bottom: 80.0,
+                                                    ),
+                                                highlights: highlights,
+                                                noteMarkers: noteMarkers,
+                                                onFootnoteTapped:
+                                                    _onFootnoteTapped,
+                                                onNoteTapped: _onNoteTapped,
+                                                onAmbiguousTapped:
+                                                    _onAmbiguousTapped,
+                                                onTapWhitespace:
+                                                    _handleReaderTap,
+                                                onWordTapped: (id) {
+                                                  log("Tapped word $id");
+                                                  _handleReaderTap();
+                                                },
+                                                onSelectionRequested:
+                                                    (wordId) =>
+                                                        _handleSelectionRequested(
+                                                          wordId,
+                                                          verseLines,
                                                         ),
-                                                    wordsOfJesusInRed:
-                                                        wordsOfJesusInRed,
-                                                  ),
+                                                styleBuilder: (format) =>
+                                                    buildScriptureParagraphStyle(
+                                                      context,
+                                                      format: format,
+                                                      baseStyle:
+                                                          Theme.of(context)
+                                                              .textTheme
+                                                              .bodyMedium!
+                                                              .copyWith(
+                                                                fontSize:
+                                                                    currentTextSize,
+                                                              ),
+                                                      wordsOfJesusInRed:
+                                                          wordsOfJesusInRed,
+                                                    ),
+                                              ),
                                             ),
                                             _buildReadingPlanButton(),
                                           ],

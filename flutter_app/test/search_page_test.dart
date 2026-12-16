@@ -585,4 +585,136 @@ void main() {
 
     expect(userSettings.recentSearches, isNot(contains('nomatchquery')));
   });
+
+  group('SearchManager.launchSearch & 1-character exact queries', () {
+    test(
+      'launchSearch sets exact mode, resets filters, records previous search, and executes immediately',
+      () async {
+        final manager = getIt<SearchManager>();
+        // Complete an initial search with results and a book filter
+        manager.onQueryChanged('faith');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        manager.selectBook(45);
+        manager.scrollOffset = 120.0;
+        manager.bookFilterScrollOffset = 40.0;
+
+        await manager.launchSearch('shepherd', isExact: true);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(manager.isExactNotifier.value, isTrue);
+        expect(manager.selectedBookIdNotifier.value, isNull);
+        expect(manager.scrollOffset, equals(0.0));
+        expect(manager.bookFilterScrollOffset, equals(0.0));
+        expect(manager.currentQuery, equals('shepherd'));
+        expect(manager.resultsNotifier.value.length, equals(1));
+        expect(fakeDbHelper.lastSearchedQuery, equals('shepherd'));
+        expect(fakeDbHelper.lastSearchedExact, isTrue);
+        expect(userSettings.recentSearches.first, equals('faith'));
+      },
+    );
+
+    testWidgets(
+      'opening SearchPage right after launchSearch does not duplicate query and keeps autofocus false',
+      (tester) async {
+        fakeDbHelper.searchResultsToReturn.add(
+          SearchResult(
+            reference: Reference(bookId: 1, chapter: 1, verse: 1),
+            text: 'In the beginning God created the heavens and the earth.',
+          ),
+        );
+        int queryCount = 0;
+        final countingDb = _CountingSearchDatabaseHelper(
+          delegate: fakeDbHelper,
+          onSearch: () => queryCount++,
+        );
+        final countingService = BibleSearchService(dbHelper: countingDb);
+        final countingManager = SearchManager(
+          searchService: countingService,
+          userSettings: userSettings,
+        );
+        getIt.unregister<SearchManager>();
+        getIt.registerSingleton<SearchManager>(countingManager);
+
+        await countingManager.launchSearch('shepherd', isExact: true);
+        expect(queryCount, equals(1));
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        expect(queryCount, equals(1));
+        final textField = tester.widget<TextField>(find.byType(TextField));
+        expect(textField.autofocus, isFalse);
+        expect(textField.controller?.text, equals('shepherd'));
+        final exactChip = tester.widget<FilterChip>(
+          find.widgetWithText(FilterChip, 'Exact'),
+        );
+        expect(exactChip.selected, isTrue);
+      },
+    );
+
+    test(
+      '1-character exact queries execute, while toggling exact off clears results and non-exact 1-char typing does not query',
+      () async {
+        final manager = getIt<SearchManager>();
+        fakeDbHelper.searchResultsToReturn.add(
+          SearchResult(
+            reference: Reference(bookId: 19, chapter: 23, verse: 1),
+            text: 'The LORD is my shepherd; I shall not want.',
+          ),
+        );
+
+        await manager.launchSearch('I', isExact: true);
+        expect(fakeDbHelper.lastSearchedQuery, equals('I'));
+        expect(fakeDbHelper.lastSearchedExact, isTrue);
+        expect(manager.resultsNotifier.value, isNotEmpty);
+
+        // Toggling exact off for 1-char query clears results without querying
+        fakeDbHelper.lastSearchedQuery = null;
+        manager.setExactMatch(false);
+        expect(manager.resultsNotifier.value, isEmpty);
+        expect(manager.matchingBooksNotifier.value, isEmpty);
+        expect(fakeDbHelper.lastSearchedQuery, isNull);
+
+        // Typing 1-char query in non-exact mode does not query
+        manager.onQueryChanged('a');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(fakeDbHelper.lastSearchedQuery, isNull);
+        expect(manager.resultsNotifier.value, isEmpty);
+      },
+    );
+  });
+}
+
+class _CountingSearchDatabaseHelper implements DatabaseHelper {
+  _CountingSearchDatabaseHelper({
+    required this.delegate,
+    required this.onSearch,
+  });
+
+  final DatabaseHelper delegate;
+  final VoidCallback onSearch;
+
+  @override
+  bool get useBritishSpelling => delegate.useBritishSpelling;
+
+  @override
+  Future<List<SearchResult>> searchVerses({
+    required String query,
+    SearchScope scope = SearchScope.all,
+    int? specificBookId,
+    int? limit,
+    bool isExact = false,
+  }) {
+    onSearch();
+    return delegate.searchVerses(
+      query: query,
+      scope: scope,
+      specificBookId: specificBookId,
+      limit: limit,
+      isExact: isExact,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

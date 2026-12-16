@@ -9,6 +9,7 @@
 - Improve full-text search for exact phrases.
 - Improve recent searches list.
 - Support three-letter book abbreviations in `bsb://bible` deep links.
+- Continue long-pressing to just select a single word.
 
 # 2.9.0 - 2026.11.19
 

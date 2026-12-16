@@ -18,8 +18,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
 import 'package:bsb/infrastructure/memorize_scripture_launcher.dart';
 import 'package:bsb/infrastructure/screen_wake_service.dart';
+import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/main.dart';
+import 'package:bsb/ui/search/search_manager.dart';
+import 'package:bsb/ui/search/search_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/playlists/widgets/add_to_playlist_sheet.dart';
@@ -69,6 +72,7 @@ class _TextScreenState extends State<TextScreen>
   ValueNotifier<(int, int, int?)?> get _chapterNotifier =>
       widget.chapterChooserNotifier ?? _internalChapterNotifier;
   final _showBottomBarNotifier = ValueNotifier<bool>(false);
+  final _isWordSelectionModeNotifier = ValueNotifier<bool>(false);
   late final ValueNotifier<int> _activePageIndexNotifier;
   final _showScrubberNotifier = ValueNotifier<int>(0);
   bool _hasHorizontalUserDrag = false;
@@ -133,8 +137,12 @@ class _TextScreenState extends State<TextScreen>
         _targetVerseBookId = null;
         _targetVerseChapter = null;
         // Hide the bottom bar when swiping to a new page
+        _activeController?.clear();
         if (_showBottomBarNotifier.value) {
           _showBottomBarNotifier.value = false;
+        }
+        if (_isWordSelectionModeNotifier.value) {
+          _isWordSelectionModeNotifier.value = false;
         }
         final (bookId, chapter) = _screenManager.bookAndChapterForPageIndex(
           _pageIndex,
@@ -242,6 +250,7 @@ class _TextScreenState extends State<TextScreen>
     }
     _pageController.dispose();
     _showBottomBarNotifier.dispose();
+    _isWordSelectionModeNotifier.dispose();
     _activePageIndexNotifier.dispose();
     _showScrubberNotifier.dispose();
     _zoomStartNotifier.dispose();
@@ -390,6 +399,9 @@ class _TextScreenState extends State<TextScreen>
             onSelectionChanged: (controller) {
               _activeController = controller;
               final hasSelection = controller.hasSelection;
+              if (!hasSelection && _isWordSelectionModeNotifier.value) {
+                _isWordSelectionModeNotifier.value = false;
+              }
               if (hasSelection && controller.startId != null) {
                 final startId = controller.startId!;
                 final reference = Reference.fromWordId(packedInt: startId);
@@ -403,6 +415,11 @@ class _TextScreenState extends State<TextScreen>
               }
               if (_showBottomBarNotifier.value != hasSelection) {
                 _showBottomBarNotifier.value = hasSelection;
+              }
+            },
+            onWordSelectionModeChanged: (isWordMode) {
+              if (_isWordSelectionModeNotifier.value != isWordMode) {
+                _isWordSelectionModeNotifier.value = isWordMode;
               }
             },
           );
@@ -492,6 +509,9 @@ class _TextScreenState extends State<TextScreen>
     if (_pageController.hasClients) {
       final currentPage = (_pageController.page ?? _initialPageOffset).round();
       if (currentPage != index) {
+        _activeController?.clear();
+        _showBottomBarNotifier.value = false;
+        _isWordSelectionModeNotifier.value = false;
         _pageController.jumpToPage(index);
       }
     }
@@ -518,37 +538,47 @@ class _TextScreenState extends State<TextScreen>
               elevation: 8,
               child: SafeArea(
                 top: false,
-                child: BottomNavigationBar(
-                  elevation: 0,
-                  backgroundColor: Colors.transparent,
-                  type: BottomNavigationBarType.fixed,
-                  selectedItemColor: theme.colorScheme.onSurface,
-                  unselectedItemColor: theme.colorScheme.onSurface,
-                  selectedFontSize: 12.0,
-                  unselectedFontSize: 12.0,
-                  items: [
-                    const BottomNavigationBarItem(
-                      icon: Icon(Icons.border_color),
-                      label: 'Highlight',
-                    ),
-                    const BottomNavigationBarItem(
-                      icon: Icon(Icons.edit_note),
-                      label: 'Note',
-                    ),
-                    const BottomNavigationBarItem(
-                      icon: Icon(Icons.content_copy),
-                      label: 'Copy',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: _getLanguageIcon(language),
-                      label: _getLanguageLabel(language),
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Icon(Icons.more_horiz, key: _moreKey),
-                      label: 'More',
-                    ),
-                  ],
-                  onTap: (index) => _handleBottomBarTap(index, language),
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _isWordSelectionModeNotifier,
+                  builder: (context, isWordMode, _) {
+                    return BottomNavigationBar(
+                      elevation: 0,
+                      backgroundColor: Colors.transparent,
+                      type: BottomNavigationBarType.fixed,
+                      selectedItemColor: theme.colorScheme.onSurface,
+                      unselectedItemColor: theme.colorScheme.onSurface,
+                      selectedFontSize: 12.0,
+                      unselectedFontSize: 12.0,
+                      items: [
+                        const BottomNavigationBarItem(
+                          icon: Icon(Icons.border_color),
+                          label: 'Highlight',
+                        ),
+                        const BottomNavigationBarItem(
+                          icon: Icon(Icons.edit_note),
+                          label: 'Note',
+                        ),
+                        const BottomNavigationBarItem(
+                          icon: Icon(Icons.content_copy),
+                          label: 'Copy',
+                        ),
+                        BottomNavigationBarItem(
+                          icon: _getLanguageIcon(language),
+                          label: _getLanguageLabel(language),
+                        ),
+                        isWordMode
+                            ? const BottomNavigationBarItem(
+                                icon: Icon(Icons.search),
+                                label: 'Search',
+                              )
+                            : BottomNavigationBarItem(
+                                icon: Icon(Icons.more_horiz, key: _moreKey),
+                                label: 'More',
+                              ),
+                      ],
+                      onTap: (index) => _handleBottomBarTap(index, language),
+                    );
+                  },
                 ),
               ),
             ),
@@ -582,6 +612,7 @@ class _TextScreenState extends State<TextScreen>
   Future<void> _handleBottomBarTap(int index, Language language) async {
     if (_activeController == null || !_activeController!.hasSelection) return;
 
+    final isWordMode = _isWordSelectionModeNotifier.value;
     final startId = _activeController!.startId!;
     final endId = _activeController!.endId!;
 
@@ -600,9 +631,11 @@ class _TextScreenState extends State<TextScreen>
       case 2:
         await _handleCopy();
       case 3:
-        _handleHebrewGreek(reference, language);
+        _handleHebrewGreek(reference, language, isWordMode: isWordMode);
       case 4:
-        shouldClear = await _handleMore(reference);
+        shouldClear = isWordMode
+            ? _handleSearch()
+            : await _handleMore(reference);
     }
 
     if (shouldClear) {
@@ -708,7 +741,58 @@ class _TextScreenState extends State<TextScreen>
     }
   }
 
-  void _handleHebrewGreek(Reference reference, Language language) {
+  bool _handleSearch() {
+    if (_activeController == null || !_activeController!.hasSelection) {
+      return false;
+    }
+    final rawText = _activeController!.getSelectedText();
+    final cleaned = BibleSearchService.cleanSelectionForSearch(rawText);
+    if (cleaned.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No searchable word selected'),
+            duration: Duration(milliseconds: 1200),
+          ),
+        );
+      }
+      return false;
+    }
+
+    // Append trailing space for multi-word exact phrases so ParsedExactQuery
+    // matches the final word as a whole word (e.g., "in the " excludes "in them").
+    final query = cleaned.contains(' ') ? '$cleaned ' : cleaned;
+
+    if (getIt.isRegistered<SearchManager>()) {
+      unawaited(getIt<SearchManager>().launchSearch(query, isExact: true));
+    }
+
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => const SearchPage()),
+    );
+    return true;
+  }
+
+  void _handleHebrewGreek(
+    Reference reference,
+    Language language, {
+    bool isWordMode = false,
+  }) {
+    String? initialWordText;
+    int? initialWordIndex;
+    if (isWordMode &&
+        _activeController != null &&
+        _activeController!.hasSelection &&
+        _activeController!.startId != null) {
+      final cleaned = BibleSearchService.cleanSelectionForSearch(
+        _activeController!.getSelectedText(),
+      );
+      if (cleaned.isNotEmpty) {
+        initialWordText = cleaned.split(' ').first;
+        initialWordIndex = _activeController!.startId! % 1000;
+      }
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => HebrewGreekScreen(
@@ -716,6 +800,8 @@ class _TextScreenState extends State<TextScreen>
           chapter: reference.chapter,
           verse: reference.verse ?? 1,
           language: language,
+          initialWordText: initialWordText,
+          initialWordIndex: initialWordIndex,
         ),
       ),
     );

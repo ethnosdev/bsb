@@ -24,12 +24,16 @@ class HebrewGreekScreen extends StatefulWidget {
     required this.chapter,
     required this.verse,
     required this.language,
+    this.initialWordText,
+    this.initialWordIndex,
   });
 
   final int bookId;
   final int chapter;
   final int verse;
   final Language language;
+  final String? initialWordText;
+  final int? initialWordIndex;
 
   @override
   State<HebrewGreekScreen> createState() => _HebrewGreekScreenState();
@@ -38,14 +42,15 @@ class HebrewGreekScreen extends StatefulWidget {
 class _HebrewGreekScreenState extends State<HebrewGreekScreen> {
   final manager = HebrewGreekManager();
   late final PageController _pageController;
+  late final int _initialVerse;
   int _pageIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    final safeVerse = widget.verse <= 0 ? 1 : widget.verse;
-    manager.init(widget.bookId, widget.chapter, safeVerse);
-    _pageIndex = safeVerse - 1;
+    _initialVerse = widget.verse <= 0 ? 1 : widget.verse;
+    manager.init(widget.bookId, widget.chapter, _initialVerse);
+    _pageIndex = _initialVerse - 1;
     _pageController = PageController(initialPage: _pageIndex);
     _pageController.addListener(() {
       final currentIndex = (_pageController.page ?? _pageIndex.toDouble())
@@ -91,11 +96,18 @@ class _HebrewGreekScreenState extends State<HebrewGreekScreen> {
               physics: const SnappyScrollPhysics(),
               itemCount: verseCount,
               itemBuilder: (context, index) {
+                final isInitialVerse = (index + 1) == _initialVerse;
                 return _VersePageView(
                   bookId: widget.bookId,
                   chapter: widget.chapter,
                   verse: index + 1,
                   language: widget.language,
+                  initialWordText: isInitialVerse
+                      ? widget.initialWordText
+                      : null,
+                  initialWordIndex: isInitialVerse
+                      ? widget.initialWordIndex
+                      : null,
                 );
               },
             );
@@ -132,12 +144,16 @@ class _VersePageView extends StatefulWidget {
     required this.chapter,
     required this.verse,
     required this.language,
+    this.initialWordText,
+    this.initialWordIndex,
   });
 
   final int bookId;
   final int chapter;
   final int verse;
   final Language language;
+  final String? initialWordText;
+  final int? initialWordIndex;
 
   @override
   State<_VersePageView> createState() => _VersePageViewState();
@@ -154,6 +170,8 @@ class _VersePageViewState extends State<_VersePageView> {
       bookId: widget.bookId,
       chapter: widget.chapter,
       verse: widget.verse,
+      initialWordText: widget.initialWordText,
+      initialWordIndex: widget.initialWordIndex,
     );
   }
 

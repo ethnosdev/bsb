@@ -117,6 +117,23 @@ class BibleSearchService {
     );
   }
 
+  static final RegExp _searchableWordToken = RegExp(
+    r"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*",
+    unicode: true,
+  );
+
+  /// Extracts searchable words from raw selected scripture text.
+  ///
+  /// Strips surrounding and internal punctuation (quotes, commas, periods,
+  /// em-dashes, etc.) while preserving word-internal apostrophes and hyphens,
+  /// and normalizes whitespace to single spaces.
+  static String cleanSelectionForSearch(String rawText) {
+    return _searchableWordToken
+        .allMatches(rawText)
+        .map((m) => m.group(0)!)
+        .join(' ');
+  }
+
   static RegExp? _buildExactPhraseRegex(
     String phrase, {
     bool allowLastWordPrefix = false,
@@ -125,13 +142,21 @@ class BibleSearchService {
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .map(RegExp.escape)
-        .join(r'\s+');
+        .join(r'[^\p{L}\p{N}]+');
     if (words.isEmpty) return null;
-    final prefix = RegExp(r'^\w').hasMatch(phrase) ? r'\b' : '';
-    final suffix = (!allowLastWordPrefix && RegExp(r'\w$').hasMatch(phrase))
+    final prefix = RegExp(r'^[\p{L}\p{N}]', unicode: true).hasMatch(phrase)
         ? r'\b'
         : '';
-    return RegExp(prefix + words + suffix, caseSensitive: false);
+    final suffix =
+        (!allowLastWordPrefix &&
+            RegExp(r'[\p{L}\p{N}]$', unicode: true).hasMatch(phrase))
+        ? r'\b'
+        : '';
+    return RegExp(
+      prefix + words + suffix,
+      caseSensitive: false,
+      unicode: true,
+    );
   }
 
   static bool matchesLocalizedText(
