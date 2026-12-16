@@ -419,6 +419,29 @@ void main() {
       expect(rows.first['c'] as int, equals(0));
     });
 
+    test('zero rows in bible table containing square brackets [ or ]', () {
+      final rows = db.select('''
+        SELECT count(*) as c FROM ${Schema.bibleTextTable}
+        WHERE ${Schema.colText} LIKE '%[%'
+           OR ${Schema.colText} LIKE '%]%';
+      ''');
+      expect(rows.first['c'] as int, equals(0));
+
+      final oneCh117 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 13001017;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(oneCh117, contains('The sons of Aram:'));
+      expect(oneCh117, isNot(anyOf(contains('['), contains(']'))));
+
+      final deu3243 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 5032043;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(deu3243, contains('Rejoice, O heavens, with Him,'));
+      expect(deu3243, contains('and let all God’s angels worship Him.'));
+      expect(deu3243, contains('and repay those who hate Him;'));
+      expect(deu3243, isNot(anyOf(contains('['), contains(']'))));
+    });
+
     test('pmo rows exist (mapped from \\lf) and zero lf format rows exist', () {
       final pmoCount = db.select('''
         SELECT count(*) as c FROM ${Schema.bibleTextTable}

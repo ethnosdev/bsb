@@ -351,8 +351,12 @@ String _cleanMainTextWhitespace(String text) {
 }
 
 String _normalizeUsfmLine(String line) {
-  // Strip [’’] and bare ’’ quote-validation artifacts from Paratext/USFM
-  line = line.replaceAll('[’’]', '').replaceAll('’’', '');
+  // Strip [’’] and bare ’’ quote-validation artifacts from Paratext/USFM,
+  // as well as square brackets around text-critical additions (e.g., 1CH 1:17, DEU 32:43)
+  line = line
+      .replaceAll('’’', '')
+      .replaceAll('[', '')
+      .replaceAll(']', '');
 
   // Strip accidental 'vvv' interlinear tags that leaked into the text
   if (line.contains('vvv')) {
