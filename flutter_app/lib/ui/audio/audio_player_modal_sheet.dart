@@ -524,16 +524,15 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                           buffered: data.bufferedPosition,
                           total: data.duration,
                           onDragStart: (details) =>
-                              _updateScrubPosition(details.timeStamp),
+                              _updateScrubPosition(details.progress),
                           onDragUpdate: (details) =>
-                              _updateScrubPosition(details.timeStamp),
+                              _updateScrubPosition(details.progress),
                           onDragEnd: _endScrub,
                           onSeek: (position) {
                             _endScrub();
                             manager.seek(position);
                           },
                           timeLabelLocation: TimeLabelLocation.sides,
-                          timeLabelType: TimeLabelType.totalTime,
                           barHeight: 4.5,
                           thumbRadius: 7.0,
                           thumbGlowRadius: 18.0,

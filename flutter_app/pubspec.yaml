@@ -29,7 +29,7 @@ dependencies:
   path_provider: ^2.1.6
   just_audio: ^0.10.6
   audio_service: ^0.18.19
-  audio_video_progress_bar: ^2.0.3
+  audio_video_progress_bar: ^3.0.0
   rxdart: ^0.28.0
   audio_session: ^0.2.4
   app_links: ^7.2.1
