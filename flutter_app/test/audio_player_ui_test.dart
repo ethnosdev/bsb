@@ -98,7 +98,20 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   AudioDownloadService? get downloadService => null;
 
   @override
-  Future<bool> Function()? confirmFirstDownload;
+  Future<AudioVoice?> Function()? selectFirstVoice;
+
+  @override
+  final ValueNotifier<AudioVoice?> voiceNotifier = ValueNotifier<AudioVoice?>(
+    AudioVoice.female,
+  );
+
+  @override
+  Future<void> setVoice(
+    AudioVoice voice, {
+    bool reloadIfLoaded = true,
+  }) async {
+    voiceNotifier.value = voice;
+  }
 
   @override
   final ValueNotifier<double> speedNotifier = ValueNotifier<double>(1.0);

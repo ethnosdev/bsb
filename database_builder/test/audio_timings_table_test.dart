@@ -10,7 +10,6 @@ import 'package:test/test.dart';
 void main() {
   late Directory tempDir;
   late DatabaseHelper dbHelper;
-  late Directory timingsDir;
 
   void seedBibleVerses(List<(int book, int chapter, int verse)> verses) {
     dbHelper.beginTransaction();
@@ -26,17 +25,16 @@ void main() {
     dbHelper.commitTransaction();
   }
 
-  void writeTimingFile(String subdir, String filename, String content) {
-    final dir = Directory(p.join(timingsDir.path, subdir))
-      ..createSync(recursive: true);
-    File(p.join(dir.path, filename)).writeAsStringSync(content);
+  String writeTsv(String filename, String content) {
+    final file = File(p.join(tempDir.path, filename));
+    file.writeAsStringSync(content);
+    return file.path;
   }
 
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('audio_timings_test_');
     dbHelper = DatabaseHelper(databaseName: p.join(tempDir.path, 'test.db'));
     dbHelper.init();
-    timingsDir = Directory(p.join(tempDir.path, 'timings'))..createSync();
   });
 
   tearDown(() {
@@ -46,155 +44,118 @@ void main() {
     }
   });
 
-  test('accepts valid multi-chapter fixture, ignores dotfiles, and rounds ms', () async {
+  test('inserts multiple voices into WITHOUT ROWID table and allows silence gaps', () async {
     seedBibleVerses([
-      (10, 1, 1),
-      (10, 1, 2),
-      (10, 2, 1),
+      (1, 1, 1),
+      (1, 1, 2),
       (43, 10, 1),
-      (43, 10, 2),
     ]);
 
-    writeTimingFile(
-      'OT',
-      '.DS_Store',
-      'binary junk',
+    final v1Path = writeTsv(
+      'v1.tsv',
+      '1001001\t3650\t7100\n'
+          '1001002\t8100\t18120\n' // 1000 ms natural silence gap
+          '43010001\t2000\t6000\n\n',
     );
-    writeTimingFile(
-      'OT',
-      'BSB_10_2Sa_001_timing.txt',
-      '\\id 2Sa\r\n\\c 001\r\n\\level phrase\r\n\r\n'
-          '4.73\t11.48\t10001001\r\n'
-          '11.48\t20.95\t10001002\r\n',
-    );
-    writeTimingFile(
-      'OT',
-      'BSB_10_2Sa_002_timing.txt',
-      '\\id 2Sa\n\\c 002\n\\level phrase\n'
-          '4.67\t16.55\t10002001\n',
-    );
-    writeTimingFile(
-      'NT',
-      'BSB_43_Jhn_010_timing.txt',
-      '\\id Jhn\n\\c 010\n\\level phrase\n'
-          '4.7\t266.77\t43010001\n'
-          '266.77\t271.656\t43010002\n',
+    final v2Path = writeTsv(
+      'v2.tsv',
+      '1001001\t3225\t6375\n'
+          '1001002\t7200\t16500\n' // 825 ms gap
+          '43010001\t1800\t5400\n',
     );
 
     await createAudioTimingsTable(
       dbHelper,
-      timingsDirPath: timingsDir.path,
-      expectedFileCount: 3,
+      voices: [
+        AudioVoiceDataset(
+          voiceId: 1,
+          slug: 'afbella',
+          timingsFilePath: v1Path,
+          sizesFilePath: '',
+        ),
+        AudioVoiceDataset(
+          voiceId: 2,
+          slug: 'amliam',
+          timingsFilePath: v2Path,
+          sizesFilePath: '',
+        ),
+      ],
     );
 
     final rows = dbHelper.database.select(
-      'SELECT reference, start_ms, end_ms FROM ${Schema.audioTimingsTable} ORDER BY reference;',
+      'SELECT voice_id, reference, start_ms, end_ms '
+      'FROM ${Schema.audioTimingsTable} '
+      'ORDER BY voice_id, reference;',
     );
-    expect(rows.length, 5);
-    expect(rows.last['reference'], 43010002);
-    expect(rows.last['start_ms'], 266770);
-    expect(rows.last['end_ms'], 271656);
+    expect(rows.length, 6);
+    expect(rows.first['voice_id'], 1);
+    expect(rows.first['start_ms'], 3650);
+    expect(rows.last['voice_id'], 2);
+    expect(rows.last['reference'], 43010001);
+    expect(rows.last['end_ms'], 5400);
   });
 
-  test('rule 1: rejects invalid filename', () async {
-    seedBibleVerses([(43, 10, 1)]);
-    writeTimingFile(
-      'NT',
-      'bad_name.txt',
-      '\\id Jhn\n\\c 010\n\\level phrase\n4.7\t12.95\t43010001\n',
-    );
-
-    await expectLater(
-      () => parseAndValidateAudioTimings(
-        dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
-      ),
-      throwsA(
-        isA<AudioTimingsValidationException>().having(
-          (e) => e.violations.join('\n'),
-          'violations',
-          contains('Invalid timing filename'),
-        ),
-      ),
-    );
-  });
-
-  test('rule 2: rejects mismatched \\id or \\c header', () async {
-    seedBibleVerses([(43, 10, 1)]);
-    writeTimingFile(
-      'NT',
-      'BSB_43_Jhn_010_timing.txt',
-      '\\id Mat\n\\c 009\n\\level phrase\n4.7\t12.95\t43010001\n',
-    );
-
-    await expectLater(
-      () => parseAndValidateAudioTimings(
-        dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
-      ),
-      throwsA(
-        isA<AudioTimingsValidationException>().having(
-          (e) => e.violations.join('\n'),
-          'violations',
-          allOf(contains(r'\id'), contains(r'\c')),
-        ),
-      ),
-    );
-  });
-
-  test('rules 3 & 4: rejects numbered-book chapter-1 bug and duplicates', () async {
-    seedBibleVerses([
-      (9, 1, 1),
-      (9, 2, 1),
-    ]);
-    writeTimingFile(
-      'OT',
-      'BSB_09_1Sa_001_timing.txt',
-      '\\id 1Sa\n\\c 001\n\\level phrase\n4.0\t10.0\t09001001\n',
-    );
-    // Simulates the real-world bug: \c 002 file whose row IDs say chapter 1.
-    writeTimingFile(
-      'OT',
-      'BSB_09_1Sa_002_timing.txt',
-      '\\id 1Sa\n\\c 002\n\\level phrase\n4.0\t10.0\t09001001\n',
-    );
-
-    await expectLater(
-      () => parseAndValidateAudioTimings(
-        dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 2,
-      ),
-      throwsA(
-        isA<AudioTimingsValidationException>().having(
-          (e) => e.violations.join('\n'),
-          'violations',
-          allOf(
-            contains('expected 9002'),
-            contains('Duplicate timing reference: 9001001'),
-          ),
-        ),
-      ),
-    );
-  });
-
-  test('rule 5: rejects non-increasing verse numbers', () async {
+  test('rejects overlapping verse boundaries within a chapter', () async {
     seedBibleVerses([(43, 10, 1), (43, 10, 2)]);
-    writeTimingFile(
-      'NT',
-      'BSB_43_Jhn_010_timing.txt',
-      '\\id Jhn\n\\c 010\n\\level phrase\n'
-          '4.0\t8.0\t43010002\n'
-          '8.0\t12.0\t43010001\n',
+    final path = writeTsv(
+      'overlap.tsv',
+      '43010001\t4000\t10000\n'
+          '43010002\t9999\t15000\n',
     );
 
     await expectLater(
       () => parseAndValidateAudioTimings(
         dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
+        voiceId: 1,
+        timingsFilePath: path,
+      ),
+      throwsA(
+        isA<AudioTimingsValidationException>().having(
+          (e) => e.violations.join('\n'),
+          'violations',
+          contains('overlapping boundary'),
+        ),
+      ),
+    );
+  });
+
+  test('rejects duplicate references', () async {
+    seedBibleVerses([(9, 1, 1)]);
+    final path = writeTsv(
+      'dup.tsv',
+      '9001001\t4000\t10000\n'
+          '9001001\t10500\t12000\n',
+    );
+
+    await expectLater(
+      () => parseAndValidateAudioTimings(
+        dbHelper: dbHelper,
+        voiceId: 1,
+        timingsFilePath: path,
+      ),
+      throwsA(
+        isA<AudioTimingsValidationException>().having(
+          (e) => e.violations.join('\n'),
+          'violations',
+          contains('Duplicate timing reference: 9001001'),
+        ),
+      ),
+    );
+  });
+
+  test('rejects non-increasing verse numbers', () async {
+    seedBibleVerses([(43, 10, 1), (43, 10, 2)]);
+    final path = writeTsv(
+      'order.tsv',
+      '43010002\t4000\t8000\n'
+          '43010001\t8500\t12000\n',
+    );
+
+    await expectLater(
+      () => parseAndValidateAudioTimings(
+        dbHelper: dbHelper,
+        voiceId: 1,
+        timingsFilePath: path,
       ),
       throwsA(
         isA<AudioTimingsValidationException>().having(
@@ -206,21 +167,19 @@ void main() {
     );
   });
 
-  test('rule 6: rejects negative start_ms or start_ms >= end_ms', () async {
+  test('rejects invalid timing bounds (negative or start >= end)', () async {
     seedBibleVerses([(2, 16, 1), (2, 16, 2)]);
-    writeTimingFile(
-      'OT',
-      'BSB_02_Exo_016_timing.txt',
-      '\\id Exo\n\\c 016\n\\level phrase\n'
-          '-1\t-1\t02016001\n'
-          '5.0\t5.0\t02016002\n',
+    final path = writeTsv(
+      'bounds.tsv',
+      '2016001\t-1\t1000\n'
+          '2016002\t5000\t5000\n',
     );
 
     await expectLater(
       () => parseAndValidateAudioTimings(
         dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
+        voiceId: 1,
+        timingsFilePath: path,
       ),
       throwsA(
         isA<AudioTimingsValidationException>().having(
@@ -232,50 +191,19 @@ void main() {
     );
   });
 
-  test('rule 7: rejects non-contiguous boundaries (> 1 ms gap or overlap)', () async {
-    seedBibleVerses([(43, 10, 1), (43, 10, 2)]);
-    writeTimingFile(
-      'NT',
-      'BSB_43_Jhn_010_timing.txt',
-      '\\id Jhn\n\\c 010\n\\level phrase\n'
-          '4.0\t10.0\t43010001\n'
-          '10.05\t15.0\t43010002\n',
+  test('reports missing and nonexistent verses', () async {
+    seedBibleVerses([(40, 17, 20), (40, 17, 22)]);
+    final path = writeTsv(
+      'mismatch.tsv',
+      '40017020\t4000\t10000\n'
+          '40017021\t10500\t15000\n',
     );
 
     await expectLater(
       () => parseAndValidateAudioTimings(
         dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
-      ),
-      throwsA(
-        isA<AudioTimingsValidationException>().having(
-          (e) => e.violations.join('\n'),
-          'violations',
-          contains('non-contiguous boundary'),
-        ),
-      ),
-    );
-  });
-
-  test('rule 8: reports both missing timings and timings for nonexistent verses', () async {
-    seedBibleVerses([
-      (40, 17, 20),
-      (40, 17, 22),
-    ]);
-    writeTimingFile(
-      'NT',
-      'BSB_40_Mat_017_timing.txt',
-      '\\id Mat\n\\c 017\n\\level phrase\n'
-          '4.0\t10.0\t40017020\n'
-          '10.0\t15.0\t40017021\n',
-    );
-
-    await expectLater(
-      () => parseAndValidateAudioTimings(
-        dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1,
+        voiceId: 1,
+        timingsFilePath: path,
       ),
       throwsA(
         isA<AudioTimingsValidationException>().having(
@@ -292,36 +220,15 @@ void main() {
     );
   });
 
-  test('rule 9: rejects unexpected file count', () async {
-    seedBibleVerses([(43, 10, 1)]);
-    writeTimingFile(
-      'NT',
-      'BSB_43_Jhn_010_timing.txt',
-      '\\id Jhn\n\\c 010\n\\level phrase\n4.0\t10.0\t43010001\n',
-    );
-
-    await expectLater(
-      () => parseAndValidateAudioTimings(
-        dbHelper: dbHelper,
-        timingsDirPath: timingsDir.path,
-        expectedFileCount: 1189,
-      ),
-      throwsA(
-        isA<AudioTimingsValidationException>().having(
-          (e) => e.violations.join('\n'),
-          'violations',
-          contains('Expected 1189 timing files, found 1'),
-        ),
-      ),
-    );
-  });
-
-  test('validates all 1189 Barry Hays timing files against BSB bible table', () async {
+  test('validates both committed Kokoro timing TSVs against BSB bible table', () async {
     await createBsbTable(dbHelper);
-    final records = await parseAndValidateAudioTimings(
-      dbHelper: dbHelper,
-      timingsDirPath: 'audio_timings/hays',
-    );
-    expect(records.length, 31086);
+    for (final voice in defaultAudioVoiceDatasets) {
+      final records = await parseAndValidateAudioTimings(
+        dbHelper: dbHelper,
+        voiceId: voice.voiceId,
+        timingsFilePath: voice.timingsFilePath,
+      );
+      expect(records.length, 31086, reason: 'voice=${voice.slug}');
+    }
   });
 }

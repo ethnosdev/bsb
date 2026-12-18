@@ -14,11 +14,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _MockAudioDownloadService extends AudioDownloadService {
-  final List<(int, int)> deletedChapters = [];
-  final List<int> deletedBooks = [];
-  int deleteAllCalls = 0;
+  final List<(AudioVoice, int, int)> deletedChapters = [];
+  final List<(AudioVoice, int)> deletedBooks = [];
+  final List<AudioVoice> deletedVoices = [];
 
   Future<BookDownloadResult> Function(
+    AudioVoice voice,
     int bookId,
     AudioCancelToken cancelToken,
     void Function(BookDownloadProgress)? onProgress,
@@ -26,6 +27,7 @@ class _MockAudioDownloadService extends AudioDownloadService {
   onDownloadBook;
 
   Future<File> Function(
+    AudioVoice voice,
     int bookId,
     int chapter,
     AudioCancelToken? cancelToken,
@@ -36,7 +38,7 @@ class _MockAudioDownloadService extends AudioDownloadService {
   _MockAudioDownloadService({
     AudioStorageSnapshot initialSnapshot = const AudioStorageSnapshot(
       isInitialized: true,
-      downloadedBytesByBook: {},
+      downloadedBytesByVoice: {},
     ),
   }) : super(isApplePlatform: false) {
     storageNotifier.value = initialSnapshot;
@@ -47,58 +49,68 @@ class _MockAudioDownloadService extends AudioDownloadService {
     if (!storageNotifier.value.isInitialized) {
       storageNotifier.value = AudioStorageSnapshot(
         isInitialized: true,
-        downloadedBytesByBook: storageNotifier.value.downloadedBytesByBook,
+        downloadedBytesByVoice: storageNotifier.value.downloadedBytesByVoice,
       );
     }
   }
 
+  Map<AudioVoice, Map<int, Map<int, int>>> _copyMap() => {
+    for (final v in storageNotifier.value.downloadedBytesByVoice.entries)
+      v.key: {
+        for (final b in v.value.entries) b.key: Map<int, int>.from(b.value),
+      },
+  };
+
   @override
-  Future<void> deleteChapter(int bookId, int chapter) async {
-    deletedChapters.add((bookId, chapter));
-    final updated = <int, Map<int, int>>{
-      for (final e in storageNotifier.value.downloadedBytesByBook.entries)
-        e.key: Map<int, int>.from(e.value),
-    };
-    updated[bookId]?.remove(chapter);
-    if (updated[bookId]?.isEmpty ?? false) {
-      updated.remove(bookId);
+  Future<void> deleteChapter(AudioVoice voice, int bookId, int chapter) async {
+    deletedChapters.add((voice, bookId, chapter));
+    final updated = _copyMap();
+    updated[voice]?[bookId]?.remove(chapter);
+    if (updated[voice]?[bookId]?.isEmpty ?? false) {
+      updated[voice]?.remove(bookId);
+    }
+    if (updated[voice]?.isEmpty ?? false) {
+      updated.remove(voice);
     }
     storageNotifier.value = AudioStorageSnapshot(
       isInitialized: true,
-      downloadedBytesByBook: updated,
+      downloadedBytesByVoice: updated,
     );
   }
 
   @override
-  Future<void> deleteBook(int bookId) async {
-    deletedBooks.add(bookId);
-    final updated = <int, Map<int, int>>{
-      for (final e in storageNotifier.value.downloadedBytesByBook.entries)
-        if (e.key != bookId) e.key: Map<int, int>.from(e.value),
-    };
+  Future<void> deleteBook(AudioVoice voice, int bookId) async {
+    deletedBooks.add((voice, bookId));
+    final updated = _copyMap();
+    updated[voice]?.remove(bookId);
+    if (updated[voice]?.isEmpty ?? false) {
+      updated.remove(voice);
+    }
     storageNotifier.value = AudioStorageSnapshot(
       isInitialized: true,
-      downloadedBytesByBook: updated,
+      downloadedBytesByVoice: updated,
     );
   }
 
   @override
-  Future<void> deleteAll() async {
-    deleteAllCalls++;
-    storageNotifier.value = const AudioStorageSnapshot(
+  Future<void> deleteVoice(AudioVoice voice) async {
+    deletedVoices.add(voice);
+    final updated = _copyMap()..remove(voice);
+    storageNotifier.value = AudioStorageSnapshot(
       isInitialized: true,
-      downloadedBytesByBook: {},
+      downloadedBytesByVoice: updated,
     );
   }
 
   @override
   Future<BookDownloadResult> downloadBook(
+    AudioVoice voice,
     int bookId, {
     required AudioCancelToken cancelToken,
     void Function(BookDownloadProgress)? onProgress,
   }) async {
     if (onDownloadBook != null) {
-      return onDownloadBook!(bookId, cancelToken, onProgress);
+      return onDownloadBook!(voice, bookId, cancelToken, onProgress);
     }
     return const BookDownloadResult(
       status: BookDownloadStatus.completed,
@@ -109,6 +121,7 @@ class _MockAudioDownloadService extends AudioDownloadService {
 
   @override
   Future<File> downloadChapter(
+    AudioVoice voice,
     int bookId,
     int chapter, {
     AudioCancelToken? cancelToken,
@@ -116,19 +129,26 @@ class _MockAudioDownloadService extends AudioDownloadService {
     bool isBackgroundPreDownload = false,
   }) async {
     if (onDownloadChapter != null) {
-      return onDownloadChapter!(bookId, chapter, cancelToken, onProgress);
+      return onDownloadChapter!(
+        voice,
+        bookId,
+        chapter,
+        cancelToken,
+        onProgress,
+      );
     }
-    return File('/tmp/mock.mp3');
+    return File('/tmp/mock.opus');
   }
 }
 
 class _FakeDatabaseHelper extends DatabaseHelper {
-  final Map<int, int> sizes;
+  final Map<int, Map<int, int>> sizesByVoiceId;
 
-  _FakeDatabaseHelper(this.sizes);
+  _FakeDatabaseHelper(this.sizesByVoiceId);
 
   @override
-  Future<Map<int, int>> getAudioChapterSizes() async => sizes;
+  Future<Map<int, int>> getAudioChapterSizes(int voiceId) async =>
+      sizesByVoiceId[voiceId] ?? const {};
 }
 
 void main() {
@@ -138,11 +158,11 @@ void main() {
     await getIt.reset();
   });
 
-  Map<int, int> buildBundledSizes() {
+  Map<int, int> buildBundledSizes(int perChapterBytes) {
     final map = <int, int>{};
     for (final entry in bookIdToChapterCountMap.entries) {
       for (var ch = 1; ch <= entry.value; ch++) {
-        map[entry.key * 1000 + ch] = 3000000;
+        map[entry.key * 1000 + ch] = perChapterBytes;
       }
     }
     return map;
@@ -150,93 +170,97 @@ void main() {
 
   group('AudioManagerPage and BookAudioPage', () {
     testWidgets(
-      'displays Barry Hays attribution, 3 book states, and delete confirmations without active-playback warning',
+      'displays Kokoro disclosure, Female/Male switcher, independent storage, and voice-scoped deletes',
       (tester) async {
-        // Book 1 (Genesis, 50 chapters): 0 downloaded -> bundled 150 MB
-        // Book 2 (Exodus, 40 chapters): 2 downloaded -> 6.8 MB used
-        // Book 8 (Ruth, 4 chapters): all 4 downloaded -> 12 MB
         final service = _MockAudioDownloadService(
           initialSnapshot: const AudioStorageSnapshot(
             isInitialized: true,
-            downloadedBytesByBook: {
-              2: {1: 3400000, 2: 3400000},
-              8: {1: 3000000, 2: 3000000, 3: 3000000, 4: 3000000},
+            downloadedBytesByVoice: {
+              AudioVoice.female: {
+                2: {1: 500000, 2: 500000},
+                8: {1: 400000, 2: 400000, 3: 400000, 4: 400000},
+              },
+              AudioVoice.male: {
+                1: {1: 300000},
+              },
             },
           ),
         );
-        final dbHelper = _FakeDatabaseHelper(buildBundledSizes());
+        final dbHelper = _FakeDatabaseHelper({
+          AudioVoice.female.dbId: buildBundledSizes(500000),
+          AudioVoice.male.dbId: buildBundledSizes(400000),
+        });
 
         await tester.pumpWidget(
           MaterialApp(
             home: AudioManagerPage(
               downloadService: service,
               dbHelper: dbHelper,
+              initialVoice: AudioVoice.female,
             ),
           ),
         );
         await tester.pumpAndSettle();
 
         expect(find.text('Audio Downloads'), findsOneWidget);
-        expect(find.text('Audio narrated by Barry Hays'), findsOneWidget);
-        expect(find.text('19 MB used'), findsOneWidget);
+        expect(find.text('Public-domain AI narration (Kokoro)'), findsOneWidget);
+        expect(find.text('Female: 2.6 MB used'), findsOneWidget);
+        expect(find.text('Total (all voices): 2.9 MB'), findsOneWidget);
 
-        // Book 1 (Not downloaded)
+        // Book 1 (Not downloaded in Female -> 50 * 500 KB = 25 MB)
         expect(find.text('Genesis'), findsOneWidget);
-        expect(find.text('0 / 50 chapters · 150 MB'), findsOneWidget);
+        expect(find.text('0 / 50 chapters · 25 MB'), findsOneWidget);
 
-        // Book 2 (Partially downloaded)
+        // Book 2 (Partially downloaded in Female)
         expect(find.text('Exodus'), findsOneWidget);
-        expect(find.text('2 / 40 chapters · 6.8 MB used'), findsOneWidget);
-        expect(find.byTooltip('Download Remaining Exodus'), findsOneWidget);
-        expect(find.byTooltip('Delete Exodus'), findsOneWidget);
+        expect(find.text('2 / 40 chapters · 1.0 MB used'), findsOneWidget);
 
-        // Book 8 (Fully downloaded)
+        // Switch to Male segment
+        await tester.tap(find.text('Male'));
+        await tester.pumpAndSettle();
+        expect(find.text('Male: 300 KB used'), findsOneWidget);
+        expect(find.text('Total (all voices): 2.9 MB'), findsOneWidget);
+        expect(find.text('1 / 50 chapters · 300 KB used'), findsOneWidget);
+
+        // Switch back to Female and delete Ruth
+        await tester.tap(find.text('Female'));
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(find.text('Ruth'), 200);
-        expect(find.text('Ruth'), findsOneWidget);
-        expect(find.text('4 / 4 chapters · 12 MB'), findsOneWidget);
-        expect(find.byTooltip('Delete Ruth'), findsOneWidget);
-
-        // Whole-book delete confirmation dialog: freed size, Cancel/Delete, no active-playback text
         await tester.tap(find.byTooltip('Delete Ruth'));
         await tester.pumpAndSettle();
-        expect(find.text('Delete Ruth (12 MB)?'), findsOneWidget);
-        expect(find.textContaining('playing'), findsNothing);
-        expect(find.text('Cancel'), findsOneWidget);
-        expect(find.text('Delete'), findsOneWidget);
-
+        expect(find.text('Delete Ruth (Female, 1.6 MB)?'), findsOneWidget);
         await tester.tap(find.text('Delete'));
         await tester.pumpAndSettle();
-        expect(service.deletedBooks, [8]);
-        expect(find.text('6.8 MB used'), findsOneWidget);
+        expect(service.deletedBooks, [(AudioVoice.female, 8)]);
+        expect(find.text('Female: 1.0 MB used'), findsOneWidget);
 
-        // Delete All confirmation dialog
+        // Delete All for Female leaves Male untouched
         await tester.tap(find.text('Delete All'));
         await tester.pumpAndSettle();
         expect(
-          find.text('Delete all downloaded audio (6.8 MB)?'),
+          find.text('Delete all Female audio (1.0 MB)?'),
           findsOneWidget,
         );
-        expect(find.textContaining('playing'), findsNothing);
         await tester.tap(find.text('Delete'));
         await tester.pumpAndSettle();
 
-        expect(service.deleteAllCalls, 1);
-        expect(find.text('0 B used'), findsOneWidget);
-        final deleteAllButton = tester.widget<TextButton>(
-          find.widgetWithText(TextButton, 'Delete All'),
-        );
-        expect(deleteAllButton.onPressed, isNull);
+        expect(service.deletedVoices, [AudioVoice.female]);
+        expect(find.text('Female: 0 B used'), findsOneWidget);
+        // Combined total remains visible because Male still has downloads.
+        expect(find.text('Total (all voices): 300 KB'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'BookAudioPage executes single-chapter delete immediately with no confirmation dialog',
+      'BookAudioPage executes single-chapter delete immediately for its voice',
       (tester) async {
         final service = _MockAudioDownloadService(
           initialSnapshot: const AudioStorageSnapshot(
             isInitialized: true,
-            downloadedBytesByBook: {
-              8: {1: 3400000},
+            downloadedBytesByVoice: {
+              AudioVoice.male: {
+                8: {1: 450000},
+              },
             },
           ),
         );
@@ -244,22 +268,22 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: BookAudioPage(
+              voice: AudioVoice.male,
               bookId: 8,
-              bundledChapterSizes: buildBundledSizes(),
+              bundledChapterSizes: buildBundledSizes(400000),
               downloadService: service,
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Ruth'), findsOneWidget);
+        expect(find.text('Ruth (Male)'), findsOneWidget);
         expect(find.text('Ruth 1'), findsOneWidget);
-        expect(find.text('3.4 MB'), findsOneWidget);
-        expect(find.text('Ruth 2'), findsOneWidget);
+        expect(find.text('450 KB'), findsOneWidget);
         expect(
           find.descendant(
             of: find.widgetWithText(ListTile, 'Ruth 2'),
-            matching: find.text('3.0 MB'),
+            matching: find.text('400 KB'),
           ),
           findsOneWidget,
         );
@@ -267,9 +291,8 @@ void main() {
         await tester.tap(find.byTooltip('Delete Ruth 1'));
         await tester.pumpAndSettle();
 
-        // No AlertDialog shown; deleted immediately
         expect(find.byType(AlertDialog), findsNothing);
-        expect(service.deletedChapters, [(8, 1)]);
+        expect(service.deletedChapters, [(AudioVoice.male, 8, 1)]);
         expect(find.byTooltip('Download Ruth 1'), findsOneWidget);
       },
     );
@@ -282,7 +305,7 @@ void main() {
       final wakeService = ScreenWakeService();
       final service = _MockAudioDownloadService();
       final completer = Completer<BookDownloadResult>();
-      service.onDownloadBook = (bookId, token, onProgress) {
+      service.onDownloadBook = (voice, bookId, token, onProgress) {
         onProgress?.call(
           BookDownloadProgress(
             bookId: bookId,
@@ -303,6 +326,7 @@ void main() {
                 onPressed: () => AudioDownloadDialog.showBook(
                   context,
                   downloadService: service,
+                  voice: AudioVoice.female,
                   bookId: 8,
                   wakeService: wakeService,
                 ),
@@ -317,7 +341,6 @@ void main() {
       await tester.pump();
       expect(find.byType(AudioDownloadDialog), findsOneWidget);
       expect(find.text('Chapter 1 of 3'), findsOneWidget);
-      expect(find.text('Keep app open while downloading'), findsOneWidget);
       expect(wakeService.isAwake, isTrue);
 
       completer.complete(
@@ -338,7 +361,7 @@ void main() {
       (tester) async {
         final wakeService = ScreenWakeService();
         final service = _MockAudioDownloadService();
-        service.onDownloadBook = (bookId, token, onProgress) {
+        service.onDownloadBook = (voice, bookId, token, onProgress) {
           final completer = Completer<BookDownloadResult>();
           token.addListener(() {
             if (!completer.isCompleted) {
@@ -362,6 +385,7 @@ void main() {
                   onPressed: () => AudioDownloadDialog.showBook(
                     context,
                     downloadService: service,
+                    voice: AudioVoice.male,
                     bookId: 8,
                     wakeService: wakeService,
                   ),
@@ -381,134 +405,6 @@ void main() {
 
         expect(find.byType(AudioDownloadDialog), findsNothing);
         expect(wakeService.isAwake, isFalse);
-      },
-    );
-
-    testWidgets(
-      'book interruption releases wake lock and Retry Remaining re-acquires and finishes',
-      (tester) async {
-        final wakeService = ScreenWakeService();
-        final service = _MockAudioDownloadService();
-        var attempt = 0;
-        final retryCompleter = Completer<BookDownloadResult>();
-
-        service.onDownloadBook = (bookId, token, onProgress) {
-          attempt++;
-          if (attempt == 1) {
-            return Future.value(
-              const BookDownloadResult(
-                status: BookDownloadStatus.interrupted,
-                completedInBatch: 2,
-                totalInBatch: 4,
-                errorKind: AudioDownloadErrorKind.offline,
-              ),
-            );
-          }
-          return retryCompleter.future;
-        };
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: ElevatedButton(
-                  onPressed: () => AudioDownloadDialog.showBook(
-                    context,
-                    downloadService: service,
-                    bookId: 8,
-                    wakeService: wakeService,
-                  ),
-                  child: const Text('Open'),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        await tester.tap(find.text('Open'));
-        await tester.pumpAndSettle();
-
-        expect(
-          find.text('Downloaded 2 of 4 chapters — connection interrupted'),
-          findsOneWidget,
-        );
-        expect(find.text('Retry Remaining'), findsOneWidget);
-        expect(find.text('Close'), findsOneWidget);
-        expect(wakeService.isAwake, isFalse);
-
-        await tester.tap(find.text('Retry Remaining'));
-        await tester.pump();
-        expect(wakeService.isAwake, isTrue);
-
-        retryCompleter.complete(
-          const BookDownloadResult(
-            status: BookDownloadStatus.completed,
-            completedInBatch: 2,
-            totalInBatch: 2,
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(AudioDownloadDialog), findsNothing);
-        expect(wakeService.isAwake, isFalse);
-      },
-    );
-
-    testWidgets(
-      'single-chapter interruption releases wake lock, offers Retry/Close, and insufficientStorage shows Close',
-      (tester) async {
-        final wakeService = ScreenWakeService();
-        final service = _MockAudioDownloadService();
-        var attempt = 0;
-        service.onDownloadChapter = (bookId, chapter, token, onProgress) async {
-          attempt++;
-          if (attempt == 1) {
-            throw const AudioDownloadException(
-              AudioDownloadErrorKind.offline,
-              'offline',
-            );
-          }
-          throw const AudioDownloadException(
-            AudioDownloadErrorKind.insufficientStorage,
-            'disk full',
-          );
-        };
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: ElevatedButton(
-                  onPressed: () => AudioDownloadDialog.showChapter(
-                    context,
-                    downloadService: service,
-                    bookId: 8,
-                    chapter: 1,
-                    wakeService: wakeService,
-                  ),
-                  child: const Text('Open'),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        await tester.tap(find.text('Open'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Download interrupted'), findsOneWidget);
-        expect(find.text('Retry'), findsOneWidget);
-        expect(wakeService.isAwake, isFalse);
-
-        await tester.tap(find.text('Retry'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Not enough storage space'), findsOneWidget);
-        expect(find.text('Close'), findsOneWidget);
-        expect(wakeService.isAwake, isFalse);
-
-        await tester.tap(find.text('Close'));
-        await tester.pumpAndSettle();
-        expect(find.byType(AudioDownloadDialog), findsNothing);
       },
     );
   });

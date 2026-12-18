@@ -1,35 +1,46 @@
-# Single-File Opus Audio Architecture (Kokoro Narration & Pure-Dart Ogg-to-CAF Remuxing)
+# Dual-Voice Single-File Opus Audio Architecture (Kokoro Narration & Pure-Dart Ogg-to-CAF Remuxing)
 
 *   **Author:** suragch
-*   **Status:** Proposed
-*   **Date:** 2026-12-14
+*   **Status:** Proposed (Updated with Dual-Voice Design & Corpus Verification)
+*   **Date:** 2026-12-18
 
 --------------------------------------------------------------------------------
 
 ## Overview
 
-This design migrates the Berean Standard Bible (BSB) app's offline chapter audio from ~4.05 GB of ~105 kbps Barry Hays MP3 files to a **single-file Opus** distribution generated from lossless 24 kHz mono Kokoro TTS masters (`/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio`), reducing full-Bible audio size by **77%–85%** (~616 MB at 16 kbps or ~924 MB at 24 kbps across all 1,189 chapters) while preserving all existing audio features across Android, iOS (15.0+), and macOS (12.0+).
+This design migrates the Berean Standard Bible (BSB) app's audio from streamed Bob Souer MP3s (and the unpublished Barry Hays local-MP3 branch) to a **dual-voice, single-file Opus offline audio** distribution generated with **Kokoro-82M** (`/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio`) and hosted on Cloudflare R2 (`https://bsb.ethnos.dev/audio/`):
 
-To avoid hosting or downloading multiple audio formats per chapter, bumping Android `minSdk` to 28, or replacing `just_audio` with a bundled C/FFmpeg player, the server hosts **one standard Ogg Opus (`.opus`) file per chapter**. Android plays downloaded `.opus` files natively via Media3 `OggExtractor` + `MediaCodec`. On iOS and macOS—where `AVPlayer` natively decodes Opus (`kAudioFormatOpus`) inside Apple's Core Audio Format (`.caf`) container but does not demux Ogg containers across iOS 15–18 / macOS 12–15—a small, zero-dependency pure-Dart remuxer losslessly re-wraps the compressed Opus packets into a spec-compliant `.caf` file (with a complete `pakt` seek table) immediately after download before committing the file atomically to disk.
+| Voice | UI Label | ID / Path Slug | Length | Total Size | Sample URL |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Female** | `Female` | `afbella` | 77.20 hours | **548.28 MB** | `https://bsb.ethnos.dev/audio/afbella/01_GEN_001.opus` |
+| **Male** | `Male` | `amliam` | 67.63 hours | **499.53 MB** | `https://bsb.ethnos.dev/audio/amliam/13_1CH_001.opus` |
+
+Both editions are already synthesized, verified across all 1,189 chapters (31,086 verses, 100% 1-to-1 match with `database.db`), loudness-normalized to `-16 LUFS` (`OpusHead.output_gain == 0`), encoded as **16 kbps mono Ogg Opus** with uniform 20 ms (`960`-sample) packets, and uploaded to Cloudflare.
+
+To avoid hosting or downloading duplicate container formats per chapter, bumping Android `minSdk` to 28, or replacing `just_audio` with a bundled C/FFmpeg player, the server hosts **one standard Ogg Opus (`.opus`) file per chapter per voice**. Android plays downloaded `.opus` files natively via Media3 `OggExtractor` + `MediaCodec`. On iOS (15.0+) and macOS (12.0+)—where `AVPlayer` natively decodes Opus (`kAudioFormatOpus`) inside Apple's Core Audio Format (`.caf`) container but does not demux Ogg containers across iOS 15–18 / macOS 12–15—a zero-dependency pure-Dart remuxer losslessly re-wraps the compressed Opus packets into a spec-compliant `.caf` file (with a complete `pakt` seek table) immediately after download before committing the file atomically to disk.
+
+Users choose between the **Female** and **Male** voices the first time they attempt to play audio, with built-in instant **Preview ("In the beginning...")** buttons backed by tiny bundled Genesis 1:1 Opus clips (~7 KB each). Users can switch voices anytime from the expanded audio player sheet or Settings, and both voices' downloaded chapters are stored and managed independently on disk.
 
 ## The Problem
 
-1.  **Prohibitive full-Bible storage and download size:** The current Barry Hays MP3 set totals **4.05 GB** (~85.6 hours, ~105.3 kbps average, ~3.4 MB/chapter), which discourages multi-book downloads, prevents whole-Bible or whole-Testament downloads, and increases server egress and low-storage failures.
+1.  **Prohibitive MP3 size for offline listening:** Traditional MP3 Bible audio (~4.05 GB for 105 kbps MP3) discourages multi-book offline downloads and increases egress and low-storage failures. At 16 kbps mono Opus, an entire Bible voice drops to **~500–548 MB** (an ~86–88% reduction).
 2.  **Cross-platform Opus container incompatibility under `just_audio`:** Both Android and Apple ship OS-native Opus decoders, but their native media frameworks (`Media3 ExoPlayer 1.4.1` on Android; `AVPlayer` on iOS 15+ / macOS 12+) do not share a reliable common Opus container across the app's deployment targets:
     *   `.opus` / `.ogg` plays natively on Android but fails in Apple `AVPlayer`.
     *   `.caf` plays natively in Apple `AVPlayer` but has no extractor in Media3.
     *   Opus in `.mp4` / `.m4a` fails on older iOS 15–16 / macOS 12–13 `AVPlayer` targets and hits Media3 1.4.1's `Mp4Extractor` `dOps` big-endian `PreSkip` bug (`#3431`, dropping ~299 ms of initial audio and desynchronizing verse timings).
-3.  **Single-file distribution requirement:** Maintaining and serving two different encoded/containerized file sets increases hosting complexity, splits `public_domain/bsb-audio` releases, and diverges per-chapter size metadata.
-4.  **Transition to public-domain Kokoro narration:** Regenerating the BSB audio corpus with Kokoro TTS (`public_domain/bsb-audio`) produces clean 24 kHz mono lossless PCM masters and exact verse boundaries, requiring a coordinated upgrade of audio URLs, bundled timings, chapter sizes, attribution copy, and cleanup of previously downloaded Barry Hays `.mp3` files.
+3.  **Single-narrator assumptions in the current app & database:** The current codebase assumes a single fixed narrator (`hays`), a single URL prefix (`BSB_01_Gen_001.mp3`), single-voice `audio_timings` and `audio_chapter_sizes` schemas, contiguous (≤1 ms gap) verse timings, and a single flat storage directory (`<AppSupport>/audio/hays/`).
+4.  **First-play voice selection & preview UX:** Offering two voices requires an intuitive, zero-latency first-play voice chooser (merging with the existing offline download notice) with instant sample playback for each voice, plus seamless voice switching and multi-voice storage management.
 
 ## Goals
 
-*   Host **one single `.opus` (Ogg Opus) file per chapter** (~616 MB full Bible at 16 kbps, or ~924 MB at 24 kbps) as an open, royalty-free RFC 6716 / RFC 7845 public-domain audio set.
+*   Host **one single `.opus` (Ogg Opus) file per chapter per voice** on Cloudflare R2 (`https://bsb.ethnos.dev/audio/afbella/` and `https://bsb.ethnos.dev/audio/amliam/`) using canonical `{book:02d}_{USFM}_{chapter:03d}.opus` filenames (e.g., `01_GEN_001.opus`, `13_1CH_001.opus`, `56_TIT_001.opus`).
 *   Keep `just_audio`, `audio_service`, `audio_session`, and Android `minSdk = flutter.minSdkVersion` (API 24) unchanged—zero new native dependencies, zero binary size bloat, and 0% Android device loss.
-*   Play `.opus` files directly on Android via Media3 `OggExtractor` + `MediaCodec`.
-*   Losslessly remux downloaded `.opus` bytes into a Core Audio Format (`.caf`) file on iOS and macOS using a pure-Dart `OggOpusToCafRemuxer` (with valid `desc`, `chan`, `pakt`, and `data` chunks) during atomic download finalization, with zero audio decoding/re-encoding.
-*   Preserve every existing playback capability with full millisecond accuracy: live verse highlighting and auto-scroll, Play from Verse, Passage Range playback, Prev/Next verse stepping, Repeat Verse / Repeat Range (50 ms boundary polling), Pause After Verse (with silence keepalive), variable speed (`0.75x`–`2.0x`), near-end pre-download, offline playback, and lock-screen/notification controls.
-*   Generate exact, zero-drift per-verse timings directly from the Kokoro synthesis pipeline (or validated timing exports), bundle updated timings and `.opus` byte sizes in `database.db` (DB version `36` → `37`), and migrate existing users cleanly—clearing stale Barry Hays resume positions and reclaiming orphaned `<ApplicationSupport>/audio/hays/` MP3 storage.
+*   Play `.opus` files directly on Android via Media3 `OggExtractor` + `MediaCodec`, and losslessly remux downloaded `.opus` bytes into `.caf` on iOS and macOS via pure-Dart `OggOpusToCafRemuxer` during atomic download finalization.
+*   Provide **Female** and **Male** voice selection on first audio playback via a combined **"Choose Audio Voice"** dialog (replacing the standalone first-download notice), complete with instant offline **Preview** buttons playing bundled Genesis 1:1 clips (*"In the beginning God created the heavens and the earth."*).
+*   Allow users to switch voices anytime from both the **expanded audio player sheet** (voice chip) and **Settings → Audio**, reloading active playback at the current chapter and verse in the newly selected voice (downloading if needed).
+*   Store both voices' downloaded files independently (`<AppSupport>/audio/afbella/` and `<AppSupport>/audio/amliam/`) and let users view, download, and delete either voice via a `Female` / `Male` segmented selector in `Settings → Audio Downloads`.
+*   Preserve every existing playback capability with millisecond accuracy: live verse highlighting and auto-scroll, Play from Verse, Passage Range playback, Prev/Next verse stepping, Repeat Verse / Repeat Range (50 ms boundary polling), Pause After Verse (with silence keepalive), variable speed (`0.75x`–`2.0x`), near-end pre-download, offline playback, and lock-screen/notification controls.
+*   Bundle both voices' exact timings and `.opus` chapter sizes in `database.db` (DB version `37` → `38`) using compact `voice_id INTEGER` + `WITHOUT ROWID` tables (~560 KB/voice uncompressed, ~220 KB compressed) from vendored TSVs in `database_builder/audio_timings/` (keeping `hays/` and `souer/` archived), and migrate upgrading Bob Souer users cleanly.
 
 ## Non-Goals
 
@@ -37,53 +48,68 @@ To avoid hosting or downloading multiple audio formats per chapter, bumping Andr
 *   Replacing `just_audio` with `media_kit` (`libmpv`/FFmpeg) or writing a custom `libopus` + `AVAudioEngine` renderer.
 *   Raising Android `minSdk` to API 28 (required for xHE-AAC).
 *   Bundling or running Kokoro neural TTS on-device.
-*   Supporting multi-narrator runtime switching between Barry Hays and Kokoro.
+*   Keeping Bob Souer or Barry Hays as runtime-selectable narrators.
+*   Whole-Bible / Old Testament / New Testament one-tap bulk downloads (deferred to a follow-up PR; this rollout keeps per-book and per-chapter downloads).
 *   Supporting web, Windows, or Linux audio targets.
 
-## Open Questions (Phase 0 Spike Gate)
+## Finalized Design Decisions
 
-Resolve these four questions before writing production code beyond the Phase 0 spike:
+All product and architectural questions from the design review are resolved:
 
-*   **Question 1 (Hardware playback spike — mandatory Go/No-Go gate):** Verify on real iOS (ideally iOS 15/16 + latest iOS), macOS (12+), and Android devices that a Kokoro chapter encoded to Ogg Opus and remuxed to `.caf` via our pure-Dart writer plays through `BsbAudioHandler` (`just_audio` 0.10.6) with:
-    *   Exact `duration` matching the source WAV within ±10 ms.
+1.  **Voice Labels & AI Disclosure:** Display simple labels **`Female`** and **`Male`** across the first-play picker, expanded player chip, Settings, Audio Downloads, and lock-screen metadata (`Berean Standard Bible (Female)` / `(Male)`). Show a brief AI narration disclosure note in Settings / Audio Downloads (e.g., *"Public-domain AI narration (Kokoro)"*).
+2.  **Voice Preview Clips:** Bundle two tiny local Opus clips (~7 KB each, ~14 KB total) sliced directly from Genesis 1:1 (*"In the beginning God created the heavens and the earth."*) of `01_GEN_001.opus` for each voice. Previews play instantaneously (even offline) and faithfully match the actual 16 kbps Opus quality.
+3.  **First-Time Flow & Migration:** Combine voice selection and the offline download notice into a single **"Choose Audio Voice"** dialog triggered on first play whenever no voice is saved yet. Because Barry Hays was never published publicly (users upgrade directly from Bob Souer), `migrateAudioNarratorIfNeeded()` bumps `audioNarratorVersion` → `'kokoro'` to clear Bob Souer's saved resume position once. No runtime `audio/hays/` filesystem cleanup is added (avoiding permanent startup checks on production devices for an unpublished narrator; local Barry Hays dev builds can simply be uninstalled once).
+4.  **Switching Voices Later:** Users can change voices from both the **expanded audio player sheet** (a voice chip next to Repeat & Context) and **Settings → Audio** (an `Audio Voice` tile). Switching while audio is loaded/playing stops/reloads the current chapter at the current verse in the new voice (downloading it first if needed, preserving play/pause state and context/range).
+5.  **Multi-Voice Storage & Audio Downloads UI:** Both voices' downloaded files coexist independently on disk under `<AppSupport>/audio/afbella/` and `<AppSupport>/audio/amliam/`. `Settings → Audio Downloads` (`AudioManagerPage`) includes a `Female` / `Male` `SegmentedButton` at the top to inspect, download, and delete either voice's files independently (without changing the active playback voice). `SettingsPage` displays total downloaded bytes across both voices.
+6.  **Bulk Downloads:** Defer Whole-Bible / Old / New Testament bulk downloads to a follow-up PR; keep per-book and per-chapter downloads for this rollout.
+7.  **Vendored Database Inputs & Multi-Voice Scaling:** Import `bsb-audio` `.timings.json` and `.opus` file sizes into compact per-voice TSVs (`afbella/timings.tsv`, `afbella/sizes.tsv`, `amliam/timings.tsv`, `amliam/sizes.tsv` — ~1.3 MB total instead of 34 MB across 2,378 JSON files) under `database_builder/audio_timings/`, keeping `hays/` and `souer/` archived in git. Store them in `database.db` using `voice_id INTEGER` + `WITHOUT ROWID` (~560 KB/voice uncompressed, ~220 KB compressed), which scales cleanly to ~6–8 voices (e.g., adding British English Female/Male later) without needing separate downloadable timing packs, while keeping `ChapterTimingsLoader` abstracted if dynamic downloadable packs are ever needed for 10+ voices.
+
+## Mandatory Pre-Implementation Gate (Phase 0 Spike)
+
+Before wiring the full app UI and database changes, run a short hardware spike to verify:
+
+*   **Hardware Playback Gate:** Verify on real iOS (ideally iOS 15/16 + latest iOS), macOS (12+), and Android devices that the actual Cloudflare/corpus `01_GEN_001.opus` (Android) and its `OggOpusToCafRemuxer` `.caf` output (iOS/macOS) play through `BsbAudioHandler` (`just_audio` 0.10.6) with:
+    *   Exact `duration` matching the source audio within ±10 ms.
     *   Zero-tolerance verse seeking (`seek(vt.start)`) across Verse 1, mid-chapter, and final verse without backward stalls or >20 ms offset.
     *   Clean `0.75x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, and `2.0x` playback with `AVAudioTimePitchAlgorithmTimeDomain` (Apple) and `SonicAudioProcessor` (Android).
-    *   Clean Repeat Verse tight loops (50 ms polling) and Pause After Verse lock-screen background resume.
-*   **Question 2 (Final bitrate: 16 kbps vs. 20–24 kbps):** Blind-test a full Kokoro chapter (e.g., Genesis 1 and Psalm 23) at `16 kbps`, `20 kbps`, and `24 kbps` mono across headphones and phone speakers at `0.75x`, `1.0x`, `1.5x`, and `2.0x`. Confirm whether 16 kbps (~616 MB) remains natural and non-fatiguing when time-stretched, or whether 20–24 kbps (~770–924 MB) is a better quality/size sweet spot.
-*   **Question 3 (Hosting URL, attribution, and legacy MP3 migration):** Confirm the production base URL (e.g., `https://bsb.ethnos.dev/audio/kokoro/` or `/audio/bsb/`), the Settings attribution text in `AudioManagerPage`, and whether upgrading users' old `<ApplicationSupport>/audio/hays/` `.mp3` files should be deleted automatically on narrator migration (recommended, reclaiming up to 4 GB of unusable Barry Hays files whose timings no longer match `database.db`).
-*   **Question 4 (Whole-Testament / Whole-Bible download UX):** Because full-Bible size drops from 4.05 GB to ~616–924 MB (and the New Testament to ~150–230 MB), decide whether to add a "Download New Testament" / "Download Whole Bible" action in a follow-up PR or keep the existing per-chapter and per-book UI for the initial rollout.
+    *   Clean Repeat Verse tight loops (50 ms polling) and Pause After Verse lock-screen background resume across Kokoro's natural ~0.7–1.0 s inter-verse silence gaps.
+*   **CDN Header Check:** Verify `HEAD`/`GET` on `https://bsb.ethnos.dev/audio/afbella/01_GEN_001.opus` and `https://bsb.ethnos.dev/audio/amliam/13_1CH_001.opus` returns HTTP `200`, valid `Content-Length`, no redirects, and a `Content-Type` accepted by `_allowedContentTypes` (`audio/opus`, `audio/ogg`, `application/ogg`, or `application/octet-stream`).
 
 ## Critical User Journeys (CUJs)
 
-### CUJ 1: Chapter Download and Playback on Android (Direct `.opus`)
+### CUJ 1: First-Time Audio Play & Voice Preview
+*   **Given:** A new user (or a user upgrading from Bob Souer) has no saved `audioVoice` preference and taps Play on Genesis 1 (or long-presses a verse → Play).
+*   **When:** `AudioPlaybackManager` checks for a selected voice before downloading.
+*   **Then:** The **"Choose Audio Voice"** dialog appears showing **Female** and **Male** options, each with a **Preview** play/stop button that immediately plays the bundled Genesis 1:1 clip (*"In the beginning God created the heavens and the earth."*), plus a brief note that chapters download for offline listening and can be changed anytime in Settings. Tapping a preview stops any currently playing preview. Once the user selects a voice and taps **Download & Play**, the choice is persisted, the preview player stops, and Genesis 1 downloads and plays in that voice. Tapping **Cancel** aborts playback without saving a voice or downloading anything.
 
-*   **Given:** An Android user (API 24+) taps Play on Genesis 1, which is not yet downloaded.
-*   **When:** The download runs via `AudioDownloadService`.
-*   **Then:** `BSB_01_Gen_001.opus` (~500 KB) streams to `<AppSupport>/audio/kokoro/BSB_01_Gen_001.opus.part`, passes HTTP `200`, `Content-Type`, and `Content-Length` checks, renames atomically to `BSB_01_Gen_001.opus`, and loads immediately into Media3 `ExoPlayer` with accurate duration, verse highlighting, speed control, and offline replay.
+### CUJ 2: Chapter Download & Playback on Android (Direct `.opus`) and Apple (`.opus` → `.caf`)
+*   **Given:** The user has selected `Female` (`afbella`) and taps Play on Genesis 1 (not yet downloaded).
+*   **When:** `AudioDownloadService.downloadChapter(AudioVoice.female, 1, 1)` fetches `https://bsb.ethnos.dev/audio/afbella/01_GEN_001.opus` (~593 KB).
+*   **Then:**
+    *   The bytes stream to `<AppSupport>/audio/afbella/01_GEN_001.opus.part` with HTTP `200`, `Content-Type`, and `Content-Length` checks.
+    *   **Android:** `validateOggOpus` runs in `Isolate.run`, checks cancellation, and atomically renames `.opus.part` → `01_GEN_001.opus`.
+    *   **iOS / macOS:** `Isolate.run(() => remuxOggOpusFileToCaf(opusPart, cafPart))` remuxes losslessly (~5–15 ms), deletes `.opus.part`, re-checks cancellation, atomically renames `.caf.part` → `01_GEN_001.caf`, and records `.caf` bytes in `storageNotifier`.
+    *   `BsbAudioHandler` loads the local file with `afbella` timings from `database.db` and plays with millisecond-accurate verse highlighting, auto-scroll, speed, Repeat, Pause After Verse, and lock-screen controls.
 
-### CUJ 2: Chapter Download, Lossless Remux, and Playback on iOS / macOS (`.opus` → `.caf`)
+### CUJ 3: Switching Voices Mid-Playback
+*   **Given:** The user is listening to Psalm 23 verse 4 in the **Female** voice (either playing or paused).
+*   **When:** They open the expanded audio player sheet, tap the **Female** voice chip, audition **Male** via the preview button (which pauses main playback while auditioning or stops cleanly), and select **Male**.
+*   **Then:** `AudioPlaybackManager.setVoice(AudioVoice.male)` persists the new voice, keeps all downloaded `Female` files untouched on disk, checks if `amliam/19_PSA_023` is downloaded (downloading it with the normal progress indicator if not), loads `amliam` timings for Psalm 23, seeks to the start of **verse 4** in the Male timings, and resumes playback (or remains paused at verse 4 if previously paused).
 
-*   **Given:** An iOS (15+) or macOS (12+) user taps Play on Genesis 1, which is not yet downloaded.
-*   **When:** The download finishes streaming `BSB_01_Gen_001.opus` to `BSB_01_Gen_001.opus.part`.
-*   **Then:** Before completing the download future, `AudioDownloadService` runs `OggOpusToCafRemuxer` in a background isolate (`Isolate.run`), writing `BSB_01_Gen_001.caf.part` (taking ~5–15 ms for a ~500 KB chapter), re-checks cancellation, atomically renames `.caf.part` to `BSB_01_Gen_001.caf`, deletes `.opus.part`, records on-disk bytes in `storageNotifier`, and hands `Uri.file(cafPath)` to `just_audio` (`AVPlayer`). The user sees a single seamless download and plays locally with full verse-accurate seeking, Repeat Verse, Pause After Verse, speed (`0.75x`–`2.0x`), and lock-screen controls.
+### CUJ 4: Multi-Voice Download & Storage Management (`Settings → Audio Downloads`)
+*   **Given:** A user opens `Settings → Audio`.
+*   **When:** They see the **Audio Voice** setting (showing `Female` or `Male`, tapping opens the voice picker with preview buttons) and **Audio Downloads** (showing total bytes used across both voices). They tap **Audio Downloads**.
+*   **Then:** `AudioManagerPage` shows the attribution line (*"Public-domain AI narration (Kokoro)"*), a **`Female` | `Male`** `SegmentedButton` (defaulting to the user's active voice), storage used for the selected voice (plus combined total if both voices have downloads), a voice-scoped `Delete All` button, and all 66 books with that voice's exact pre-download sizes from `database.db`. Deleting a chapter/book/all for **Male** cancels/deletes only `amliam` files and never stops **Female** playback if Female is currently playing.
 
-### CUJ 3: Corrupt or Truncated Opus Payload Handling
+### CUJ 5: Corrupt or Truncated Payload Handling
+*   **Given:** A captive portal or faulty response returns HTTP `200` with `application/octet-stream` and invalid/truncated bytes.
+*   **When:** `AudioDownloadService` validates (Android) or remuxes (Apple) the `.opus.part` file.
+*   **Then:** Ogg capture (`OggS`), CRC-32, `OpusHead`, or packet validation rejects the payload with `OggOpusFormatException`, deletes all `.part` files, and surfaces `AudioDownloadErrorKind.corruptResponse` without committing broken files.
 
-*   **Given:** A captive portal or faulty mirror returns HTTP `200` with `application/octet-stream` and invalid/truncated bytes.
-*   **When:** `AudioDownloadService` validates and (on Apple) remuxes the `.opus.part` file.
-*   **Then:** On both platforms, lightweight Ogg/Opus header validation (valid `OggS` capture, `OpusHead` header, non-empty audio packets) rejects corrupt payloads before committing the final file, deletes all `.part` files, and surfaces `AudioDownloadErrorKind.corruptResponse` without leaving broken files on disk.
-
-### CUJ 4: Book Download & Storage Management in `Settings -> Audio Downloads`
-
-*   **Given:** A user opens `Settings -> Audio Downloads` on Android, iOS, or macOS.
-*   **When:** They view pre-download sizes (e.g., Genesis ~25–35 MB instead of ~168 MB), download a book, cancel mid-book, or delete a chapter/book/all audio.
-*   **Then:** Book downloads proceed sequentially with wake lock, progress bar, and `Retry Remaining` on interruption; cancelling aborts both HTTP transfer and any pending remux without leaving `.part` files; `Cancel -> Stop -> Delete` removes the local `.opus` (Android) or `.caf` (Apple) files cleanly while preserving `<AppSupport>/audio/` backup exclusion.
-
-### CUJ 5: Upgrading from Barry Hays MP3s to Kokoro Opus
-
-*   **Given:** An existing user previously downloaded Barry Hays MP3 chapters in `<AppSupport>/audio/hays/` and has a saved `lastAudioPositionMs` under DB v36.
-*   **When:** The user updates to the Kokoro Opus release (DB v37).
-*   **Then:** `DatabaseHelper` installs DB v37 with Kokoro verse timings and `.opus` chapter sizes (leaving `annotations.db` untouched), `UserSettings.migrateAudioNarratorIfNeeded()` resets the saved resume position once (`'hays'` → `'kokoro'`), and a one-time background cleanup removes obsolete `<AppSupport>/audio/hays/` MP3 files so users immediately recover gigabytes of dead storage.
+### CUJ 6: Upgrading from Bob Souer
+*   **Given:** An existing user upgrades from a Bob Souer release (DB v37 or earlier, saved `lastAudioPositionMs` from Bob Souer).
+*   **When:** The app starts on DB v38.
+*   **Then:** `DatabaseHelper` installs DB v38 with `afbella` and `amliam` timings and chapter sizes (`annotations.db` untouched), `UserSettings.migrateAudioNarratorIfNeeded()` resets `lastAudioBookId`/`Chapter`/`PositionMs` once and records `audioNarratorVersion = 'kokoro'`, and on first play the user is greeted with the **"Choose Audio Voice"** dialog.
 
 ## Technical Plan (Architecture)
 
@@ -91,21 +117,23 @@ Resolve these four questions before writing production code beyond the Phase 0 s
 
 ```text
 +-----------------------------------------------------------------------------+
-| Hosting (https://bsb.ethnos.dev/audio/kokoro/)                              |
-|  1,189 single Ogg Opus files: BSB_01_Gen_001.opus .. BSB_66_Rev_022.opus    |
-|  (~616 MB total @ 16 kbps, or ~924 MB @ 24 kbps; open RFC 6716 / RFC 7845)  |
+| Cloudflare R2 Hosting (https://bsb.ethnos.dev/audio/)                       |
+|  - /afbella/01_GEN_001.opus .. 66_REV_022.opus (548.28 MB, 16 kbps mono)    |
+|  - /amliam/01_GEN_001.opus  .. 66_REV_022.opus (499.53 MB, 16 kbps mono)    |
+|  (Verified: -16 LUFS, output_gain=0, 20ms/960-sample packets, single Ogg)   |
 +-------------------------------------+---------------------------------------+
-                                      | HTTPS GET (single .opus file for all OS)
+                                      | HTTPS GET (single .opus file per OS)
                                       v
 +-----------------------------------------------------------------------------+
-| AudioDownloadService (Single Facade)                                        |
-|  - Streams to <AppSupport>/audio/kokoro/<stem>.opus.part                    |
-|  - Validates HTTP 200, Content-Type, Content-Length, Ogg/Opus header        |
+| AudioDownloadService (Voice-Aware Facade)                                   |
+|  - Storage: <AppSupport>/audio/{voice.id}/{BB}_{USFM}_{CCC}.{opus|caf}      |
+|  - Indexes both voices into AudioStorageSnapshot                            |
+|  - Streams to <stem>.opus.part; validates HTTP 200, MIME, Content-Length    |
 |                                                                             |
 |  +-----------------------------+      +----------------------------------+  |
 |  | Android                     |      | iOS 15+ & macOS 12+              |  |
-|  |  rename(.opus.part -> .opus)|      |  Isolate.run(OggOpusToCafRemuxer)|  |
-|  |                             |      |  .opus.part -> .caf.part         |  |
+|  |  Isolate.run(validateOpus)  |      |  Isolate.run(OggOpusToCafRemuxer)|  |
+|  |  rename(.opus.part -> .opus)|      |  .opus.part -> .caf.part         |  |
 |  |                             |      |  re-check cancel                 |  |
 |  |                             |      |  rename(.caf.part -> .caf)       |  |
 |  |                             |      |  delete(.opus.part)              |  |
@@ -113,72 +141,54 @@ Resolve these four questions before writing production code beyond the Phase 0 s
 +-----------------|--------------------------------------|--------------------+
                   v                                      v
 +-----------------------------------------------------------------------------+
-| BsbAudioHandler (just_audio 0.10.6 + audio_service)                         |
+| BsbAudioHandler & AudioPlaybackManager (just_audio 0.10.6 + audio_service)  |
+|  - Tracks active AudioVoice; loads voice-scoped files & DB verse timings    |
 |  - Android: ProgressiveAudioSource(file://...opus) -> Media3 OggExtractor   |
 |  - Apple:   ProgressiveAudioSource(file://...caf)  -> AVPlayer + pakt seek  |
-|  - Unchanged: verse timings, 50ms Repeat loop, Pause After Verse, speed,    |
-|    silence keepalive, pre-download scheduler, lock screen controls          |
+|  - VoicePreviewPlayer: plays bundled ~7 KB Gen 1:1 sample clips offline     |
 +-----------------------------------------------------------------------------+
 ```
 
-### 2. Kokoro Audio Encoding Pipeline (`public_domain/bsb-audio`)
+### 2. Verified Corpus Properties (`public_domain/bsb-audio`)
 
-Generating audio directly from Kokoro's lossless 24 kHz mono PCM output gives the encoder ideal source material and eliminates forced-alignment drift:
+Inspection of `/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio` confirmed all audio and timing invariants:
 
-*   **Verse-by-verse synthesis and exact timing generation:**
-    *   Synthesize the chapter announcement and each verse independently as 24 kHz 16-bit mono PCM.
-    *   Concatenate with deterministic digital silence padding between announcement → verse 1 and between consecutive verses (e.g., 350–500 ms).
-    *   Compute each verse's `start_ms` and `end_ms` directly from cumulative PCM sample counts (`(sampleIndex * 1000 / 24000).round()`), placing boundaries cleanly in the inter-verse silence (equivalent to `boundaryLeadInMs`, with zero word clipping).
-    *   Export timing files in the existing `BSB_<BB>_<Abc>_<CCC>_timing.txt` format so `database_builder`'s 9-rule validator runs unchanged.
-*   **Pre-encode loudness normalization:**
-    *   Normalize loudness (e.g., `-16 LUFS` mono / `-1.5 dBTP` true peak) **on the PCM WAV before encoding**, and ensure `OpusHead.output_gain == 0`.
-    *   *Why this matters:* Android's Ogg Opus decoder applies `OpusHead.output_gain`, whereas Apple's CAF container has no equivalent header gain field. Normalizing PCM prior to encoding with `output_gain = 0` guarantees identical playback loudness on Android, iOS, and macOS.
-*   **Opus encoding parameters:**
-    *   Encoder: `opusenc` (libopus) or `ffmpeg -c:a libopus`.
-    *   Channels: **Mono (`1`)**.
-    *   Bitrate: **16 kbps** (or **20–24 kbps** per Phase 0 Q2), **VBR** (`--vbr`).
-    *   Frame duration: **20 ms** (`--framesize 20` / `-frame_duration 20`, yielding a uniform **960 samples @ 48 kHz per packet**). Uniform 20 ms packets keep CAF `pakt` tables minimal (1 varint per packet instead of 2) and give ≤20 ms seek granularity on Android.
-    *   **DTX disabled** (default off): Prevents noise-floor pumping and packet-gap anomalies during inter-verse silence.
-    *   **Single non-chained Ogg logical bitstream** (one serial number per file): Required by Media3's `DefaultOggSeeker` and enforced by our remuxer.
-    *   Example command:
-        ```bash
-        ffmpeg -i BSB_01_Gen_001.wav \
-          -ac 1 -c:a libopus -b:a 16k -vbr on \
-          -compression_level 10 -frame_duration 20 -application audio \
-          -f ogg BSB_01_Gen_001.opus
-        ```
-        *(Compare `-application audio` vs. `-application voip` during Phase 0 Q2; `libopus` at 16–24 kbps mono speech uses SILK/Hybrid automatically in `audio` mode while preserving full music/speech mode flexibility.)*
-*   **MIME type on CDN (`bsb.ethnos.dev`):** Configure `audio/opus` or `audio/ogg` (or `application/octet-stream`), HTTP `200`, valid `Content-Length`, and no redirects.
+*   **Audio encoding (both `af_bella` and `am_liam`):**
+    *   2-pass EBU R128 loudness normalization (`-16 LUFS`, `-1.0 dBTP`) applied on 24 kHz WAV prior to Opus encoding; verified `OpusHead.output_gain == 0` (ensuring identical volume on Android and Apple).
+    *   Encoded with `libopus` at `16k` mono (`-ar 48000 -ac 1 -application voip`), `pre_skip == 312`, `channelMappingFamily == 0`, single Ogg logical bitstream per file, and uniform 20 ms (`960` samples @ 48 kHz) single-frame packets (TOC configs 13 & 15, code 0).
+*   **Filenames:** `{bookNum:02d}_{UPPER_USFM}_{chapter:03d}.opus` (matching `bookIdToAbbreviationMap` in `database_builder/lib/src/book_id.dart` for all 66 books, including `56_TIT_001.opus` — no `BSB_` prefix, no mixed case, no `Tts` special case).
+*   **Verse timings (`*.timings.json`):**
+    *   Exact 1-to-1 coverage of all **31,086** verses (`reference % 1000 > 0`) in `database.db` across all 1,189 chapters for both `af_bella` and `am_liam` (0 missing, 0 extra, 0 overlaps).
+    *   Each file contains `chapter_intro` (`verse: null`), optional Psalm `superscription` (`verse: 0`, 116 chapters), and `verse` (`verse >= 1`) entries. Only `type == 'verse'` (`verse >= 1`) rows are imported into `audio_timings` (matching existing app behavior where intros/superscriptions play prior to verse 1 with `currentVerse == null`).
+    *   **Non-overlapping inter-verse silence gaps:** Unlike Barry Hays's strictly contiguous timings, Kokoro timings have natural pauses between `verse[i].end` and `verse[i+1].start` (up to ~1.03 s for `af_bella`, ~0.83 s for `am_liam`).
+        *   `BsbAudioHandler._onPositionUpdated` + `_onVerseEnded` already handles gaps cleanly: at `verse[i].end`, `_onVerseEnded` either triggers Pause After Verse (right after speech ends, resuming cleanly at `verse[i+1].start`) or sets `_expectedActiveVerse = nextTiming`, and the `<5 s` boundary guard holds verse `i`'s highlight through the silence gap until `position >= verse[i+1].start`.
+        *   We will add dedicated unit tests in `bsb_audio_handler_test.dart` covering non-contiguous inter-verse gaps across normal playback, Repeat Verse, Repeat Range, and Pause After Verse.
 
 ### 3. Pure-Dart Ogg Opus → CAF Remuxer (`ogg_opus_to_caf.dart`)
 
-The remuxer converts a single-stream Ogg Opus byte stream (RFC 3533 + RFC 7845) into a minimal, Apple-canonical Core Audio Format v1 `.caf` file (verified directly against macOS CoreAudio `afconvert` / `afinfo` decoding). It performs **zero audio decoding or re-encoding**—the exact compressed Opus packet bytes are copied verbatim into the CAF `data` chunk.
+The remuxer converts a single-stream Ogg Opus byte stream (RFC 3533 + RFC 7845) into a minimal, Apple-canonical Core Audio Format v1 `.caf` file with **zero audio decoding or re-encoding**—raw compressed Opus packets are copied verbatim into the CAF `data` chunk.
 
 #### 3.1 Ogg Opus Demuxing (Input Validation & Packet Extraction)
-
 1.  **Ogg page loop (RFC 3533):**
     *   Verify 4-byte capture pattern `"OggS"` (`0x4F 0x67 0x67 0x53`) and `version == 0`.
-    *   Read `headerType` (flags: `0x01` continued packet, `0x02` BOS, `0x04` EOS), `granulePosition` (uint64 LE), `bitstreamSerial` (uint32 LE), `pageSequence` (uint32 LE), `pageSegments` (uint8), and the `pageSegments`-byte lacing table.
-    *   Enforce **single logical bitstream**: record `bitstreamSerial` on page 0 (must have BOS flag `0x02`) and reject any subsequent page with a different serial number or unexpected second BOS (no chained Ogg streams).
-    *   Verify Ogg CRC-32 (polynomial `0x04C11DB7`, direct non-reflected, initial value `0`, no final XOR) on every page so corrupted/bit-flipped downloads are caught cleanly before committing.
-    *   Reassemble logical packets across segment boundaries (`segmentSize == 255` continues into the next segment; `< 255` terminates a packet; packets may span across pages when the next page has `headerType & 0x01 != 0`).
-    *   Track `lastAudioGranulePosition` from the last page containing audio packets (specifically the EOS page or final non-`-1` granule position).
+    *   Read `headerType` (`0x01` continued, `0x02` BOS, `0x04` EOS), `granulePosition` (uint64 LE), `bitstreamSerial` (uint32 LE), `pageSequence` (uint32 LE), `pageSegments` (uint8), and the lacing table.
+    *   Enforce **single logical bitstream**: record `bitstreamSerial` on page 0 (require BOS `0x02`) and reject any mismatched serial or second BOS.
+    *   Verify Ogg CRC-32 (polynomial `0x04C11DB7`, direct non-reflected, init `0`, no final XOR) on every page.
+    *   Reassemble logical packets across lacing segments (`255` continues; `< 255` terminates) and across pages (`headerType & 0x01 != 0`).
+    *   Track `lastAudioGranulePosition` from the final non-`-1` audio page granule position.
 2.  **`OpusHead` packet (Packet 0, RFC 7845 §5.1):**
-    *   Verify length `>= 19` and 8-byte signature `"OpusHead"`.
-    *   Verify `version == 1`.
-    *   Read `channelCount` (byte 9; require `1` or `2`), `preSkip` (bytes 10–11, uint16 LE, typically `312`), `outputGain` (bytes 16–17, int16 LE), and `channelMappingFamily` (byte 18; require `0` for mono/stereo).
+    *   Verify length `>= 19`, signature `"OpusHead"`, `version == 1`, `channelCount` (`1` or `2`), `channelMappingFamily == 0`, and read `preSkip` (uint16 LE, `312`) and `outputGain` (int16 LE).
 3.  **`OpusTags` packet (Packet 1, RFC 7845 §5.2):**
-    *   Verify 8-byte signature `"OpusTags"` and discard (metadata lives in `database.db` and `MediaItem`, not inside audio files).
+    *   Verify signature `"OpusTags"` and skip.
 4.  **Audio packets (Packets 2..N):**
     *   Require at least 1 non-empty audio packet.
-    *   For each packet, inspect the RFC 6716 §3.1 TOC byte (byte 0) to determine exact decoded sample count at 48 kHz (`packetFrames = frameDurationSamples48k * frameCountInPacket`):
-        *   `config = toc >> 3` (0..31) maps via a 32-entry `const List<int>` to frame duration in 48 kHz samples (`120` = 2.5 ms, `240` = 5 ms, `480` = 10 ms, `960` = 20 ms, `1920` = 40 ms, `2880` = 60 ms).
-        *   `code = toc & 0x03`: `0` → 1 frame; `1` or `2` → 2 frames; `3` → `packet[1] & 0x3F` frames (validate `packet.length >= 2` and frame count `1..48`).
-    *   Accumulate `totalDecodedFrames += packetFrames`, record each packet's `(byteLength, packetFrames)`, and track whether all packets share a single constant `packetFrames` (true for standard 20 ms Opus → `960`).
+    *   Inspect RFC 6716 §3.1 TOC byte (byte 0) to compute exact 48 kHz sample count (`packetFrames = frameDurationSamples48k * frameCountInPacket`):
+        *   `config = toc >> 3` (0..31) → 32-entry `const List<int>` mapping to `120`, `240`, `480`, `960`, `1920`, or `2880` samples.
+        *   `code = toc & 0x03`: `0` → 1 frame; `1` or `2` → 2 frames; `3` → `packet[1] & 0x3F` frames (validate `packet.length >= 2` and `1..48`).
+    *   Track `totalDecodedFrames`, each packet's `(byteLength, packetFrames)`, and whether `packetFrames` is constant across all packets (`960` for our corpus).
 
 #### 3.2 CAF Binary Layout (Output Format)
-
-All multi-byte integers and IEEE-754 floats in CAF are **big-endian**. No `kuki` (Magic Cookie) or `free` padding chunk is required by Apple CoreAudio for mono/stereo `kAudioFormatOpus` (verified via macOS CoreAudio decode round-trip with exact sample counts).
+All multi-byte integers and floats are **big-endian**. No `kuki` or `free` chunk is needed by Apple CoreAudio for mono/stereo `kAudioFormatOpus`.
 
 ```text
 Offset   Size        Field / Chunk
@@ -213,218 +223,339 @@ Offset   Size        Field / Chunk
                        audioBytes         = concatenated raw Opus packets 0..N-1
 ```
 
-*   **Valid frames & remainder calculation (sample-accurate trimming):**
-    *   `validFrames = max(0, lastAudioGranulePosition - preSkip)` (clamped to `<= totalDecodedFrames - preSkip` if a stream's EOS granule exceeds decoded frames).
-    *   `remainderFrames = totalDecodedFrames - preSkip - validFrames` (clamped `>= 0`).
-    *   Invariant satisfied: `preSkip + validFrames + remainderFrames == totalDecodedFrames`.
-*   **CAF varint encoding:** Big-endian 7-bit groups where every byte except the last has bit 7 (`0x80`) set (e.g., `64` → `[0x40]`; `128` → `[0x81, 0x00]`). For 16–24 kbps Opus (40–80 bytes per 20 ms packet), virtually every packet entry is **1 single byte**, adding only ~50 bytes/sec (~0.4 kbps, or ~15 MB across the entire 85.6-hour Bible).
-*   **Android validation reuse:** Expose a lightweight `validateOggOpus(Uint8List bytes)` (or streaming header validator) from the same module so Android also validates downloaded `.opus.part` files before committing them to disk.
+*   **Sample-accurate trimming:** `validFrames = max(0, min(lastAudioGranulePosition - preSkip, totalDecodedFrames - preSkip))` and `remainderFrames = max(0, totalDecodedFrames - preSkip - validFrames)`, preserving `preSkip + validFrames + remainderFrames == totalDecodedFrames`.
+*   **Overhead:** At 16 kbps Opus (typically ~40 bytes/packet), every `pakt` varint is 1 byte, adding ~50 bytes/sec (~13–14 MB across an entire 77-hour Bible — ~2.5% overhead).
+*   **Android validation reuse:** Expose `void validateOggOpus(Uint8List bytes)` from the same module so Android also validates downloaded `.opus.part` files before committing to disk.
 
-### 4. Storage, Indexing, Download Service, and Upgrade Migration
+### 4. Dual-Voice Domain Model & Database Schema (DB v37 → v38)
 
-*   **Storage directory & platform extension:**
-    *   New narrator directory: `<ApplicationSupportDirectory>/audio/kokoro/` (under the existing `<ApplicationSupportDirectory>/audio/` parent, so existing iOS/macOS `NSURLIsExcludedFromBackupKey` and Android `backup_rules.xml` / `data_extraction_rules.xml` exclusions apply automatically with zero native platform changes).
-    *   `AudioUrlResolver`:
-        *   Remote URL always uses `.opus` (e.g., `https://bsb.ethnos.dev/audio/kokoro/BSB_01_Gen_001.opus`).
-        *   Add `getRemoteChapterFileName(bookId, chapter)` (`BSB_01_Gen_001.opus`) and `getLocalChapterFileName(bookId, chapter, {required bool isApplePlatform})` (`BSB_01_Gen_001.caf` on iOS/macOS; `BSB_01_Gen_001.opus` on Android).
-*   **`AudioDownloadService` updates ([audio_download_service.dart](file:///Users/suragch/Dev/ethnosdev/bsb/flutter_app/lib/infrastructure/audio/audio_download_service.dart)):**
-    *   Update `_allowedContentTypes` to `{'audio/opus', 'audio/ogg', 'application/ogg', 'application/octet-stream'}`.
-    *   Match local files against `^BSB_(\d{2})_(\w{3})_(\d{3})\.(opus|caf)$` (restricted to the platform's expected local extension) and sweep any orphaned `.opus.part` or `.caf.part` files during lazy `ensureIndexed()` (skipping active `_inFlight` chapters).
-    *   In `_performDownload`:
-        1.  Stream HTTP response to `<stem>.opus.part` (same 15s connect timeout, 30s stall timeout, `followRedirects = false`, `Content-Length` check, `ENOSPC` mapping).
-        2.  **Android:** Validate Ogg Opus header/packets on `<stem>.opus.part` (in `Isolate.run`), re-check cancellation, and atomically `rename()` to `<stem>.opus`.
-        3.  **iOS / macOS:** Run `Isolate.run(() => remuxOggOpusFileToCaf(opusPartPath, cafPartPath))`, delete `<stem>.opus.part`, re-check cancellation (if cancelled, delete `<stem>.caf.part` and throw `cancelled`), atomically `rename()` `<stem>.caf.part` to `<stem>.caf`, and record `cafFile.length()` in `_bytesByBook`.
-        4.  On any `OggOpusFormatException` (corrupt/truncated Ogg or invalid `OpusHead`), map to `AudioDownloadErrorKind.corruptResponse` and delete both `.part` files in `catch`.
-    *   **Pre-download vs. on-disk size display:** `audio_chapter_sizes` in `database.db` stores the exact remote `.opus` byte sizes (shown before download). After download, `storageNotifier` reports exact on-disk file sizes (`.opus` on Android, `.caf` on Apple, which is ~2–3% larger—negligible in MB display).
-*   **`BsbAudioHandler` updates ([bsb_audio_handler.dart](file:///Users/suragch/Dev/ethnosdev/bsb/flutter_app/lib/infrastructure/audio/bsb_audio_handler.dart)):**
-    *   Replace the MP3-specific `AndroidExtractorOptions` in `_prepareChapterInPlayer`:
-        ```dart
-        ProgressiveAudioSource(
-          Uri.file(localFile.path),
-          options: const ProgressiveAudioSourceOptions(
-            darwinAssetOptions: DarwinAssetOptions(
-              preferPreciseDurationAndTiming: true,
-            ),
-          ),
-        )
-        ```
-    *   Retain `preferPreciseDurationAndTiming: true` for Apple `AVURLAsset`, retain the `<5 s` boundary jitter guard in `_onPositionUpdated` (harmless safety net), and keep all verse timing, Repeat, Pause After Verse, silence keepalive, speed, and pre-download logic unchanged.
-*   **Database & User Upgrade Migration:**
-    *   Bump `DatabaseHelper._databaseVersion` from `36` to `37` in [database.dart](file:///Users/suragch/Dev/ethnosdev/bsb/flutter_app/lib/infrastructure/database.dart).
-    *   Update `UserSettings.migrateAudioNarratorIfNeeded()` in [user_settings.dart](file:///Users/suragch/Dev/ethnosdev/bsb/flutter_app/lib/ui/settings/user_settings.dart) to check `audioNarratorVersion != 'kokoro'`, clear `lastAudioBookId`/`Chapter`/`PositionMs`, and store `'kokoro'`.
-    *   Add a one-time, non-blocking legacy cleanup in `AudioDownloadService` (triggered lazily on first `_ensureBaseDir()` or after migration) that deletes `<ApplicationSupport>/audio/hays/` if it exists, reclaiming up to 4 GB of obsolete Barry Hays MP3s without touching `<ApplicationSupport>/audio/` backup exclusion.
+#### 4.1 `AudioVoice` Enum (`audio_models.dart`)
+```dart
+enum AudioVoice {
+  female(
+    id: 'afbella',
+    dbId: 1,
+    label: 'Female',
+    sampleAssetPath: 'assets/audio/sample_afbella.opus',
+  ),
+  male(
+    id: 'amliam',
+    dbId: 2,
+    label: 'Male',
+    sampleAssetPath: 'assets/audio/sample_amliam.opus',
+  );
+
+  final String id; // Matches SharedPreferences, Cloudflare folder, and local dir
+  final int dbId;  // Compact integer key for SQLite WITHOUT ROWID tables
+  final String label;
+  final String sampleAssetPath;
+  const AudioVoice({
+    required this.id,
+    required this.dbId,
+    required this.label,
+    required this.sampleAssetPath,
+  });
+
+  static AudioVoice? tryFromId(String? id) => switch (id) {
+    'afbella' => AudioVoice.female,
+    'amliam' => AudioVoice.male,
+    _ => null,
+  };
+}
+```
+*(Using string slug `id` = `'afbella'` / `'amliam'` in SharedPreferences, `<AppSupport>/audio/<id>/`, and Cloudflare URLs keeps folders/URLs self-documenting and extensible to future accents like `'bfemma'` / `'bmgeorge'`, while `dbId` (`1`, `2`, ...) keeps the SQLite primary keys compact.)*
+
+#### 4.2 Database Schema Changes (`database_builder/lib/src/schema.dart`)
+*   **`audio_timings`:**
+    ```sql
+    CREATE TABLE IF NOT EXISTS audio_timings (
+      voice_id INTEGER NOT NULL,
+      reference INTEGER NOT NULL,
+      start_ms INTEGER NOT NULL,
+      end_ms INTEGER NOT NULL,
+      PRIMARY KEY (voice_id, reference)
+    ) WITHOUT ROWID;
+    ```
+    *   Measured in the existing `database.db` via `dbstat`: one voice (31,086 rows) occupies **540 KB** uncompressed (~220 KB compressed). With `voice_id INTEGER` + `WITHOUT ROWID`, there is no redundant rowid B-tree and no repeated text slug per row—each voice costs only **~560 KB** in `database.db` (~1.1 MB total for 2 voices; ~2.2 MB if 2 British English voices are added later), and `WHERE voice_id = ? AND reference >= ? AND reference < ? ORDER BY reference ASC` hits the clustered primary-key B-tree directly.
+*   **`audio_chapter_sizes`:**
+    ```sql
+    CREATE TABLE IF NOT EXISTS audio_chapter_sizes (
+      voice_id INTEGER NOT NULL,
+      book_chapter INTEGER NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      PRIMARY KEY (voice_id, book_chapter)
+    ) WITHOUT ROWID;
+    ```
+    *   2,378 rows total (~40 KB across both voices).
+*   **`DatabaseHelper` (`flutter_app/lib/infrastructure/database.dart`):**
+    *   Bump `_databaseVersion` from `37` to `38`.
+    *   Update `getChapterTimings(int voiceId, int bookId, int chapter)` and `getAudioChapterSizes(int voiceId)` (memoized per `voiceId` in `Map<int, Map<int, int>>`).
+
+#### 4.3 Vendored Timing & Size Datasets (`database_builder/`)
+*   Create a small Dart import CLI (`database_builder/bin/import_kokoro_audio.dart`) that reads `/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio/output/{af_bella,am_liam}` and generates compact, git-committed files under per-voice folders in `database_builder/audio_timings/`:
+    *   `afbella/timings.tsv` & `amliam/timings.tsv` — headerless 3-column TSV (`reference\tstart_ms\tend_ms`, 31,086 rows each, ~650 KB each).
+    *   `afbella/sizes.tsv` & `amliam/sizes.tsv` — headerless 2-column TSV (`book_chapter\tsize_bytes`, 1,189 rows each, ~16 KB each).
+    *   Also verifies every `.opus` file has `OpusHead.output_gain == 0` during import.
+*   Keep `database_builder/audio_timings/hays/` and `souer/` archived in git.
+*   Update `audio_timings_table.dart` and `audio_chapter_sizes_table.dart` to ingest both voices (`afbella`, `amliam`) with full validation:
+    *   Exact 1-to-1 coverage against all 31,086 distinct verses in `bible` for **each** voice.
+    *   Strictly increasing verse numbers within each chapter, `0 <= startMs < endMs`, and **non-overlapping** boundaries (`startMs >= prevEndMs`, replacing the legacy Barry Hays `<= 1 ms` contiguity rule).
+    *   Exact 1,189-chapter size parity for **each** voice (`size_bytes > 0`).
+
+### 5. Voice-Aware URL Resolver, Storage, Download Service & Pre-Download
+
+*   **`AudioUrlResolver` (`audio_url_resolver.dart`):**
+    *   `defaultBaseUrl = 'https://bsb.ethnos.dev/audio/'`.
+    *   `getChapterStem(int bookId, int chapter)` → `'${bookId.toString().padLeft(2, '0')}_${bookIdToAbbreviationMap[bookId]}_${chapter.toString().padLeft(3, '0')}'` (e.g., `01_GEN_001`, `13_1CH_001`, `56_TIT_001`).
+    *   `getRemoteChapterFileName(bookId, chapter)` → `'$stem.opus'`.
+    *   `getLocalChapterFileName(bookId, chapter, {required bool isApplePlatform})` → `'$stem.caf'` on Apple, `'$stem.opus'` on Android.
+    *   `getChapterUrl(AudioVoice voice, int bookId, int chapter)` → `'$cleanBase${voice.id}/$stem.opus'`.
+*   **`AudioDownloadService` (`audio_download_service.dart`):**
+    *   Directories: `<AppSupport>/audio/afbella/` and `<AppSupport>/audio/amliam/` under `<AppSupport>/audio/` (inheriting existing iOS/macOS `NSURLIsExcludedFromBackupKey` and Android backup exclusion rules with zero native changes).
+    *   `_allowedContentTypes = {'audio/opus', 'audio/ogg', 'application/ogg', 'application/octet-stream'}`.
+    *   Filename regexes: `^(\d{2})_([A-Z0-9]{3})_(\d{3})\.(opus|caf)$` (restricted to the platform's expected local extension) plus `.opus.part` / `.caf.part` sweeping during `ensureIndexed()`.
+    *   In-flight key becomes `(AudioVoice, int bookId, int chapter)` so concurrent downloads of the same chapter across different voices never collide.
+    *   `AudioStorageSnapshot` stores `Map<AudioVoice, Map<int, Map<int, int>>> downloadedBytesByVoice` with helpers: `totalDownloadedBytes`, `voiceDownloadedBytes(voice)`, `bookDownloadedBytes(voice, bookId)`, `bookDownloadedChapterCount(voice, bookId)`, `isChapterIndexed(voice, bookId, chapter)`.
+    *   `AudioDeleteScope` includes `AudioVoice? voice` (`chapter(voice, bookId, chapter)`, `book(voice, bookId)`, `voice(voice)`, `all()`), ensuring deleting a chapter/book/all for one voice never cancels or stops active playback of the other voice.
+    *   In `_performDownload(voice, bookId, chapter, entry)`:
+        1.  Stream HTTPS GET to `<voiceDir>/<stem>.opus.part` (15 s connect, 30 s stall, `followRedirects = false`, `Content-Length` check, `ENOSPC` mapping).
+        2.  **Android:** `await Isolate.run(() => validateOggOpusFile(opusPartPath))`, re-check cancellation, atomically rename to `<stem>.opus`.
+        3.  **iOS / macOS:** `await Isolate.run(() => remuxOggOpusFileToCaf(opusPartPath, cafPartPath))`, delete `<stem>.opus.part`, re-check cancellation (if cancelled, delete `<stem>.caf.part`), atomically rename `<stem>.caf.part` to `<stem>.caf`, and record `cafFile.length()`.
+        4.  Map `OggOpusFormatException` to `AudioDownloadErrorKind.corruptResponse` and delete both `.part` files on error/cancel.
+*   **`AudioPreDownloadScheduler`:** Accepts `AudioVoice voice` and calls `_downloadService.preDownloadChapter(voice, nextBookId, nextChapter)`.
+
+### 6. Voice Preview Player, First-Play Picker & Voice Switching UX
+
+#### 6.1 Bundled Sample Clips & `AudioVoicePreviewPlayer`
+*   Generate two tiny Ogg Opus clips clipped cleanly from Genesis 1:1 (*"In the beginning God created the heavens and the earth."*) of `01_GEN_001.opus` for `af_bella` and `am_liam` (~3.5 s, ~7 KB each) and bundle them as:
+    *   `flutter_app/assets/audio/sample_afbella.opus`
+    *   `flutter_app/assets/audio/sample_amliam.opus`
+*   Create a small, self-contained `AudioVoicePreviewPlayer` (`flutter_app/lib/infrastructure/audio/audio_voice_preview_player.dart`) using its own ephemeral `AudioPlayer`:
+    *   On first preview of a voice, extracts the ~7 KB asset into `<TemporaryDirectory>/bsb_voice_preview/` (raw `.opus` on Android; remuxed via `remuxOggOpusToCaf` to `.caf` on iOS/macOS, taking <1 ms for 7 KB—reusing our exact remuxer!).
+    *   Exposes `ValueNotifier<AudioVoice?> playingVoiceNotifier` so the UI shows a live play/stop icon per voice.
+    *   Tapping Preview on a voice stops any currently playing preview (and pauses main `BsbAudioHandler` playback if currently playing so voices never overlap), plays the selected clip, and resets `playingVoiceNotifier` on completion.
+    *   Automatically stops & disposes when the chooser dialog/sheet closes.
+
+#### 6.2 Reusable `AudioVoicePicker` Dialog / Sheet (`flutter_app/lib/ui/audio/audio_voice_picker.dart`)
+*   **First-Play Mode (`showFirstPlayVoiceDialog`):**
+    *   Title: **`Choose Audio Voice`**
+    *   Two clean selectable option rows (**Female** and **Male**), each with a radio indicator and a trailing **Preview** icon button (`Icons.volume_up_outlined` / `Icons.stop_circle_outlined`) that plays/stops *"In the beginning God created the heavens and the earth."*
+    *   Subtitle/footer text: *"Audio chapters are downloaded to your device for offline listening. You can change voices or manage downloads anytime in Settings."*
+    *   Actions: **`Cancel`** and **`Download & Play`** (enabled once a voice is selected, or pre-select `Female` so it's 1 tap if desired—defaulting with neither selected until tapped encourages an explicit choice while still being 2 quick taps).
+    *   Replaces `_confirmFirstAudioDownload()` in `home.dart` and `_ensureFirstDownloadConfirmed()` in `AudioPlaybackManager`.
+*   **Switch-Voice Mode (`showVoicePickerSheet`):**
+    *   Used by both the **expanded audio player sheet** and **Settings → Audio → Audio Voice**.
+    *   Modal bottom sheet (matching `_showSpeedPicker` / `_showRepeatPicker` styling) listing **Female** and **Male** with current selection checked and a trailing **Preview** button on each row.
+    *   Tapping a voice row selects it, stops any preview, persists the voice, and closes the sheet.
+
+#### 6.3 Playback Handler, Manager & Live Voice Switching
+*   **`UserSettings` (`user_settings.dart`):**
+    *   Add `_audioVoiceKey = 'audioVoice'` (`AudioVoice? get audioVoice` / `Future<void> setAudioVoice(AudioVoice voice)`). Returns `null` until the user explicitly chooses a voice.
+    *   Update `migrateAudioNarratorIfNeeded()`: if `audioNarratorVersion != 'kokoro'`, clear `lastAudioBookId`, `lastAudioChapter`, `lastAudioPositionMs`, and set `audioNarratorVersion = 'kokoro'`.
+*   **`AudioPlaybackManager` (`audio_playback_manager.dart`):**
+    *   Add `ValueNotifier<AudioVoice?> voiceNotifier` initialized from `UserSettings.audioVoice`.
+    *   Replace `confirmFirstDownload` callback with `Future<AudioVoice?> Function()? selectFirstVoice`.
+    *   In `_ensureVoiceSelected()`: if `voiceNotifier.value != null`, return it immediately; otherwise await `selectFirstVoice` (guarded by `_pendingVoiceSelection` against concurrent taps), save via `setVoice(chosen, reloadIfLoaded: false)`, and return it. (Every play entry point—`playOrToggleChapter`, `playFromVerse`, `playSelection`, `play`, `setPlayContext(range)`—already calls this gate!)
+    *   Add `Future<void> setVoice(AudioVoice voice, {bool reloadIfLoaded = true})`:
+        1.  If `voice == voiceNotifier.value`, no-op.
+        2.  Update `voiceNotifier.value = voice`, persist to `UserSettings.setAudioVoice(voice)`, and update `audioHandler.setVoice(voice)`.
+        3.  If `reloadIfLoaded && audioHandler.hasLoadedSource && currentBookId != null && currentChapter != null`:
+            *   Capture `bookId`, `chapter`, `currentVerse` (null if during intro), `wasPlaying = audioHandler.player.playing || audioHandler.isInVersePause`, and current context/range/lockedVerse.
+            *   Call `audioHandler.reloadCurrentChapterForVoice(voice, targetVerse: currentVerse, autoPlay: wasPlaying)` — which fetches/remuxes the chapter in the new voice if not yet downloaded, loads the new voice's timings from `database.db`, seeks to `targetVerse`'s `start` (or `Duration.zero`), and resumes if `wasPlaying` (or stays paused at that verse otherwise).
+            *   If download fails (e.g. offline), surface via `_handlePlaybackError(e)` without losing the voice preference.
+*   **`BsbAudioHandler` (`bsb_audio_handler.dart`):**
+    *   Track `AudioVoice _voice` (passed from `AudioPlaybackManager` / `UserSettings`, defaulting to `AudioVoice.female` if headless).
+    *   Remove MP3-specific `androidExtractorOptions` in `_prepareChapterInPlayer`, keeping `DarwinAssetOptions(preferPreciseDurationAndTiming: true)`.
+    *   Pass `_voice` to `_downloadService`, `_loadTimings(_voice.dbId, bookId, chapter)`, `_preDownloadScheduler`, and `MediaItem.artist` (e.g., `'Berean Standard Bible (Female)'` / `'Berean Standard Bible (Male)'`).
+    *   Update `isScopeActive(AudioDeleteScope scope)` to check `scope.matches(_voice, _currentBookId!, _currentChapter!)`.
+*   **Expanded Player Sheet (`audio_player_modal_sheet.dart`):**
+    *   Add a voice `OutlinedButton` chip (`key: ValueKey('audio_voice_chip')`) in the bottom `Wrap` alongside Repeat and Context showing the active voice label (`Female` / `Male`) with a subtle voice/person icon; tapping opens `showVoicePickerSheet`.
+*   **Settings & Audio Downloads (`settings_page.dart`, `audio_manager_page.dart`, `book_audio_page.dart`, `audio_download_dialog.dart`):**
+    *   `SettingsPage`: Under the `Audio` section, add an **`Audio Voice`** `ListTile` (subtitle: `Female`, `Male`, or `Not selected`; tapping opens `showVoicePickerSheet`) above **`Audio Downloads`** (subtitle: combined `totalDownloadedBytes` across both voices).
+    *   `AudioManagerPage`:
+        *   Header displays *"Public-domain AI narration (Kokoro)"*, a `SegmentedButton<AudioVoice>` (`Female` / `Male`, defaulting to `userSettings.audioVoice ?? AudioVoice.female`), storage used for the displayed voice (with combined total if both voices have downloads), and `Delete All` scoped to the displayed voice (confirmation dialog names the voice, e.g., *"Delete all Female audio (124 MB)?"*).
+        *   Loads `_bundledSizes` per voice via `dbHelper.getAudioChapterSizes(selectedVoice.dbId)` so book sizes accurately reflect Female (~548 MB total) vs Male (~500 MB total).
+        *   Passes `voice: selectedVoice` to `AudioDownloadDialog.showBook` and `BookAudioPage`.
+    *   `BookAudioPage` & `AudioDownloadDialog`: Accept `required AudioVoice voice` and route all download/delete/size lookups through that voice.
 
 ## Alternatives Considered
 
 ### Alternative A: Dual-Hosted Containers (`.opus` + `.caf` on Server)
-*   **Pros:** Zero remuxing code in the app; Apple downloads `.caf` created directly by `afconvert`.
-*   **Cons:** Doubles hosted files (2,378 files instead of 1,189), complicates `public_domain/bsb-audio` releases and CDN uploads, and requires separate size tracking or tolerance between platforms.
-*   **Reason for Rejection:** A pure-Dart Ogg→CAF remuxer is ~250–350 lines of self-contained, unit-testable binary formatting code that keeps hosting and distribution strictly single-file.
+*   **Pros:** Zero remuxing code in the app.
+*   **Cons:** Doubles hosted files across two voices (4,756 files instead of 2,378), complicates `public_domain/bsb-audio` releases and R2 uploads, and diverges per-chapter size metadata across platforms.
+*   **Reason for Rejection:** A ~300-line pure-Dart Ogg→CAF remuxer keeps hosting strictly single-file per chapter per voice.
 
-### Alternative B: xHE-AAC (`usac`) in `.mp4` (16–24 kbps) with Android `minSdk = 28`
-*   **Pros:** Single `.mp4` file natively supported on Android 9+, iOS 13+, and macOS 10.15+ with no remuxer and sample-accurate MP4 seeking.
-*   **Cons:** Drops ~1.5%–2.5% of active global Android devices (API 24–27, potentially higher in developing regions); patent-encumbered codec (poorer fit for `public_domain/bsb-audio`); open-source `exhale` lacks ACELP speech tools below 18 kbps, forcing reliance on macOS-only `afconvert` whose `mp4f`/`usac` boxes and DRC loudness require extra Android Media3 compatibility testing.
-*   **Reason for Rejection:** Opus + pure-Dart Ogg→CAF keeps `minSdk` at API 24 and preserves a 100% open, royalty-free public-domain audio format.
+### Alternative B: xHE-AAC (`usac`) in `.mp4` (Android `minSdk = 28`)
+*   **Pros:** Single container natively supported on Android 9+ and Apple.
+*   **Cons:** Drops API 24–27 Android users, uses a patent-encumbered codec, and requires re-encoding the already published public-domain Opus corpus.
+*   **Reason for Rejection:** Opus + pure-Dart Ogg→CAF keeps `minSdk = 24` and uses the already-published CC0 Opus corpus directly.
 
-### Alternative C: HE-AAC v1 (`aach`) in `.m4a` (24–32 kbps mono)
-*   **Pros:** Single `.m4a` file natively supported on Android 5+, iOS 15+, and macOS 12+ with zero remuxer and sample-accurate MP4 seeking.
-*   **Cons:** Larger (~924 MB–1.23 GB vs. ~616 MB at 16 kbps Opus), lower speech quality below ~28 kbps (SBR sibilance artifacts, especially on 24 kHz Kokoro input), and patent-encumbered codec.
-*   **Reason for Rejection:** Retained as the **low-risk fallback plan** only if the Phase 0 iOS/macOS Opus-in-CAF hardware spike uncovers an unresolvable `AVPlayer` bug.
+### Alternative C: HE-AAC v1 (`aach`) in `.m4a` (24–32 kbps)
+*   **Pros:** Single container natively supported across all targets with zero remuxer.
+*   **Cons:** 50–100% larger than 16 kbps Opus, lower speech quality below 28 kbps, patent-encumbered, and requires re-encoding.
+*   **Reason for Rejection:** Retained solely as the **low-risk fallback plan** if the Phase 0 iOS/macOS Opus-in-CAF hardware spike uncovers an unresolvable `AVPlayer` bug.
 
-### Alternative D: Switch Player Engine to `media_kit` (`libmpv`/FFmpeg) or Custom `libopus` + `AVAudioEngine`
-*   **Pros:** Plays `.opus` natively on every platform without remuxing.
-*   **Cons:** Adds ~20–40 MB to app binaries, forces a ground-up rewrite of the 1,848-line `BsbAudioHandler`, and risks regressions in iOS/Android audio sessions, Bluetooth/CarPlay, lock-screen controls, and battery usage.
-*   **Reason for Rejection:** Massively disproportionate engineering cost compared to keeping `just_audio` + a 300-line remuxer.
+### Alternative D: Single Downloaded Voice at a Time (Delete on Switch)
+*   **Pros:** Simpler `AudioManagerPage` without a voice switcher; lower max disk usage.
+*   **Cons:** Destructive UX if a user casually compares voices or switches voices temporarily after downloading books.
+*   **Reason for Rejection:** Independent voice directories (`audio/afbella/`, `audio/amliam/`) with a segmented selector in Audio Downloads is clean, non-destructive, and gives users full storage control.
 
-### Alternative E: Bundle Kokoro TTS Model On-Device (~80–90 MB)
-*   **Pros:** Smaller total footprint than 616 MB of pre-generated audio.
-*   **Cons:** High CPU/battery drain and thermal throttling on older mobile devices, non-instant chapter duration/scrubbing (must pre-synthesize chapters), native ONNX runtime dependency across 3 platforms, and harder QA/override of Biblical name pronunciations.
-*   **Reason for Rejection:** Pre-generated static audio delivers instant playback, minimal battery draw, and verified pronunciations.
+### Alternative E: Stream Voice Previews from Cloudflare
+*   **Pros:** Zero asset bytes in app binary.
+*   **Cons:** Adds CDN files, introduces network delay/spinner in the first-play picker, and fails when offline.
+*   **Reason for Rejection:** Bundling two 3.5 s Genesis 1:1 Opus clips adds only **~14 KB** total to the app and makes voice preview instantaneous and 100% offline-capable.
+
+### Alternative F: Downloadable Per-Voice Timing Packs Instead of Bundling in `database.db`
+*   **Pros:** App binary does not grow when adding new voices; could support server-driven voice catalogs without an app release.
+*   **Cons:** Adds download/caching/versioning/retry complexity, introduces a failure mode where audio cannot sync if timing pack fetch fails, and prevents showing pre-download book sizes offline before downloading a voice's metadata.
+*   **Reason for Rejection:** With `voice_id INTEGER` + `WITHOUT ROWID`, each voice adds only ~560 KB to `database.db` (~220 KB compressed in store downloads)—meaning even 4–6 voices (e.g., adding British English) stays tiny (~0.9–1.3 MB compressed). Because `BsbAudioHandler` abstracts timings via `ChapterTimingsLoader`, switching to downloadable timing packs later remains a localized change if the catalog ever exceeds ~10 voices.
 
 ## Risks & Mitigations
 
 *   **`AVPlayer` quirks with Opus-in-CAF seeking or variable speed (`0.75x–2.0x`) on older iOS/macOS:**
-    *   *Mitigation:* Phase 0 is a hard hardware Go/No-Go gate testing `OggOpusToCafRemuxer` output directly inside `BsbAudioHandler` on real iOS and macOS devices before migrating the full pipeline. If a platform defect appears that cannot be fixed in the CAF header/chunks, fall back to Alternative C (HE-AAC v1 `.m4a`) or Alternative B (xHE-AAC `.mp4`).
-*   **Loudness mismatch between Android and Apple (`OpusHead.output_gain`):**
-    *   *Mitigation:* Normalize Kokoro PCM WAVs to a consistent LUFS target before Opus encoding, enforce `output_gain == 0` in the encoding script, and assert `outputGain == 0` in `database_builder`'s size/verification CLI.
-*   **Multi-page Opus packets, variable frame sizes, or invalid Ogg files:**
-    *   *Mitigation:* Implement full RFC 3533 multi-page packet reassembly, Ogg CRC-32 verification, RFC 6716 TOC frame-duration decoding (supporting both constant `mFramesPerPacket` and variable `mFramesPerPacket = 0` fallback), and golden round-trip tests against `afinfo` / `afconvert` on macOS.
+    *   *Mitigation:* Phase 0 is a hard hardware Go/No-Go gate testing `OggOpusToCafRemuxer` output directly inside `BsbAudioHandler` on real iOS and macOS devices before wiring the rest of the app.
+*   **Inter-verse silence gaps in Kokoro timings causing unexpected highlight/repeat/pause behavior:**
+    *   *Mitigation:* Verified `BsbAudioHandler._onVerseEnded` + boundary guard logic against gaps up to 1.03 s; add explicit unit tests covering gaps for continuous playback, Repeat Verse, Repeat Range, and Pause After Verse, and verify manually in Phase 0.
+*   **Preview audio overlapping main playback or leaking an `AudioPlayer`:**
+    *   *Mitigation:* `AudioVoicePreviewPlayer` pauses `BsbAudioHandler` before previewing, stops any prior preview before starting the next, and disposes its `AudioPlayer` cleanly when the picker closes.
+*   **Concurrent voice switch while a chapter download is already in flight:**
+    *   *Mitigation:* `BsbAudioHandler`'s `_loadGeneration` + `_activeDownloadToken` cancels the previous voice's in-flight chapter download before starting the new voice's download.
 *   **Peak disk & memory usage during download + remux on Apple:**
-    *   *Mitigation:* At 16–24 kbps, even the longest chapter in the Bible (Psalm 119, ~14 min) is only ~1.7–2.5 MB; holding `<stem>.opus.part` + `<stem>.caf.part` briefly requires <5 MB temporary disk space and <10 MB transient isolate memory, both cleaned up immediately in `finally`.
-*   **Orphaned Barry Hays `.mp3` files wasting up to 4 GB after upgrade:**
-    *   *Mitigation:* Run an idempotent one-time cleanup of `<ApplicationSupport>/audio/hays/` when upgrading to the `'kokoro'` narrator version, logging reclaimed status without failing app startup if deletion encounters transient errors.
+    *   *Mitigation:* Even Psalm 119 (~14 min) is ~1.7 MB at 16 kbps; transient `.opus.part` + `.caf.part` requires <4 MB temporary disk space and <10 MB isolate memory, cleaned up immediately in `finally`.
 
 ## Non-Functional Requirements
 
 *   **Zero New Dependencies:** `OggOpusToCafRemuxer` uses only `dart:io`, `dart:isolate`, and `dart:typed_data`.
-*   **Remux Latency:** Remuxing an average 3–4 minute chapter (~400–600 KB) completes in **<20 ms** off the UI isolate (`Isolate.run`), imperceptible inside the download flow.
-*   **Privacy & Offline Reliability:** Unauthenticated HTTPS GET requests for static `.opus` files only; zero telemetry; all downloaded `.opus` / `.caf` files remain permanently in backup-excluded `<ApplicationSupport>/audio/kokoro/` until deleted by the user.
-*   **Backward-Safe Upgrade:** Bumping `DatabaseHelper._databaseVersion` (`36` → `37`) replaces only read-only `database.db` and never touches `annotations.db`.
+*   **Minimal Binary Impact:** +~14 KB for the two bundled Genesis 1:1 preview clips; +~560 KB per additional voice in `database.db` (~220 KB compressed in store binaries) using `voice_id INTEGER` + `WITHOUT ROWID`.
+*   **Remux Latency:** Average 3–4 min chapter (~450–600 KB) remuxes in **<20 ms** off the UI isolate (`Isolate.run`); ~7 KB preview clip remuxes in **<1 ms**.
+*   **Privacy & Offline Reliability:** Unauthenticated HTTPS GET requests for static `.opus` files only; zero telemetry; all downloaded `.opus` / `.caf` files stay permanently in backup-excluded `<AppSupport>/audio/{afbella,amliam}/` until deleted by the user.
+*   **Backward-Safe Upgrade:** Bumping `DatabaseHelper._databaseVersion` (`37` → `38`) replaces only read-only `database.db` and never touches `annotations.db`.
 
 --------------------------------------------------------------------------------
 
 ## Detailed Implementation Plan
 
-Work is split into five phases (Phase 0 through Phase 4). **Phase 0 is a hard Go/No-Go gate** before encoding all 1,189 chapters or modifying app database/UI code.
+Work is split into six phases (Phase 0 through Phase 5). **Phase 0 is a hard hardware Go/No-Go gate** before wiring full multi-voice database and UI changes.
 
-### Phase 0: Hardware Playback & Bitrate Spike (Go/No-Go Gate)
+### Phase 0: `OggOpusToCafRemuxer` Prototype & Hardware Playback Spike (Go/No-Go Gate)
 
-1.  Generate 2–3 representative Kokoro chapter WAVs (short chapter e.g. Psalm 117, medium e.g. Genesis 1, long e.g. Psalm 119) with sample-accurate verse timings.
-2.  Encode each WAV to Ogg Opus at `16 kbps`, `20 kbps`, and `24 kbps` (`mono`, `VBR`, `20 ms` frames, `DTX` off, `output_gain = 0`).
-3.  Prototype `OggOpusToCafRemuxer` and verify the generated `.caf` files with macOS `afinfo` and `afconvert -f WAVE` (confirming exact sample count, `mPrimingFrames`, `mRemainderFrames`, and zero decode errors).
-4.  Run a temporary device spike loading the `.opus` (Android) and remuxed `.caf` (iOS + macOS) through `BsbAudioHandler`:
-    *   Verify exact `duration`, verse-boundary alignment, scrubbing, Prev/Next verse, Repeat Verse (50 ms loop), Pause After Verse (lock-screen resume), and `0.75x`–`2.0x` playback speed.
-    *   Perform blind listening test at `0.75x`, `1.0x`, `1.5x`, and `2.0x` to lock the production bitrate (`16`, `20`, or `24 kbps`).
+1.  Verify Cloudflare CDN headers (`HTTP 200`, `Content-Length`, `Content-Type`, no redirects) on `https://bsb.ethnos.dev/audio/afbella/01_GEN_001.opus` and `https://bsb.ethnos.dev/audio/amliam/13_1CH_001.opus`.
+2.  Implement `flutter_app/lib/infrastructure/audio/ogg_opus_to_caf.dart` and `flutter_app/test/ogg_opus_to_caf_test.dart`:
+    *   `OggOpusFormatException`, `remuxOggOpusToCaf(Uint8List)`, `validateOggOpus(Uint8List)`, `validateOggOpusFile(String)`, `remuxOggOpusFileToCaf(String, String)`.
+    *   Unit tests for single-page/multi-page packets, >255-byte lacing, mono & stereo `chan`, `pakt` varints (`<128`, `128`, `>=16384`), constant & variable `mFramesPerPacket`, and corrupt/CRC/chained-stream rejection.
+    *   Verify remuxed real `01_GEN_001.opus` and `13_1CH_001.opus` with macOS `afinfo` and `afconvert -f WAVE` (exact sample counts, `mPrimingFrames == 312`, `mRemainderFrames`, zero decode errors).
+3.  Run a real-device spike loading `01_GEN_001.opus` (Android) and its remuxed `.caf` (iOS + macOS) through `BsbAudioHandler`:
+    *   Verify exact duration, verse seeking across Verse 1 / mid-chapter / final verse, natural inter-verse gap handling, Repeat Verse (50 ms loop), Pause After Verse with screen locked, and `0.75x`–`2.0x` speed stability.
 
-*   **Phase 0 Checkpoint:** Go/No-Go sign-off on bitrate, iOS/macOS `.caf` seeking + speed stability, and Android `.opus` parity.
-
----
-
-### Phase 1: Pure-Dart `OggOpusToCafRemuxer` & Unit Tests
-
-#### 1. `flutter_app/lib/infrastructure/audio/ogg_opus_to_caf.dart` (Create)
-*   **Type / Scope:** Pure-Dart Binary Demuxer/Muxer (`flutter_app`)
-*   **Proposed Changes:**
-    *   Define `OggOpusFormatException implements Exception`.
-    *   Implement `Uint8List remuxOggOpusToCaf(Uint8List oggBytes)`:
-        *   Full RFC 3533 Ogg page parser with Ogg CRC-32 validation, single-serial-number enforcement, and cross-page packet reassembly.
-        *   RFC 7845 `OpusHead` parser (`version == 1`, `channels` 1 or 2, `preSkip`, `channelMappingFamily == 0`) and `OpusTags` skip.
-        *   RFC 6716 §3.1 TOC byte frame-duration decoder (`const List<int>` config table + packet frame count codes `0..3`).
-        *   Big-endian CAF v1 writer emitting `caff` header + `desc` + `chan` + `pakt` (with base-128 big-endian varint encoder, fast path for uniform `mFramesPerPacket`, general fallback for variable frame counts) + `data`.
-    *   Implement `void validateOggOpus(Uint8List oggBytes)` (shared validation for Android without allocating CAF output).
-    *   Implement file helper `Future<void> remuxOggOpusFileToCaf(String inputPath, String outputPath)` suitable for `Isolate.run`.
-
-#### 2. `flutter_app/test/ogg_opus_to_caf_test.dart` (Create)
-*   **Type / Scope:** Unit Tests (`flutter_app`)
-*   **Proposed Changes:**
-    *   Test synthetic single-page and multi-page Ogg Opus streams (including packets spanning >255-byte lacing segments and spanning page boundaries).
-    *   Verify exact `desc`, `chan` (mono & stereo), `pakt` (`mNumberPackets`, `mNumberValidFrames`, `mPrimingFrames`, `mRemainderFrames`, varint encoding for sizes `< 128`, `128`, `>= 16384`), and `data` bytes.
-    *   Test variable frame-duration packets (`mFramesPerPacket == 0` with paired varints).
-    *   Test rejection of corrupt magic bytes, bad Ogg CRC-32, chained Ogg streams (mismatched serial), missing `OpusHead`/`OpusTags`, unsupported channel mapping family, truncated pages, and zero audio packets.
-    *   Add an optional macOS-only test (or verification script) verifying `afinfo` / `afconvert` round-trip decode on a real fixture.
-
-*   **Phase 1 Checkpoint:** `cd flutter_app && flutter analyze && flutter test test/ogg_opus_to_caf_test.dart`.
+*   **Phase 0 Checkpoint:** Go/No-Go sign-off on iOS/macOS `.caf` and Android `.opus` playback parity, plus `cd flutter_app && flutter analyze && flutter test test/ogg_opus_to_caf_test.dart`.
 
 ---
 
-### Phase 2: Kokoro Corpus Ingestion, Size Tooling & DB v37
+### Phase 1: Corpus Import, Compact Timing/Size TSVs & DB v38 (`database_builder`)
 
-#### 3. `database_builder/audio_timings/kokoro/` & `kokoro_sizes.tsv` (Create)
-*   **Type / Scope:** Vendored Timing & Size Assets (`database_builder`)
-*   **Proposed Changes:**
-    *   Copy the 1,189 Kokoro chapter timing files into `database_builder/audio_timings/kokoro/{OT,NT}/` (retaining `hays/` and `souer/` archived).
-    *   Generalize `database_builder/bin/fetch_hays_audio_sizes.dart` (or add `fetch_audio_sizes.dart`) to support `.opus` extension, Opus MIME allowlist (`audio/opus`, `audio/ogg`, `application/ogg`, `application/octet-stream`), and optional local Ogg/Opus header check (`output_gain == 0`).
-    *   Generate and commit `database_builder/audio_timings/kokoro_sizes.tsv` (1,189 rows of remote `.opus` sizes).
+#### 1. `database_builder/bin/import_kokoro_audio.dart` (Create)
+*   Reads `/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio/output/{af_bella,am_liam}`.
+*   Validates `OpusHead.output_gain == 0` on all 2,378 `.opus` files.
+*   Writes compact vendored TSVs under per-voice folders in `database_builder/audio_timings/`:
+    *   `afbella/timings.tsv`, `amliam/timings.tsv` (`reference\tstart_ms\tend_ms`, `type == 'verse'` rows only)
+    *   `afbella/sizes.tsv`, `amliam/sizes.tsv` (`book_chapter\tsize_bytes`)
+*   Leaves `audio_timings/hays/` and `audio_timings/souer/` archived in git.
 
-#### 4. `database_builder/lib/src/audio_timings_table.dart` & `audio_chapter_sizes_table.dart` (Modify)
-*   **Type / Scope:** DB Builder Ingestion (`database_builder`)
-*   **Proposed Changes:**
-    *   Point default `timingsDirPath` to `'audio_timings/kokoro'` and default `sizesFilePath` to `'audio_timings/kokoro_sizes.tsv'`.
-    *   Retain all 9 timing validation rules and 1,189-chapter size parity checks.
+#### 2. `database_builder/lib/src/schema.dart`, `database_helper.dart`, `audio_timings_table.dart`, `audio_chapter_sizes_table.dart`, `create_database.dart` (Modify)
+*   Update `audio_timings` to `PRIMARY KEY (voice_id, reference)) WITHOUT ROWID` and `audio_chapter_sizes` to `PRIMARY KEY (voice_id, book_chapter)) WITHOUT ROWID` (`voice_id INTEGER`: `1 = afbella`, `2 = amliam`).
+*   Update `audio_timings_table.dart` to ingest `afbella/timings.tsv` and `amliam/timings.tsv`, validating exact 31,086-verse 1-to-1 DB coverage per voice, strictly increasing verses, `0 <= startMs < endMs`, and non-overlapping boundaries (`startMs >= prevEndMs`).
+*   Update `audio_chapter_sizes_table.dart` to ingest `afbella/sizes.tsv` and `amliam/sizes.tsv`, validating exact 1,189-chapter parity per voice (`sizeBytes > 0`).
+*   Rebuild `database.db` (`cd database_builder && dart run bin/main.dart`) and copy to `flutter_app/assets/database/database.db`.
 
-#### 5. `database_builder/test/` & `flutter_app/assets/database/database.db` (Modify)
-*   **Type / Scope:** Builder Tests & Bundled Database Asset
-*   **Proposed Changes:**
-    *   Update builder tests to verify `audio_timings/kokoro` and `kokoro_sizes.tsv`.
-    *   Rebuild `database.db` (`cd database_builder && dart run bin/main.dart`) and copy to `flutter_app/assets/database/database.db`.
+#### 3. `database_builder/test/` (Modify)
+*   Update builder tests for dual-voice `audio_timings` and `audio_chapter_sizes` schemas, non-overlapping timing validation, and both voices' parity checks.
 
-*   **Phase 2 Checkpoint:** `cd database_builder && dart test && dart run bin/main.dart`.
+*   **Phase 1 Checkpoint:** `cd database_builder && dart test && dart run bin/main.dart`.
 
 ---
 
-### Phase 3: Download Service, URL Resolver, Database & Narrator Migration
+### Phase 2: Voice Preview Assets & Core Audio Infrastructure (`flutter_app`)
 
-#### 6. `flutter_app/lib/infrastructure/database.dart` (Modify)
-*   **Type / Scope:** App SQLite Helper (`flutter_app`)
-*   **Proposed Changes:** Increment `_databaseVersion` from `36` to `37` and update doc comment on `getAudioChapterSizes()` from MP3 to Opus.
+#### 4. `flutter_app/assets/audio/sample_afbella.opus`, `sample_amliam.opus` & `pubspec.yaml` (Create / Modify)
+*   Slice Genesis 1:1 (*"In the beginning God created the heavens and the earth."*) from each voice's `01_GEN_001.opus` (or source WAV → 16 kbps mono Opus with `output_gain == 0`, ~7 KB each) and register both assets in `pubspec.yaml`.
 
-#### 7. `flutter_app/lib/ui/settings/user_settings.dart` (Modify)
-*   **Type / Scope:** Preferences & Migration (`flutter_app`)
-*   **Proposed Changes:** Update `migrateAudioNarratorIfNeeded()` to migrate to `'kokoro'` (clearing saved `lastAudioBookId`, `lastAudioChapter`, and `lastAudioPositionMs` once).
+#### 5. `flutter_app/lib/infrastructure/audio/audio_models.dart` (Modify)
+*   Add `AudioVoice` enum (`female` → `id: 'afbella'`, `dbId: 1`; `male` → `id: 'amliam'`, `dbId: 2`).
+*   Update `AudioDeleteScope` to include `AudioVoice? voice` (`chapter`, `book`, `voice`, `all`).
+*   Update `AudioStorageSnapshot` to store `downloadedBytesByVoice` with per-voice and combined helpers.
 
-#### 8. `flutter_app/lib/infrastructure/audio/audio_url_resolver.dart` (Modify)
-*   **Type / Scope:** URL & Filename Resolver (`flutter_app`)
-*   **Proposed Changes:**
-    *   Update `defaultBaseUrl` to the Kokoro Opus base URL (per Phase 0 Q3).
-    *   Update `getChapterFileName(bookId, chapter)` (remote `.opus` filename) and add `getLocalChapterFileName(bookId, chapter, {required bool isApplePlatform})` returning `.caf` on Apple platforms and `.opus` on Android.
+#### 6. `flutter_app/lib/infrastructure/database.dart` & `user_settings.dart` (Modify)
+*   Increment `DatabaseHelper._databaseVersion` from `37` to `38`.
+*   Update `getChapterTimings(int voiceId, int bookId, int chapter)` and `getAudioChapterSizes(int voiceId)` (per-voice cache).
+*   Add `audioVoice` getter/setter (`'audioVoice'`) to `UserSettings`, and update `migrateAudioNarratorIfNeeded()` to migrate to `'kokoro'` (clearing Bob Souer resume coordinates once).
 
-#### 9. `flutter_app/lib/infrastructure/audio/audio_download_service.dart` (Modify)
-*   **Type / Scope:** Consolidated Storage, Download, Remux & Delete Facade (`flutter_app`)
-*   **Proposed Changes:**
-    *   Switch active directory from `<AppSupport>/audio/hays/` to `<AppSupport>/audio/kokoro/`.
-    *   Add idempotent legacy cleanup removing `<AppSupport>/audio/hays/` when present (leaving `<AppSupport>/audio/` intact so backup exclusion persists).
-    *   Update `_allowedContentTypes` to Opus/Ogg MIME types and update filename/part regexes for `.opus` (Android) / `.caf` (Apple) plus `.opus.part` and `.caf.part` sweeping in `ensureIndexed()` and `deleteAll()`.
-    *   Integrate `validateOggOpus` (Android) and `Isolate.run(() => remuxOggOpusFileToCaf(...))` (Apple) inside `_performDownload`, enforcing cancellation checks before and after remux, mapping `OggOpusFormatException` to `AudioDownloadErrorKind.corruptResponse`, and cleaning up all `.part` files on error or cancel.
+#### 7. `flutter_app/lib/infrastructure/audio/audio_url_resolver.dart` (Modify)
+*   Set `defaultBaseUrl = 'https://bsb.ethnos.dev/audio/'`.
+*   Switch filename format to `{book:02d}_{USFM}_{chapter:03d}` using `bookIdToAbbreviationMap` (including `56_TIT_001`).
+*   Add `getRemoteChapterFileName`, `getLocalChapterFileName(..., isApplePlatform:)`, and voice-aware `getChapterUrl(AudioVoice, bookId, chapter)`.
 
-#### 10. `flutter_app/test/audio_url_resolver_test.dart` & `audio_download_service_test.dart` (Modify)
-*   **Type / Scope:** Unit & Local `HttpServer` Integration Tests (`flutter_app`)
-*   **Proposed Changes:**
-    *   Serve a real tiny Ogg Opus fixture from local `HttpServer`.
-    *   Test Android path (`isApplePlatform: false` → commits `.opus`) and Apple path (`isApplePlatform: true` → downloads `.opus`, remuxes to valid `.caf`, deletes `.opus.part`, indexes `.caf` bytes).
-    *   Test corrupt payload rejection (`AudioDownloadErrorKind.corruptResponse`), cancellation during/after download leaving zero `.part` or `.caf` files, `Cancel -> Stop -> Delete`, and legacy `audio/hays/` cleanup.
+#### 8. `flutter_app/lib/infrastructure/audio/audio_download_service.dart` & `audio_pre_download_scheduler.dart` (Modify)
+*   Store files under `<AppSupport>/audio/{voice.id}/`.
+*   Index both voices in `ensureIndexed()`, sweep orphaned `.opus.part` / `.caf.part` files, and key `_inFlight` on `(AudioVoice, bookId, chapter)`.
+*   Update `_allowedContentTypes` to Opus/Ogg MIME types and integrate `validateOggOpusFile` (Android) / `remuxOggOpusFileToCaf` (Apple) in `Isolate.run` with cancel checks and `OggOpusFormatException` → `corruptResponse` mapping.
+*   Update `deleteChapter`, `deleteBook`, `deleteVoice`, `deleteAll`, `downloadChapter`, `downloadBook`, `preDownloadChapter`, and `AudioPreDownloadScheduler` to take `AudioVoice`.
 
-*   **Phase 3 Checkpoint:** `cd flutter_app && flutter analyze && flutter test test/audio_url_resolver_test.dart test/audio_download_service_test.dart`.
+#### 9. `flutter_app/test/audio_url_resolver_test.dart` & `audio_download_service_test.dart` (Modify)
+*   Test `01_GEN_001` / `13_1CH_001` / `56_TIT_001` URL resolution per voice, Android `.opus` path, Apple `.opus` → `.caf` remux path, corrupt payload rejection, multi-voice independent indexing & scoped deletion, and cancellation cleanup.
+
+*   **Phase 2 Checkpoint:** `cd flutter_app && flutter analyze && flutter test test/audio_url_resolver_test.dart test/audio_download_service_test.dart`.
 
 ---
 
-### Phase 4: Playback Handler, Attribution UI & Full Verification
+### Phase 3: Playback Handler, Manager & Voice Preview Player
+
+#### 10. `flutter_app/lib/infrastructure/audio/audio_voice_preview_player.dart` (Create)
+*   Lightweight preview player for `sample_afbella.opus` and `sample_amliam.opus` (remuxing to temp `.caf` once on Apple, raw `.opus` on Android), exposing `ValueNotifier<AudioVoice?> playingVoiceNotifier`, pausing main playback on preview, and cleanly stopping/disposing on close.
 
 #### 11. `flutter_app/lib/infrastructure/audio/bsb_audio_handler.dart` (Modify)
-*   **Type / Scope:** Audio Service Handler (`flutter_app`)
-*   **Proposed Changes:** Remove `androidExtractorOptions` MP3 flags from `ProgressiveAudioSourceOptions` in `_prepareChapterInPlayer` (keeping `DarwinAssetOptions(preferPreciseDurationAndTiming: true)`).
+*   Add active `AudioVoice` state, `setVoice(AudioVoice)`, and `reloadCurrentChapterForVoice(AudioVoice, {int? targetVerse, required bool autoPlay})`.
+*   Remove MP3-specific `androidExtractorOptions` (keeping `DarwinAssetOptions(preferPreciseDurationAndTiming: true)`).
+*   Pass active voice to `_downloadService`, `getChapterTimings`, `_preDownloadScheduler`, `MediaItem.artist`, and `isScopeActive`.
 
-#### 12. `flutter_app/lib/ui/settings/audio/audio_manager_page.dart` & Tests (Modify)
-*   **Type / Scope:** Settings Audio Downloads UI (`flutter_app`)
-*   **Proposed Changes:** Update narrator credit line (per Phase 0 Q3) and update assertions in `flutter_app/test/audio_manager_page_test.dart` and `audio_playback_manager_test.dart`.
+#### 12. `flutter_app/lib/infrastructure/audio/audio_playback_manager.dart` (Modify)
+*   Add `ValueNotifier<AudioVoice?> voiceNotifier`, replace `confirmFirstDownload` with `selectFirstVoice`, wire `_ensureVoiceSelected()` across all play entry points, and implement `setVoice(AudioVoice)` with live chapter/verse reload when loaded.
+
+#### 13. `flutter_app/test/bsb_audio_handler_test.dart` & `audio_playback_manager_test.dart` (Modify)
+*   Add tests for first-play voice prompt gate, switching voices mid-playback (at current verse, preserving play/pause state), voice-scoped delete safety, and non-contiguous Kokoro inter-verse silence gaps (continuous play, Repeat Verse, Pause After Verse).
+
+*   **Phase 3 Checkpoint:** `cd flutter_app && flutter analyze && flutter test test/bsb_audio_handler_test.dart test/audio_playback_manager_test.dart`.
+
+---
+
+### Phase 4: Voice Picker UI, Player Sheet Chip & Settings / Audio Downloads UI
+
+#### 14. `flutter_app/lib/ui/audio/audio_voice_picker.dart` (Create)
+*   `showFirstPlayVoiceDialog(BuildContext, {AudioPlaybackManager?})`: combined **"Choose Audio Voice"** dialog with Female/Male selection, instant Preview play/stop buttons, offline download note, `Cancel`, and `Download & Play`.
+*   `showVoicePickerSheet(BuildContext, {required AudioVoice? currentVoice, required ValueChanged<AudioVoice> onSelected, AudioPlaybackManager?})`: modal bottom sheet with Female/Male radio options + Preview buttons.
+
+#### 15. `flutter_app/lib/ui/home/home.dart` & `flutter_app/lib/ui/audio/audio_player_modal_sheet.dart` (Modify)
+*   Replace `_confirmFirstAudioDownload` in `home.dart` with `selectFirstVoice` opening `showFirstPlayVoiceDialog`.
+*   Add voice chip (`key: ValueKey('audio_voice_chip')`) in `AudioPlayerModalSheet`'s bottom action chip `Wrap` alongside Repeat and Context, opening `showVoicePickerSheet` and calling `manager.setVoice(voice)`.
+
+#### 16. `flutter_app/lib/ui/settings/settings_page.dart`, `audio_manager_page.dart`, `book_audio_page.dart`, `audio_download_dialog.dart` (Modify)
+*   `SettingsPage`: Add `Audio Voice` tile (opening `showVoicePickerSheet`) above `Audio Downloads` (showing total downloaded bytes across both voices).
+*   `AudioManagerPage`: Update attribution copy to *"Public-domain AI narration (Kokoro)"*, add `SegmentedButton<AudioVoice>` (`Female` / `Male`), display voice-specific storage & per-book sizes, and scope `Delete All` / book downloads to the displayed voice.
+*   `BookAudioPage` & `AudioDownloadDialog`: Thread `AudioVoice` through all chapter/book download and delete calls.
+
+#### 17. Widget Tests (`audio_voice_picker_test.dart`, `audio_manager_page_test.dart`, `audio_player_modal_sheet_test.dart`) (Create / Modify)
+*   Verify first-play voice dialog (preview toggle, cancel, confirm), player sheet voice chip, Settings voice tile, and Audio Downloads `Female` / `Male` segmented switching & independent storage display.
 
 *   **Phase 4 Checkpoint:** `cd flutter_app && flutter analyze && flutter test`.
 
-### Verification Plan
+---
 
-*   **Automated Gates:** All Phase 1–4 test suites pass (`dart test`, `dart run bin/main.dart`, `flutter analyze`, `flutter test`) with zero external network calls.
+### Phase 5: Real-Device Verification Matrix
+
+*   **Automated Gates:** All `database_builder` and `flutter_app` tests pass with zero external network calls (`dart test`, `dart run bin/main.dart`, `flutter analyze`, `flutter test`).
 *   **Manual Real-Device Matrix (Android API 24+, iOS 15+, macOS 12+):**
-    1.  **Upgrade from Barry Hays:** Install over a v2.10.x build containing downloaded `.mp3` files in `audio/hays/` and a saved resume position. Confirm DB upgrades to v37, resume position resets once, `audio/hays/` is reclaimed, and `<AppSupport>/audio/` backup exclusion remains set.
-    2.  **Download + Remux + Offline Playback:** Download Genesis 1 and Psalm 119 on iOS, macOS, and Android. Confirm single `.opus` network request in server/proxy logs, fast remux (<20 ms), and instant offline playback in Airplane Mode.
-    3.  **All Playback Features:** Verify live verse highlighting + auto-scroll, Play from Verse, Passage Range playback, Prev/Next verse stepping, Repeat Verse / Repeat Range tight loops, Pause After Verse with screen locked, near-end pre-download across chapter boundaries, and all playback speeds (`0.75x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`).
-    4.  **Loudness Parity:** Compare playback volume of the same chapter side-by-side on Android and iOS to confirm `output_gain == 0` normalization parity.
-    5.  **Delete & Cancel Invariants:** Cancel mid-book download, delete single chapter, delete active playing chapter, and `Delete All`; verify zero leftover `.opus.part` or `.caf.part` files and immediate player stop/reset on active delete.
+    1.  **First-Play & Preview:** Fresh install (and upgrade from Bob Souer) → tap Play → verify **"Choose Audio Voice"** dialog appears, both Preview buttons play *"In the beginning God created the heavens and the earth."* instantly (including in Airplane Mode), Cancel does not download, and selecting a voice downloads and plays immediately.
+    2.  **Download + Remux + Offline Playback:** Download Genesis 1 and Psalm 119 in both voices on Android, iOS, and macOS. Confirm single `.opus` request per chapter, <20 ms remux on Apple, and instant offline playback in Airplane Mode.
+    3.  **Live Voice Switching:** Switch Female ↔ Male from both the expanded player sheet and Settings while playing and while paused; verify seamless reload at the current verse and that neither voice's downloaded files are deleted.
+    4.  **All Playback Features:** Verify live verse highlighting + auto-scroll, Play from Verse, Passage Range playback, Prev/Next verse, Repeat Verse / Repeat Range tight loops, Pause After Verse with screen locked (across Kokoro's inter-verse gaps), near-end pre-download, and speeds `0.75x`–`2.0x`.
+    5.  **Multi-Voice Storage & Delete Invariants:** In `Settings → Audio Downloads`, toggle `Female` / `Male`, cancel mid-book download, delete active chapter (player stops), delete same chapter in the *inactive* voice (player keeps playing!), and `Delete All` for one voice (other voice untouched); confirm zero leftover `.opus.part` or `.caf.part` files and `<AppSupport>/audio/` backup exclusion intact.
+    6.  **Loudness Parity:** Compare the same chapter side-by-side on Android and iOS to confirm `-16 LUFS` / `output_gain == 0` parity.

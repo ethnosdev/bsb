@@ -9,8 +9,10 @@ import 'package:bsb/ui/settings/audio/audio_download_dialog.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Displays per-chapter audio download and immediate delete controls for a book.
+/// Displays per-chapter audio download and immediate delete controls for a book
+/// in the given [voice].
 class BookAudioPage extends StatefulWidget {
+  final AudioVoice voice;
   final int bookId;
   final Map<int, int>? bundledChapterSizes;
   final AudioDownloadService? downloadService;
@@ -18,6 +20,7 @@ class BookAudioPage extends StatefulWidget {
 
   const BookAudioPage({
     super.key,
+    required this.voice,
     required this.bookId,
     this.bundledChapterSizes,
     this.downloadService,
@@ -51,7 +54,7 @@ class _BookAudioPageState extends State<BookAudioPage> {
         (getIt.isRegistered<DatabaseHelper>() ? getIt<DatabaseHelper>() : null);
     if (helper == null) return;
     try {
-      final sizes = await helper.getAudioChapterSizes();
+      final sizes = await helper.getAudioChapterSizes(widget.voice.dbId);
       if (mounted) {
         setState(() {
           _bundledSizes = sizes;
@@ -67,7 +70,7 @@ class _BookAudioPageState extends State<BookAudioPage> {
     final chapterCount = bookIdToChapterCountMap[widget.bookId] ?? 1;
 
     return Scaffold(
-      appBar: AppBar(title: Text(bookName)),
+      appBar: AppBar(title: Text('$bookName (${widget.voice.label})')),
       body: SafeArea(
         top: false,
         child: ValueListenableBuilder<AudioStorageSnapshot>(
@@ -81,8 +84,9 @@ class _BookAudioPageState extends State<BookAudioPage> {
                   widget.bookId,
                   chapter,
                 );
-                final diskBytes =
-                    snapshot.downloadedBytesByBook[widget.bookId]?[chapter];
+                final diskBytes = snapshot
+                    .downloadedBytesByVoice[widget.voice]?[widget
+                    .bookId]?[chapter];
                 final isDownloaded = diskBytes != null;
                 final bundledBytes =
                     _bundledSizes?[widget.bookId * 1000 + chapter];
@@ -102,6 +106,7 @@ class _BookAudioPageState extends State<BookAudioPage> {
                           tooltip: 'Delete $title',
                           onPressed: () => unawaited(
                             _downloadService.deleteChapter(
+                              widget.voice,
                               widget.bookId,
                               chapter,
                             ),
@@ -113,6 +118,7 @@ class _BookAudioPageState extends State<BookAudioPage> {
                           onPressed: () => AudioDownloadDialog.showChapter(
                             context,
                             downloadService: _downloadService,
+                            voice: widget.voice,
                             bookId: widget.bookId,
                             chapter: chapter,
                           ),

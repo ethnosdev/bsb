@@ -1,28 +1,44 @@
+import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:database_builder/database_builder.dart';
 
 class AudioUrlResolver {
-  static const String defaultBaseUrl = 'https://bsb.ethnos.dev/audio/hays/';
+  static const String defaultBaseUrl = 'https://bsb.ethnos.dev/audio/';
 
   final String baseUrl;
 
   const AudioUrlResolver({this.baseUrl = defaultBaseUrl});
 
-  /// Returns the canonical MP3 filename for [bookId] and [chapter]
-  /// (e.g. `"BSB_01_Gen_001.mp3"`).
-  String getChapterFileName(int bookId, int chapter) {
-    final prefix = bookIdToAudioPrefix[bookId];
-    if (prefix == null) {
+  /// Returns the canonical stem for [bookId] and [chapter]
+  /// (e.g. `"01_GEN_001"`, `"13_1CH_001"`, `"56_TIT_001"`).
+  String getChapterStem(int bookId, int chapter) {
+    final abbr = bookIdToAbbreviationMap[bookId];
+    if (abbr == null) {
       throw ArgumentError('Invalid bookId: $bookId');
     }
+    final paddedBook = bookId.toString().padLeft(2, '0');
     final paddedChapter = chapter.toString().padLeft(3, '0');
-    return '${prefix}_$paddedChapter.mp3';
+    return '${paddedBook}_${abbr}_$paddedChapter';
   }
 
-  /// Resolves the audio download URL for a given book and chapter.
-  String getChapterUrl(int bookId, int chapter) {
-    final fileName = getChapterFileName(bookId, chapter);
+  /// Returns the remote Ogg Opus filename for [bookId] and [chapter]
+  /// (e.g. `"01_GEN_001.opus"`).
+  String getRemoteChapterFileName(int bookId, int chapter) =>
+      '${getChapterStem(bookId, chapter)}.opus';
+
+  /// Returns the local stored filename for [bookId] and [chapter]:
+  /// `.caf` on Apple platforms (remuxed), `.opus` on Android (native).
+  String getLocalChapterFileName(
+    int bookId,
+    int chapter, {
+    required bool isApplePlatform,
+  }) =>
+      '${getChapterStem(bookId, chapter)}.${isApplePlatform ? 'caf' : 'opus'}';
+
+  /// Resolves the remote HTTPS download URL for [voice], [bookId], and [chapter].
+  String getChapterUrl(AudioVoice voice, int bookId, int chapter) {
+    final fileName = getRemoteChapterFileName(bookId, chapter);
     final cleanBase = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
-    return '$cleanBase$fileName';
+    return '$cleanBase${voice.id}/$fileName';
   }
 
   /// Formats the chapter title (e.g. "Genesis 1").

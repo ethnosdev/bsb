@@ -2,6 +2,39 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
 
+enum AudioVoice {
+  female(
+    id: 'afbella',
+    dbId: 1,
+    label: 'Female',
+    sampleAssetPath: 'assets/audio/sample_afbella.opus',
+  ),
+  male(
+    id: 'amliam',
+    dbId: 2,
+    label: 'Male',
+    sampleAssetPath: 'assets/audio/sample_amliam.opus',
+  );
+
+  final String id;
+  final int dbId;
+  final String label;
+  final String sampleAssetPath;
+
+  const AudioVoice({
+    required this.id,
+    required this.dbId,
+    required this.label,
+    required this.sampleAssetPath,
+  });
+
+  static AudioVoice? tryFromId(String? id) => switch (id) {
+    'afbella' => AudioVoice.female,
+    'amliam' => AudioVoice.male,
+    _ => null,
+  };
+}
+
 enum AudioPlayContext {
   chapter('Chapter', Icons.menu_book_outlined),
   range('Range', Icons.view_stream_outlined),
@@ -184,29 +217,47 @@ class AudioDownloadException implements Exception {
   String toString() => 'AudioDownloadException($kind): $message';
 }
 
-enum AudioDeleteScopeKind { chapter, book, all }
+enum AudioDeleteScopeKind { chapter, book, voice, all }
 
 class AudioDeleteScope {
   final AudioDeleteScopeKind kind;
+  final AudioVoice? voice;
   final int? bookId;
   final int? chapter;
 
-  const AudioDeleteScope._(this.kind, {this.bookId, this.chapter});
+  const AudioDeleteScope._(
+    this.kind, {
+    this.voice,
+    this.bookId,
+    this.chapter,
+  });
 
-  const AudioDeleteScope.chapter(int bookId, int chapter)
-    : this._(AudioDeleteScopeKind.chapter, bookId: bookId, chapter: chapter);
+  const AudioDeleteScope.chapter(AudioVoice voice, int bookId, int chapter)
+    : this._(
+        AudioDeleteScopeKind.chapter,
+        voice: voice,
+        bookId: bookId,
+        chapter: chapter,
+      );
 
-  const AudioDeleteScope.book(int bookId)
-    : this._(AudioDeleteScopeKind.book, bookId: bookId);
+  const AudioDeleteScope.book(AudioVoice voice, int bookId)
+    : this._(AudioDeleteScopeKind.book, voice: voice, bookId: bookId);
+
+  const AudioDeleteScope.voice(AudioVoice voice)
+    : this._(AudioDeleteScopeKind.voice, voice: voice);
 
   const AudioDeleteScope.all() : this._(AudioDeleteScopeKind.all);
 
-  bool matches(int bookId, int chapter) {
+  bool matches(AudioVoice voice, int bookId, int chapter) {
     switch (kind) {
       case AudioDeleteScopeKind.chapter:
-        return this.bookId == bookId && this.chapter == chapter;
+        return this.voice == voice &&
+            this.bookId == bookId &&
+            this.chapter == chapter;
       case AudioDeleteScopeKind.book:
-        return this.bookId == bookId;
+        return this.voice == voice && this.bookId == bookId;
+      case AudioDeleteScopeKind.voice:
+        return this.voice == voice;
       case AudioDeleteScopeKind.all:
         return true;
     }
@@ -215,23 +266,25 @@ class AudioDeleteScope {
 
 class AudioStorageSnapshot {
   final bool isInitialized;
-  final Map<int, Map<int, int>> downloadedBytesByBook;
+  final Map<AudioVoice, Map<int, Map<int, int>>> downloadedBytesByVoice;
 
   const AudioStorageSnapshot({
     required this.isInitialized,
-    required this.downloadedBytesByBook,
+    required this.downloadedBytesByVoice,
   });
 
   static const AudioStorageSnapshot initial = AudioStorageSnapshot(
     isInitialized: false,
-    downloadedBytesByBook: {},
+    downloadedBytesByVoice: {},
   );
 
   int get totalDownloadedBytes {
     var total = 0;
-    for (final chapters in downloadedBytesByBook.values) {
-      for (final bytes in chapters.values) {
-        total += bytes;
+    for (final books in downloadedBytesByVoice.values) {
+      for (final chapters in books.values) {
+        for (final bytes in chapters.values) {
+          total += bytes;
+        }
       }
     }
     return total;
@@ -239,14 +292,38 @@ class AudioStorageSnapshot {
 
   int get totalDownloadedChapters {
     var count = 0;
-    for (final chapters in downloadedBytesByBook.values) {
+    for (final books in downloadedBytesByVoice.values) {
+      for (final chapters in books.values) {
+        count += chapters.length;
+      }
+    }
+    return count;
+  }
+
+  int voiceDownloadedBytes(AudioVoice voice) {
+    final books = downloadedBytesByVoice[voice];
+    if (books == null) return 0;
+    var total = 0;
+    for (final chapters in books.values) {
+      for (final bytes in chapters.values) {
+        total += bytes;
+      }
+    }
+    return total;
+  }
+
+  int voiceDownloadedChapters(AudioVoice voice) {
+    final books = downloadedBytesByVoice[voice];
+    if (books == null) return 0;
+    var count = 0;
+    for (final chapters in books.values) {
       count += chapters.length;
     }
     return count;
   }
 
-  int bookDownloadedBytes(int bookId) {
-    final chapters = downloadedBytesByBook[bookId];
+  int bookDownloadedBytes(AudioVoice voice, int bookId) {
+    final chapters = downloadedBytesByVoice[voice]?[bookId];
     if (chapters == null) return 0;
     var total = 0;
     for (final bytes in chapters.values) {
@@ -255,11 +332,11 @@ class AudioStorageSnapshot {
     return total;
   }
 
-  int bookDownloadedChapterCount(int bookId) =>
-      downloadedBytesByBook[bookId]?.length ?? 0;
+  int bookDownloadedChapterCount(AudioVoice voice, int bookId) =>
+      downloadedBytesByVoice[voice]?[bookId]?.length ?? 0;
 
-  bool isChapterIndexed(int bookId, int chapter) =>
-      downloadedBytesByBook[bookId]?.containsKey(chapter) ?? false;
+  bool isChapterIndexed(AudioVoice voice, int bookId, int chapter) =>
+      downloadedBytesByVoice[voice]?[bookId]?.containsKey(chapter) ?? false;
 }
 
 class AudioCancelToken {

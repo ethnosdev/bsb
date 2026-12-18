@@ -72,7 +72,6 @@ class AnnotationFileHandler {
       content: jsonContent,
       fileName: fileName,
       dialogTitle: 'Export Backup (JSON)',
-      allowedExtensions: ['json'],
     );
   }
 
@@ -102,7 +101,6 @@ class AnnotationFileHandler {
       content: mdContent,
       fileName: fileName,
       dialogTitle: 'Export Annotations as Markdown',
-      allowedExtensions: ['md'],
     );
   }
 
@@ -111,7 +109,6 @@ class AnnotationFileHandler {
     required String content,
     required String fileName,
     required String dialogTitle,
-    required List<String> allowedExtensions,
   }) async {
     final isDesktop =
         Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -121,8 +118,6 @@ class AnnotationFileHandler {
         dialogTitle: dialogTitle,
         fileName: fileName,
         bytes: utf8.encode(content),
-        type: FileType.custom,
-        allowedExtensions: allowedExtensions,
       );
 
       if (savedUri != null && context.mounted) {

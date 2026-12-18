@@ -164,18 +164,20 @@ class DatabaseHelper {
   }
 
   void insertAudioTiming({
+    required int voiceId,
     required int reference,
     required int startMs,
     required int endMs,
   }) {
-    _insertAudioTimingStmt.execute([reference, startMs, endMs]);
+    _insertAudioTimingStmt.execute([voiceId, reference, startMs, endMs]);
   }
 
   void insertAudioChapterSize({
+    required int voiceId,
     required int bookChapter,
     required int sizeBytes,
   }) {
-    _insertAudioChapterSizeStmt.execute([bookChapter, sizeBytes]);
+    _insertAudioChapterSizeStmt.execute([voiceId, bookChapter, sizeBytes]);
   }
 
   void insertVerseSearch({

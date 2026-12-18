@@ -4,8 +4,10 @@ import 'package:bsb/app_state.dart';
 import 'package:bsb/core/font_scale.dart';
 import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
+import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/annotations/annotation_file_handler.dart';
+import 'package:bsb/ui/audio/audio_voice_picker.dart';
 import 'package:bsb/ui/settings/audio/audio_manager_page.dart';
 import 'package:bsb/ui/settings/theme/theme_selection_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
@@ -430,6 +432,41 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                   ),
+                  if (getIt.isRegistered<UserSettings>())
+                    Builder(
+                      builder: (context) {
+                        final manager = getIt.isRegistered<AudioPlaybackManager>()
+                            ? getIt<AudioPlaybackManager>()
+                            : null;
+                        final currentVoice =
+                            manager?.voiceNotifier.value ??
+                            getIt<UserSettings>().audioVoice;
+                        return ListTile(
+                          key: const ValueKey('settings_audio_voice_tile'),
+                          leading: const Icon(Icons.record_voice_over_outlined),
+                          title: const Text('Audio Voice'),
+                          subtitle: Text(
+                            currentVoice?.label ?? 'Not selected',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showVoicePickerSheet(
+                            context,
+                            currentVoice: currentVoice,
+                            manager: manager,
+                            onSelected: (selected) async {
+                              if (manager != null) {
+                                await manager.setVoice(selected);
+                              } else {
+                                await getIt<UserSettings>().setAudioVoice(
+                                  selected,
+                                );
+                              }
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        );
+                      },
+                    ),
                   ValueListenableBuilder<AudioStorageSnapshot>(
                     valueListenable:
                         getIt<AudioDownloadService>().storageNotifier,

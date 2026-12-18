@@ -1,13 +1,16 @@
 import 'dart:io';
 
+import 'audio_timings_table.dart';
 import 'book_id.dart';
 import 'database_helper.dart';
 
 class AudioChapterSizeRecord {
+  final int voiceId;
   final int bookChapter;
   final int sizeBytes;
 
   const AudioChapterSizeRecord({
+    required this.voiceId,
     required this.bookChapter,
     required this.sizeBytes,
   });
@@ -28,20 +31,26 @@ class AudioChapterSizesValidationException implements Exception {
   }
 }
 
-/// Reads, strictly validates, and inserts all Barry Hays chapter sizes into
-/// `audio_chapter_sizes`.
+/// Reads, strictly validates, and inserts all configured voice chapter sizes
+/// into `audio_chapter_sizes`.
 Future<void> createAudioChapterSizesTable(
   DatabaseHelper dbHelper, {
-  String sizesFilePath = 'audio_timings/hays_sizes.tsv',
+  List<AudioVoiceDataset> voices = defaultAudioVoiceDatasets,
 }) async {
-  final records = await parseAndValidateAudioChapterSizes(
-    sizesFilePath: sizesFilePath,
-  );
+  final allRecords = <AudioChapterSizeRecord>[];
+  for (final voice in voices) {
+    final records = await parseAndValidateAudioChapterSizes(
+      voiceId: voice.voiceId,
+      sizesFilePath: voice.sizesFilePath,
+    );
+    allRecords.addAll(records);
+  }
 
   dbHelper.beginTransaction();
   try {
-    for (final record in records) {
+    for (final record in allRecords) {
       dbHelper.insertAudioChapterSize(
+        voiceId: record.voiceId,
         bookChapter: record.bookChapter,
         sizeBytes: record.sizeBytes,
       );
@@ -55,7 +64,8 @@ Future<void> createAudioChapterSizesTable(
 
 /// Parses and validates the headerless chapter sizes TSV file at [sizesFilePath].
 Future<List<AudioChapterSizeRecord>> parseAndValidateAudioChapterSizes({
-  String sizesFilePath = 'audio_timings/hays_sizes.tsv',
+  required int voiceId,
+  required String sizesFilePath,
 }) async {
   final file = File(sizesFilePath);
   if (!await file.exists()) {
@@ -108,6 +118,7 @@ Future<List<AudioChapterSizeRecord>> parseAndValidateAudioChapterSizes({
 
     records.add(
       AudioChapterSizeRecord(
+        voiceId: voiceId,
         bookChapter: bookChapter,
         sizeBytes: sizeBytes,
       ),

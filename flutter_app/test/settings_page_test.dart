@@ -75,7 +75,7 @@ class _FakeAudioDownloadService extends AudioDownloadService {
     if (!storageNotifier.value.isInitialized) {
       storageNotifier.value = const AudioStorageSnapshot(
         isInitialized: true,
-        downloadedBytesByBook: {},
+        downloadedBytesByVoice: {},
       );
     }
   }
@@ -638,15 +638,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('No audio downloaded'), findsOneWidget);
 
-        // Update snapshot with downloaded bytes
+        // Update snapshot with downloaded bytes across both voices
         fakeDownload.storageNotifier.value = const AudioStorageSnapshot(
           isInitialized: true,
-          downloadedBytesByBook: {
-            1: {1: 3400000},
+          downloadedBytesByVoice: {
+            AudioVoice.female: {
+              1: {1: 2000000},
+            },
+            AudioVoice.male: {
+              1: {1: 1400000},
+            },
           },
         );
         await tester.pumpAndSettle();
         expect(find.text('3.4 MB downloaded'), findsOneWidget);
+        expect(find.byKey(const ValueKey('settings_audio_voice_tile')), findsOneWidget);
       },
     );
   });

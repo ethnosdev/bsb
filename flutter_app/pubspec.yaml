@@ -61,6 +61,8 @@ flutter:
     - assets/database/database.db
     - assets/images/logo.png
     - assets/audio/silence.wav
+    - assets/audio/sample_afbella.opus
+    - assets/audio/sample_amliam.opus
 
   # The printed version uses Cambria, but this apparently isn't free to use in an app.
   fonts:

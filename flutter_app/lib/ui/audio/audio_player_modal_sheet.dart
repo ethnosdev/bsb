@@ -4,6 +4,7 @@ import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/audio/audio_download_progress_indicator.dart';
+import 'package:bsb/ui/audio/audio_voice_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Opens the expanded full-featured audio player bottom sheet.
@@ -729,12 +730,42 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
 
                     const SizedBox(height: 16),
 
-                    // Bottom Outlined Action Chips: Repeat, Context
+                    // Bottom Outlined Action Chips: Voice, Repeat, Context
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       alignment: WrapAlignment.center,
                       children: [
+                        // Voice (Female / Male)
+                        ValueListenableBuilder<AudioVoice?>(
+                          valueListenable: manager.voiceNotifier,
+                          builder: (context, voice, _) {
+                            final activeVoice = voice ?? AudioVoice.female;
+                            return OutlinedButton.icon(
+                              key: const ValueKey('audio_voice_chip'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: const Icon(
+                                Icons.record_voice_over_outlined,
+                                size: 16,
+                              ),
+                              onPressed: () => showVoicePickerSheet(
+                                context,
+                                currentVoice: voice,
+                                manager: manager,
+                                onSelected: (selected) =>
+                                    manager.setVoice(selected),
+                              ),
+                              label: Text(activeVoice.label),
+                            );
+                          },
+                        ),
+
                         // Repeat Behavior (Stop after / Repeat / Continue after)
                         ValueListenableBuilder<AudioRepeatBehavior>(
                           valueListenable: manager.repeatBehaviorNotifier,

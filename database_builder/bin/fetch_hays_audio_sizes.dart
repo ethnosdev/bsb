@@ -4,7 +4,7 @@ import 'package:database_builder/database_builder.dart';
 import 'package:path/path.dart' as p;
 
 const String _defaultBaseUrl = 'https://bsb.ethnos.dev/audio/hays/';
-const String _defaultOutputPath = 'audio_timings/hays_sizes.tsv';
+const String _defaultOutputPath = 'audio_timings/hays/sizes.tsv';
 
 const Set<String> _allowedContentTypes = {
   'audio/mpeg',

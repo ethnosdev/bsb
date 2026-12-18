@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:developer' as dev;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_url_resolver.dart';
+import 'package:bsb/infrastructure/audio/ogg_opus_to_caf.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:flutter/foundation.dart';
@@ -11,26 +13,28 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// Consolidated facade for local Barry Hays audio storage, lazy indexing,
-/// HTTP downloads, pre-downloads, and coordinated deletion.
+/// Consolidated facade for local dual-voice Kokoro audio storage, lazy
+/// indexing, HTTP downloads, pure-Dart Ogg Opus → CAF remuxing (Apple),
+/// Ogg Opus validation (Android), pre-downloads, and coordinated deletion.
 class AudioDownloadService {
   static const MethodChannel _storageChannel = MethodChannel(
     'dev.ethnos.bsb/audio_storage',
   );
   static const Set<String> _allowedContentTypes = {
-    'audio/mpeg',
-    'audio/mp3',
+    'audio/opus',
+    'audio/ogg',
+    'application/ogg',
     'application/octet-stream',
   };
   static const int _maxDownloadBytes = 100 * 1024 * 1024;
   static const Duration _connectTimeout = Duration(seconds: 15);
   static const Duration _readTimeout = Duration(seconds: 30);
 
-  static final RegExp _mp3FilenameRegex = RegExp(
-    r'^BSB_(\d{2})_(\w{3})_(\d{3})\.mp3$',
+  static final RegExp _audioFilenameRegex = RegExp(
+    r'^(\d{2})_([A-Z0-9]{3})_(\d{3})\.(opus|caf)$',
   );
   static final RegExp _partFilenameRegex = RegExp(
-    r'^BSB_(\d{2})_(\w{3})_(\d{3})\.mp3\.part$',
+    r'^(\d{2})_([A-Z0-9]{3})_(\d{3})\.(opus|caf)\.part$',
   );
 
   final AudioUrlResolver _urlResolver;
@@ -51,6 +55,8 @@ class AudioDownloadService {
        _isApplePlatform =
            isApplePlatform ?? (Platform.isIOS || Platform.isMacOS);
 
+  String get _localExtension => _isApplePlatform ? 'caf' : 'opus';
+
   final ValueNotifier<AudioStorageSnapshot> storageNotifier =
       ValueNotifier<AudioStorageSnapshot>(AudioStorageSnapshot.initial);
 
@@ -59,16 +65,16 @@ class AudioDownloadService {
   Future<void> Function(AudioDeleteScope scope)? onBeforeDelete;
 
   HttpClient? _httpClient;
-  Future<Directory>? _baseDirFuture;
+  Future<Directory>? _audioParentDirFuture;
   bool _backupExcluded = false;
 
   Future<void>? _indexFuture;
   bool _isInitialized = false;
   bool _isScanning = false;
-  Map<int, Map<int, int>> _bytesByBook = {};
+  Map<AudioVoice, Map<int, Map<int, int>>> _bytesByVoice = {};
   final List<_IndexMutation> _scanMutations = [];
 
-  final Map<(int, int), _InFlightDownload> _inFlight = {};
+  final Map<(AudioVoice, int, int), _InFlightDownload> _inFlight = {};
 
   HttpClient _getOrCreateHttpClient() {
     return _httpClient ??=
@@ -76,15 +82,14 @@ class AudioDownloadService {
         (HttpClient()..connectionTimeout = _connectTimeout));
   }
 
-  Future<Directory> _ensureBaseDir() {
-    final existing = _baseDirFuture;
+  Future<Directory> _ensureAudioParentDir() {
+    final existing = _audioParentDirFuture;
     if (existing != null) return existing;
 
     final future = () async {
       final rootDir = await _rootDirectoryProvider();
       final audioParentDir = Directory(p.join(rootDir.path, 'audio'));
-      final haysDir = Directory(p.join(audioParentDir.path, 'hays'));
-      await haysDir.create(recursive: true);
+      await audioParentDir.create(recursive: true);
 
       if (_isApplePlatform && !_backupExcluded) {
         try {
@@ -102,25 +107,38 @@ class AudioDownloadService {
         _backupExcluded = true;
       }
 
-      return haysDir;
+      return audioParentDir;
     }();
 
-    _baseDirFuture = future.catchError((Object e) {
-      _baseDirFuture = null;
+    _audioParentDirFuture = future.catchError((Object e) {
+      _audioParentDirFuture = null;
       throw e;
     });
-    return _baseDirFuture!;
+    return _audioParentDirFuture!;
   }
 
-  /// Returns `true` if the chapter MP3 exists locally and is non-empty.
-  Future<bool> isDownloaded(int bookId, int chapter) async {
-    return (await getLocalFile(bookId, chapter)) != null;
+  Future<Directory> _ensureVoiceDir(AudioVoice voice) async {
+    final parent = await _ensureAudioParentDir();
+    final voiceDir = Directory(p.join(parent.path, voice.id));
+    await voiceDir.create(recursive: true);
+    return voiceDir;
   }
 
-  /// Returns the local chapter MP3 [File] if present and non-empty, else `null`.
-  Future<File?> getLocalFile(int bookId, int chapter) async {
-    final dir = await _ensureBaseDir();
-    final fileName = _urlResolver.getChapterFileName(bookId, chapter);
+  /// Returns `true` if the chapter audio file for [voice] exists locally and
+  /// is non-empty.
+  Future<bool> isDownloaded(AudioVoice voice, int bookId, int chapter) async {
+    return (await getLocalFile(voice, bookId, chapter)) != null;
+  }
+
+  /// Returns the local chapter [File] (`.caf` on Apple, `.opus` on Android)
+  /// if present and non-empty, else `null`.
+  Future<File?> getLocalFile(AudioVoice voice, int bookId, int chapter) async {
+    final dir = await _ensureVoiceDir(voice);
+    final fileName = _urlResolver.getLocalChapterFileName(
+      bookId,
+      chapter,
+      isApplePlatform: _isApplePlatform,
+    );
     final file = File(p.join(dir.path, fileName));
     if (!await file.exists()) return null;
     final length = await file.length();
@@ -128,8 +146,8 @@ class AudioDownloadService {
     return file;
   }
 
-  /// Lazily scans `<ApplicationSupport>/audio/hays/` once to populate
-  /// [storageNotifier], sweeping orphaned `.part` and 0-byte `.mp3` files.
+  /// Lazily scans `<ApplicationSupport>/audio/{voice.id}/` for all voices once
+  /// to populate [storageNotifier], sweeping orphaned `.part` and 0-byte files.
   Future<void> ensureIndexed() {
     final existing = _indexFuture;
     if (existing != null) return existing;
@@ -146,43 +164,55 @@ class AudioDownloadService {
     _isScanning = true;
     _scanMutations.clear();
     try {
-      final dir = await _ensureBaseDir();
-      final scanned = <int, Map<int, int>>{};
+      final scanned = <AudioVoice, Map<int, Map<int, int>>>{};
+      final expectedExt = _localExtension;
 
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is! File) continue;
-        final name = p.basename(entity.path);
+      for (final voice in AudioVoice.values) {
+        final dir = await _ensureVoiceDir(voice);
+        final booksMap = <int, Map<int, int>>{};
 
-        final partMatch = _partFilenameRegex.firstMatch(name);
-        if (partMatch != null) {
-          final parsed = _parseMatchedChapter(partMatch);
-          if (parsed != null && _inFlight.containsKey(parsed)) {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = p.basename(entity.path);
+
+          final partMatch = _partFilenameRegex.firstMatch(name);
+          if (partMatch != null) {
+            final parsed = _parseMatchedChapter(partMatch);
+            if (parsed != null &&
+                _inFlight.containsKey((voice, parsed.$1, parsed.$2))) {
+              continue;
+            }
+            await _safeDeleteFile(entity);
             continue;
           }
-          await _safeDeleteFile(entity);
-          continue;
-        }
 
-        if (name.endsWith('.part')) {
-          await _safeDeleteFile(entity);
-          continue;
-        }
-
-        final mp3Match = _mp3FilenameRegex.firstMatch(name);
-        if (mp3Match == null) continue;
-
-        final parsed = _parseMatchedChapter(mp3Match);
-        if (parsed == null) continue;
-
-        final length = await entity.length();
-        if (length <= 0) {
-          if (!_inFlight.containsKey(parsed)) {
+          if (name.endsWith('.part')) {
             await _safeDeleteFile(entity);
+            continue;
           }
-          continue;
+
+          final audioMatch = _audioFilenameRegex.firstMatch(name);
+          if (audioMatch == null) continue;
+          if (audioMatch.group(4) != expectedExt) continue;
+
+          final parsed = _parseMatchedChapter(audioMatch);
+          if (parsed == null) continue;
+
+          final length = await entity.length();
+          if (length <= 0) {
+            if (!_inFlight.containsKey((voice, parsed.$1, parsed.$2))) {
+              await _safeDeleteFile(entity);
+            }
+            continue;
+          }
+
+          booksMap.putIfAbsent(parsed.$1, () => <int, int>{})[parsed.$2] =
+              length;
         }
 
-        scanned.putIfAbsent(parsed.$1, () => <int, int>{})[parsed.$2] = length;
+        if (booksMap.isNotEmpty) {
+          scanned[voice] = booksMap;
+        }
       }
 
       // Replay any mutations that occurred while scanning so newer downloads
@@ -190,17 +220,19 @@ class AudioDownloadService {
       for (final mutation in _scanMutations) {
         if (mutation.scope != null) {
           _applyDeleteScope(scanned, mutation.scope!);
-        } else if (mutation.bookId != null &&
+        } else if (mutation.voice != null &&
+            mutation.bookId != null &&
             mutation.chapter != null &&
             mutation.bytes != null) {
-          scanned.putIfAbsent(
-            mutation.bookId!,
-            () => <int, int>{},
-          )[mutation.chapter!] = mutation.bytes!;
+          scanned
+              .putIfAbsent(mutation.voice!, () => <int, Map<int, int>>{})
+              .putIfAbsent(mutation.bookId!, () => <int, int>{})[mutation
+                  .chapter!] =
+              mutation.bytes!;
         }
       }
 
-      _bytesByBook = scanned;
+      _bytesByVoice = scanned;
       _isInitialized = true;
       _emitSnapshot();
     } finally {
@@ -218,8 +250,8 @@ class AudioDownloadService {
     final chapter = int.tryParse(chapterStr);
     if (bookId == null || chapter == null) return null;
 
-    final expectedPrefix = bookIdToAudioPrefix[bookId];
-    if (expectedPrefix != 'BSB_${bookStr}_$abbr') return null;
+    final expectedAbbr = bookIdToAbbreviationMap[bookId];
+    if (expectedAbbr != abbr) return null;
 
     final maxChapters = bookIdToChapterCountMap[bookId] ?? 0;
     if (chapter < 1 || chapter > maxChapters) return null;
@@ -227,9 +259,11 @@ class AudioDownloadService {
     return (bookId, chapter);
   }
 
-  /// Downloads [bookId] [chapter] atomically into `<AppSupport>/audio/hays/`
-  /// if not already present on disk, coalescing concurrent transfers.
+  /// Downloads [voice] [bookId] [chapter] atomically into
+  /// `<AppSupport>/audio/{voice.id}/` if not already present on disk,
+  /// coalescing concurrent transfers for the same `(voice, bookId, chapter)`.
   Future<File> downloadChapter(
+    AudioVoice voice,
     int bookId,
     int chapter, {
     AudioCancelToken? cancelToken,
@@ -249,12 +283,12 @@ class AudioDownloadService {
       await _userSettings.setHasSeenAudioDownloadNotice(true);
     }
 
-    final existingFile = await getLocalFile(bookId, chapter);
+    final existingFile = await getLocalFile(voice, bookId, chapter);
     if (existingFile != null) {
       return existingFile;
     }
 
-    final key = (bookId, chapter);
+    final key = (voice, bookId, chapter);
     if (cancelToken?.isCancelled ?? false) {
       _inFlight[key]?.maybeAbortIfNoInteractiveCallers();
       throw const AudioDownloadException(
@@ -265,9 +299,9 @@ class AudioDownloadService {
 
     var entry = _inFlight[key];
     if (entry == null) {
-      entry = _InFlightDownload(bookId: bookId, chapter: chapter);
+      entry = _InFlightDownload(voice: voice, bookId: bookId, chapter: chapter);
       _inFlight[key] = entry;
-      entry.start(() => _performDownload(bookId, chapter, entry!));
+      entry.start(() => _performDownload(voice, bookId, chapter, entry!));
     }
 
     if (onProgress != null) {
@@ -341,23 +375,29 @@ class AudioDownloadService {
 
   /// Fire-and-forget pre-download for upcoming chapters; catches and logs all
   /// errors without interrupting active playback.
-  Future<void> preDownloadChapter(int bookId, int chapter) async {
+  Future<void> preDownloadChapter(
+    AudioVoice voice,
+    int bookId,
+    int chapter,
+  ) async {
     try {
       await downloadChapter(
+        voice,
         bookId,
         chapter,
         isBackgroundPreDownload: true,
       );
     } catch (e) {
       dev.log(
-        'Pre-download skipped/failed for $bookId:$chapter: $e',
+        'Pre-download skipped/failed for ${voice.id} $bookId:$chapter: $e',
         name: 'bsb.audio',
       );
     }
   }
 
-  /// Sequentially downloads all non-downloaded chapters in [bookId].
+  /// Sequentially downloads all non-downloaded chapters in [bookId] for [voice].
   Future<BookDownloadResult> downloadBook(
+    AudioVoice voice,
     int bookId, {
     required AudioCancelToken cancelToken,
     void Function(BookDownloadProgress)? onProgress,
@@ -381,7 +421,7 @@ class AudioDownloadService {
           errorKind: AudioDownloadErrorKind.cancelled,
         );
       }
-      if (!await isDownloaded(bookId, ch)) {
+      if (!await isDownloaded(voice, bookId, ch)) {
         remaining.add(ch);
       }
     }
@@ -418,6 +458,7 @@ class AudioDownloadService {
       );
 
       final outcome = await _downloadChapterWithSingleRetry(
+        voice,
         bookId,
         chapter,
         cancelToken: cancelToken,
@@ -455,6 +496,7 @@ class AudioDownloadService {
 
   Future<(BookDownloadStatus, AudioDownloadErrorKind)?>
   _downloadChapterWithSingleRetry(
+    AudioVoice voice,
     int bookId,
     int chapter, {
     required AudioCancelToken cancelToken,
@@ -466,6 +508,7 @@ class AudioDownloadService {
       }
       try {
         await downloadChapter(
+          voice,
           bookId,
           chapter,
           cancelToken: cancelToken,
@@ -506,7 +549,7 @@ class AudioDownloadService {
         return (BookDownloadStatus.interrupted, e.kind);
       } catch (e) {
         dev.log(
-          'Unexpected download error for $bookId:$chapter: $e',
+          'Unexpected download error for ${voice.id} $bookId:$chapter: $e',
           name: 'bsb.audio',
         );
         return (
@@ -542,15 +585,22 @@ class AudioDownloadService {
   }
 
   Future<File> _performDownload(
+    AudioVoice voice,
     int bookId,
     int chapter,
     _InFlightDownload entry,
   ) async {
-    final dir = await _ensureBaseDir();
-    final fileName = _urlResolver.getChapterFileName(bookId, chapter);
-    final targetFile = File(p.join(dir.path, fileName));
-    final partFile = File('${targetFile.path}.part');
-    final uri = Uri.parse(_urlResolver.getChapterUrl(bookId, chapter));
+    final dir = await _ensureVoiceDir(voice);
+    final stem = _urlResolver.getChapterStem(bookId, chapter);
+    final opusPartFile = File(p.join(dir.path, '$stem.opus.part'));
+    final cafPartFile = File(p.join(dir.path, '$stem.caf.part'));
+    final localFileName = _urlResolver.getLocalChapterFileName(
+      bookId,
+      chapter,
+      isApplePlatform: _isApplePlatform,
+    );
+    final targetFile = File(p.join(dir.path, localFileName));
+    final uri = Uri.parse(_urlResolver.getChapterUrl(voice, bookId, chapter));
 
     dev.log('Starting download: $uri', name: 'bsb.audio');
     entry.emitProgress(null);
@@ -626,11 +676,11 @@ class AudioDownloadService {
         );
       }
 
-      if (await partFile.exists()) {
-        await _safeDeleteFile(partFile);
+      if (await opusPartFile.exists()) {
+        await _safeDeleteFile(opusPartFile);
       }
 
-      sink = partFile.openWrite();
+      sink = opusPartFile.openWrite();
       var bytesWritten = 0;
       final streamCompleter = Completer<void>();
 
@@ -743,10 +793,34 @@ class AudioDownloadService {
         );
       }
 
-      await partFile.rename(targetFile.path);
-      _recordDownloadedChapter(bookId, chapter, bytesWritten);
+      final int committedBytes;
+      if (_isApplePlatform) {
+        await _runRemuxInIsolate(opusPartFile.path, cafPartFile.path);
+        await _safeDeleteFile(opusPartFile);
+        if (entry.isAborted) {
+          await _safeDeleteFile(cafPartFile);
+          throw const AudioDownloadException(
+            AudioDownloadErrorKind.cancelled,
+            'Download cancelled',
+          );
+        }
+        await cafPartFile.rename(targetFile.path);
+        committedBytes = await targetFile.length();
+      } else {
+        await _runValidateInIsolate(opusPartFile.path);
+        if (entry.isAborted) {
+          throw const AudioDownloadException(
+            AudioDownloadErrorKind.cancelled,
+            'Download cancelled',
+          );
+        }
+        await opusPartFile.rename(targetFile.path);
+        committedBytes = bytesWritten;
+      }
+
+      _recordDownloadedChapter(voice, bookId, chapter, committedBytes);
       dev.log(
-        'Completed download: $fileName ($bytesWritten bytes)',
+        'Completed download: ${voice.id}/$localFileName ($committedBytes bytes)',
         name: 'bsb.audio',
       );
       return targetFile;
@@ -756,18 +830,33 @@ class AudioDownloadService {
           await sink.close();
         } catch (_) {}
       }
-      await _safeDeleteFile(partFile);
+      await _safeDeleteFile(opusPartFile);
+      await _safeDeleteFile(cafPartFile);
       throw _mapDownloadError(e);
     } finally {
       stallTimer?.cancel();
       await subscription?.cancel();
       entry.onAbort = null;
-      _inFlight.remove((bookId, chapter));
+      _inFlight.remove((voice, bookId, chapter));
     }
+  }
+
+  static Future<void> _runRemuxInIsolate(String opusPath, String cafPath) {
+    return Isolate.run(() => remuxOggOpusFileToCaf(opusPath, cafPath));
+  }
+
+  static Future<void> _runValidateInIsolate(String opusPath) {
+    return Isolate.run(() => validateOggOpusFile(opusPath));
   }
 
   AudioDownloadException _mapDownloadError(Object error) {
     if (error is AudioDownloadException) return error;
+    if (error is OggOpusFormatException) {
+      return AudioDownloadException(
+        AudioDownloadErrorKind.corruptResponse,
+        error.message,
+      );
+    }
     if (error is TimeoutException) {
       return AudioDownloadException(
         AudioDownloadErrorKind.timeout,
@@ -811,22 +900,28 @@ class AudioDownloadService {
     return lower.contains('no space left') || lower.contains('enospc');
   }
 
-  /// Deletes a single downloaded chapter (`Cancel -> Stop -> Delete`).
-  Future<void> deleteChapter(int bookId, int chapter) =>
-      _deleteScope(AudioDeleteScope.chapter(bookId, chapter));
+  /// Deletes a single downloaded chapter for [voice] (`Cancel -> Stop -> Delete`).
+  Future<void> deleteChapter(AudioVoice voice, int bookId, int chapter) =>
+      _deleteScope(AudioDeleteScope.chapter(voice, bookId, chapter));
 
-  /// Deletes all downloaded chapters for [bookId] (`Cancel -> Stop -> Delete`).
-  Future<void> deleteBook(int bookId) =>
-      _deleteScope(AudioDeleteScope.book(bookId));
+  /// Deletes all downloaded chapters for [bookId] in [voice]
+  /// (`Cancel -> Stop -> Delete`).
+  Future<void> deleteBook(AudioVoice voice, int bookId) =>
+      _deleteScope(AudioDeleteScope.book(voice, bookId));
 
-  /// Deletes all downloaded chapters across the Bible (`Cancel -> Stop -> Delete`),
-  /// preserving `<ApplicationSupport>/audio/` so backup exclusion remains intact.
+  /// Deletes all downloaded chapters for [voice] (`Cancel -> Stop -> Delete`).
+  Future<void> deleteVoice(AudioVoice voice) =>
+      _deleteScope(AudioDeleteScope.voice(voice));
+
+  /// Deletes all downloaded chapters across all voices
+  /// (`Cancel -> Stop -> Delete`), preserving `<ApplicationSupport>/audio/` so
+  /// backup exclusion remains intact.
   Future<void> deleteAll() => _deleteScope(const AudioDeleteScope.all());
 
   Future<void> _deleteScope(AudioDeleteScope scope) async {
     // Step 1: Force-cancel any matching in-flight downloads and await cleanup.
     final matching = _inFlight.entries
-        .where((e) => scope.matches(e.key.$1, e.key.$2))
+        .where((e) => scope.matches(e.key.$1, e.key.$2, e.key.$3))
         .map((e) => e.value)
         .toList();
     for (final entry in matching) {
@@ -841,48 +936,72 @@ class AudioDownloadService {
     // Step 2: Stop and reset active audio player if needed.
     await onBeforeDelete?.call(scope);
 
-    // Step 3: Remove matching files from audio/hays/ and update index.
-    final dir = await _ensureBaseDir();
-    if (scope.kind == AudioDeleteScopeKind.chapter) {
-      final fileName = _urlResolver.getChapterFileName(
-        scope.bookId!,
-        scope.chapter!,
-      );
-      await _safeDeleteFile(File(p.join(dir.path, fileName)));
-      await _safeDeleteFile(File(p.join(dir.path, '$fileName.part')));
-    } else if (await dir.exists()) {
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is! File) continue;
-        final name = p.basename(entity.path);
-        if (scope.kind == AudioDeleteScopeKind.all) {
-          if (name.endsWith('.mp3') || name.endsWith('.part')) {
+    // Step 3: Remove matching files from audio/{voice.id}/ and update index.
+    final targetVoices = scope.voice != null
+        ? [scope.voice!]
+        : AudioVoice.values;
+
+    for (final voice in targetVoices) {
+      final dir = await _ensureVoiceDir(voice);
+      if (scope.kind == AudioDeleteScopeKind.chapter) {
+        final stem = _urlResolver.getChapterStem(scope.bookId!, scope.chapter!);
+        await _safeDeleteFile(File(p.join(dir.path, '$stem.opus')));
+        await _safeDeleteFile(File(p.join(dir.path, '$stem.caf')));
+        await _safeDeleteFile(File(p.join(dir.path, '$stem.opus.part')));
+        await _safeDeleteFile(File(p.join(dir.path, '$stem.caf.part')));
+      } else if (await dir.exists()) {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = p.basename(entity.path);
+          if (scope.kind == AudioDeleteScopeKind.all ||
+              scope.kind == AudioDeleteScopeKind.voice) {
+            if (name.endsWith('.opus') ||
+                name.endsWith('.caf') ||
+                name.endsWith('.part')) {
+              await _safeDeleteFile(entity);
+            }
+            continue;
+          }
+
+          final match =
+              _audioFilenameRegex.firstMatch(name) ??
+              _partFilenameRegex.firstMatch(name);
+          if (match == null) continue;
+          final parsed = _parseMatchedChapter(match);
+          if (parsed != null && scope.matches(voice, parsed.$1, parsed.$2)) {
             await _safeDeleteFile(entity);
           }
-          continue;
-        }
-
-        final match =
-            _mp3FilenameRegex.firstMatch(name) ??
-            _partFilenameRegex.firstMatch(name);
-        if (match == null) continue;
-        final parsed = _parseMatchedChapter(match);
-        if (parsed != null && scope.matches(parsed.$1, parsed.$2)) {
-          await _safeDeleteFile(entity);
         }
       }
     }
 
     _removeIndexedScope(scope);
-    dev.log('Deleted audio for scope ${scope.kind}', name: 'bsb.audio');
+    dev.log(
+      'Deleted audio for scope ${scope.kind}'
+      '${scope.voice != null ? ' (${scope.voice!.id})' : ''}',
+      name: 'bsb.audio',
+    );
   }
 
-  void _recordDownloadedChapter(int bookId, int chapter, int bytes) {
+  void _recordDownloadedChapter(
+    AudioVoice voice,
+    int bookId,
+    int chapter,
+    int bytes,
+  ) {
     if (_isScanning) {
       _scanMutations.add(
-        _IndexMutation.upsert(bookId: bookId, chapter: chapter, bytes: bytes),
+        _IndexMutation.upsert(
+          voice: voice,
+          bookId: bookId,
+          chapter: chapter,
+          bytes: bytes,
+        ),
       );
     }
-    _bytesByBook.putIfAbsent(bookId, () => <int, int>{})[chapter] = bytes;
+    _bytesByVoice
+        .putIfAbsent(voice, () => <int, Map<int, int>>{})
+        .putIfAbsent(bookId, () => <int, int>{})[chapter] = bytes;
     _emitSnapshot();
   }
 
@@ -890,36 +1009,49 @@ class AudioDownloadService {
     if (_isScanning) {
       _scanMutations.add(_IndexMutation.delete(scope: scope));
     }
-    _applyDeleteScope(_bytesByBook, scope);
+    _applyDeleteScope(_bytesByVoice, scope);
     _emitSnapshot();
   }
 
   void _applyDeleteScope(
-    Map<int, Map<int, int>> target,
+    Map<AudioVoice, Map<int, Map<int, int>>> target,
     AudioDeleteScope scope,
   ) {
     switch (scope.kind) {
       case AudioDeleteScopeKind.chapter:
-        final chapters = target[scope.bookId!];
+        final books = target[scope.voice!];
+        final chapters = books?[scope.bookId!];
         if (chapters != null) {
           chapters.remove(scope.chapter!);
-          if (chapters.isEmpty) target.remove(scope.bookId!);
+          if (chapters.isEmpty) books!.remove(scope.bookId!);
+          if (books!.isEmpty) target.remove(scope.voice!);
         }
       case AudioDeleteScopeKind.book:
-        target.remove(scope.bookId!);
+        final books = target[scope.voice!];
+        if (books != null) {
+          books.remove(scope.bookId!);
+          if (books.isEmpty) target.remove(scope.voice!);
+        }
+      case AudioDeleteScopeKind.voice:
+        target.remove(scope.voice!);
       case AudioDeleteScopeKind.all:
         target.clear();
     }
   }
 
   void _emitSnapshot() {
-    final copy = <int, Map<int, int>>{
-      for (final entry in _bytesByBook.entries)
-        entry.key: Map<int, int>.unmodifiable(entry.value),
+    final copy = <AudioVoice, Map<int, Map<int, int>>>{
+      for (final voiceEntry in _bytesByVoice.entries)
+        voiceEntry.key: Map<int, Map<int, int>>.unmodifiable({
+          for (final bookEntry in voiceEntry.value.entries)
+            bookEntry.key: Map<int, int>.unmodifiable(bookEntry.value),
+        }),
     };
     storageNotifier.value = AudioStorageSnapshot(
       isInitialized: _isInitialized,
-      downloadedBytesByBook: Map<int, Map<int, int>>.unmodifiable(copy),
+      downloadedBytesByVoice: Map<AudioVoice, Map<int, Map<int, int>>>.unmodifiable(
+        copy,
+      ),
     );
   }
 
@@ -940,23 +1072,27 @@ class AudioDownloadService {
 
 class _IndexMutation {
   final AudioDeleteScope? scope;
+  final AudioVoice? voice;
   final int? bookId;
   final int? chapter;
   final int? bytes;
 
   const _IndexMutation.upsert({
+    required this.voice,
     required this.bookId,
     required this.chapter,
     required this.bytes,
   }) : scope = null;
 
   const _IndexMutation.delete({required this.scope})
-    : bookId = null,
+    : voice = null,
+      bookId = null,
       chapter = null,
       bytes = null;
 }
 
 class _InFlightDownload {
+  final AudioVoice voice;
   final int bookId;
   final int chapter;
 
@@ -973,7 +1109,11 @@ class _InFlightDownload {
 
   late final Future<File> doneFuture;
 
-  _InFlightDownload({required this.bookId, required this.chapter});
+  _InFlightDownload({
+    required this.voice,
+    required this.bookId,
+    required this.chapter,
+  });
 
   bool get isAborted => _aborted || _forceCancelled;
 

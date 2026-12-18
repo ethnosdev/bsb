@@ -33,6 +33,7 @@ class AudioPlaybackManager {
   );
   final ValueNotifier<ChapterDownloadProgress?> downloadProgressNotifier =
       ValueNotifier<ChapterDownloadProgress?>(null);
+  final ValueNotifier<AudioVoice?> voiceNotifier;
   final ValueNotifier<double> speedNotifier;
   final ValueNotifier<bool> pauseBetweenVersesEnabledNotifier;
   final ValueNotifier<int> pauseBetweenVersesSecondsNotifier;
@@ -58,10 +59,10 @@ class AudioPlaybackManager {
 
   int? _lastNotifiedBookId;
   int? _lastNotifiedChapter;
-  Future<bool>? _pendingConfirmation;
+  Future<AudioVoice?>? _pendingVoiceSelection;
 
   void Function(int bookId, int chapter)? onChapterChanged;
-  Future<bool> Function()? confirmFirstDownload;
+  Future<AudioVoice?> Function()? selectFirstVoice;
 
   ChapterTimings? get currentTimings => audioHandler.currentTimings;
 
@@ -90,6 +91,9 @@ class AudioPlaybackManager {
            (getIt.isRegistered<AudioDownloadService>()
                ? getIt<AudioDownloadService>()
                : null),
+       voiceNotifier = ValueNotifier<AudioVoice?>(
+         _resolveInitialSettings(userSettings)?.audioVoice,
+       ),
        speedNotifier = ValueNotifier<double>(
          _resolveInitialSettings(userSettings)?.audioSpeed ?? 1.0,
        ),
@@ -109,6 +113,10 @@ class AudioPlaybackManager {
           _resolveInitialSettings(userSettings)?.audioPlayMode,
         ),
       ) {
+    final initialVoice = voiceNotifier.value;
+    if (initialVoice != null) {
+      audioHandler.setVoice(initialVoice);
+    }
     audioHandler.defaultChapterRepeat = _chapterRepeatPreference;
     audioHandler.setPlayContext(AudioPlayContext.chapter);
     audioHandler.setRepeatBehavior(_chapterRepeatPreference);
@@ -227,28 +235,55 @@ class AudioPlaybackManager {
     playbackErrorNotifier.value = formatAudioError(error);
   }
 
-  Future<bool> _ensureFirstDownloadConfirmed(int bookId, int chapter) async {
-    final service = _downloadService;
-    if (service == null) return true;
-    final settings = _effectiveSettings;
-    if (settings != null && settings.hasSeenAudioDownloadNotice) return true;
-    if (await service.isDownloaded(bookId, chapter)) return true;
-    if (_pendingConfirmation != null) return false;
+  Future<bool> _ensureVoiceSelected() async {
+    if (voiceNotifier.value != null) return true;
+    final selector = selectFirstVoice;
+    if (selector == null) return true;
+    if (_pendingVoiceSelection != null) return false;
 
-    final future = () async {
-      final confirmed =
-          await (confirmFirstDownload?.call() ?? Future<bool>.value(true));
-      if (confirmed) {
-        await settings?.setHasSeenAudioDownloadNotice(true);
-      }
-      return confirmed;
-    }();
-
-    _pendingConfirmation = future;
+    final future = selector();
+    _pendingVoiceSelection = future;
     try {
-      return await future;
+      final chosen = await future;
+      if (chosen == null) return false;
+      await setVoice(chosen, reloadIfLoaded: false);
+      return true;
     } finally {
-      _pendingConfirmation = null;
+      _pendingVoiceSelection = null;
+    }
+  }
+
+  /// Persists [voice] and, when [reloadIfLoaded] is true and audio is already
+  /// loaded, reloads the current chapter at the current verse in [voice].
+  Future<void> setVoice(
+    AudioVoice voice, {
+    bool reloadIfLoaded = true,
+  }) async {
+    if (voiceNotifier.value == voice) return;
+
+    final shouldReload =
+        reloadIfLoaded &&
+        audioHandler.hasLoadedSource &&
+        audioHandler.currentBookId != null &&
+        audioHandler.currentChapter != null;
+    final targetVerse = currentVerseNotifier.value;
+    final wasPlaying =
+        audioHandler.player.playing || audioHandler.isInVersePause;
+
+    voiceNotifier.value = voice;
+    audioHandler.setVoice(voice);
+    await _effectiveSettings?.setAudioVoice(voice);
+
+    if (!shouldReload) return;
+    playbackErrorNotifier.value = null;
+    try {
+      await audioHandler.reloadCurrentChapterForVoice(
+        voice,
+        targetVerse: targetVerse,
+        autoPlay: wasPlaying,
+      );
+    } catch (e) {
+      _handlePlaybackError(e);
     }
   }
 
@@ -302,7 +337,7 @@ class AudioPlaybackManager {
         currentChap == chapter;
 
     if (!isSameLoadedChapter) {
-      if (!await _ensureFirstDownloadConfirmed(bookId, chapter)) return;
+      if (!await _ensureVoiceSelected()) return;
     }
 
     _bindActiveTabIfAvailable();
@@ -358,7 +393,7 @@ class AudioPlaybackManager {
         audioHandler.currentBookId == bookId &&
         audioHandler.currentChapter == chapter;
     if (!isSameLoadedChapter) {
-      if (!await _ensureFirstDownloadConfirmed(bookId, chapter)) return;
+      if (!await _ensureVoiceSelected()) return;
     }
 
     _bindActiveTabIfAvailable();
@@ -400,10 +435,7 @@ class AudioPlaybackManager {
     if (!audioHandler.hasLoadedSource &&
         audioHandler.currentBookId != null &&
         audioHandler.currentChapter != null) {
-      if (!await _ensureFirstDownloadConfirmed(
-        audioHandler.currentBookId!,
-        audioHandler.currentChapter!,
-      )) {
+      if (!await _ensureVoiceSelected()) {
         return;
       }
     }
@@ -498,10 +530,7 @@ class AudioPlaybackManager {
             audioHandler.currentBookId == range.bookId &&
             audioHandler.currentChapter == range.chapter;
         if (!isSameLoadedChapter) {
-          if (!await _ensureFirstDownloadConfirmed(
-            range.bookId,
-            range.chapter,
-          )) {
+          if (!await _ensureVoiceSelected()) {
             return;
           }
         }
@@ -574,10 +603,7 @@ class AudioPlaybackManager {
         audioHandler.currentBookId == reference.bookId &&
         audioHandler.currentChapter == reference.chapter;
     if (!isSameLoadedChapter) {
-      if (!await _ensureFirstDownloadConfirmed(
-        reference.bookId,
-        reference.chapter,
-      )) {
+      if (!await _ensureVoiceSelected()) {
         return;
       }
     }
@@ -645,6 +671,7 @@ class AudioPlaybackManager {
     isPlayerVisible.dispose();
     playbackErrorNotifier.dispose();
     downloadProgressNotifier.dispose();
+    voiceNotifier.dispose();
     speedNotifier.dispose();
     pauseBetweenVersesEnabledNotifier.dispose();
     pauseBetweenVersesSecondsNotifier.dispose();

@@ -1,16 +1,16 @@
 # 2.10.0 - [unpublished]
 
-- Use a newer audio recording (Hays).
-- Download audio before playing.
-- Update BSB USFM text and translation tables (`bsb2usfm` v5.24).
-- Support `\add` translator-added words in italics.
-- Clean up punctuation and spacing (including Numbers 24:11 and Jeremiah 22:24).
-- Fix full-text search to index words adjacent to curly quotes and dashes (`unicode61`).
-- Improve full-text search for exact phrases.
-- Improve recent searches list.
-- Support three-letter book abbreviations in `bsb://bible` deep links.
-- Continue long-pressing to just select a single word.
-- Performance improvements for swiping between chapters.
+- New offline audio narration with a choice of Female or Male voices.
+- Hear a quick sample before choosing a voice, and switch voices anytime from the audio player or Settings.
+- Audio downloads are much smaller and saved to your device so you can listen offline, with separate storage controls for each voice in Settings.
+- Updated BSB text to the latest version (v5.24) and cleaned up typos, brackets, punctuation, spacing, and list formatting.
+- Words added by the translators now appear in italics.
+- Better search results, including exact phrases and words next to quotes and dashes.
+- Improved the recent searches list.
+- Long-press a word to select just that single word.
+- Improved links from other apps so they can use standard book abbreviations (like `GEN` or `JHN`).
+- Updated the audio player progress bar.
+- Smoother, faster swiping between chapters.
 
 # 2.9.0 - 2026.11.19
 

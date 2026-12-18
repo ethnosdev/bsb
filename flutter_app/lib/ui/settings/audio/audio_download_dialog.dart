@@ -14,6 +14,7 @@ enum _DialogPhase { downloading, interrupted, insufficientStorage }
 /// chapter while holding the `'audio_download'` screen wake lease.
 class AudioDownloadDialog extends StatefulWidget {
   final AudioDownloadService downloadService;
+  final AudioVoice voice;
   final int bookId;
   final int? chapter;
   final ScreenWakeService? wakeService;
@@ -21,6 +22,7 @@ class AudioDownloadDialog extends StatefulWidget {
   const AudioDownloadDialog({
     super.key,
     required this.downloadService,
+    required this.voice,
     required this.bookId,
     this.chapter,
     this.wakeService,
@@ -29,6 +31,7 @@ class AudioDownloadDialog extends StatefulWidget {
   static Future<void> showBook(
     BuildContext context, {
     required AudioDownloadService downloadService,
+    required AudioVoice voice,
     required int bookId,
     ScreenWakeService? wakeService,
   }) {
@@ -37,6 +40,7 @@ class AudioDownloadDialog extends StatefulWidget {
       barrierDismissible: false,
       builder: (_) => AudioDownloadDialog(
         downloadService: downloadService,
+        voice: voice,
         bookId: bookId,
         wakeService: wakeService,
       ),
@@ -46,6 +50,7 @@ class AudioDownloadDialog extends StatefulWidget {
   static Future<void> showChapter(
     BuildContext context, {
     required AudioDownloadService downloadService,
+    required AudioVoice voice,
     required int bookId,
     required int chapter,
     ScreenWakeService? wakeService,
@@ -55,6 +60,7 @@ class AudioDownloadDialog extends StatefulWidget {
       barrierDismissible: false,
       builder: (_) => AudioDownloadDialog(
         downloadService: downloadService,
+        voice: voice,
         bookId: bookId,
         chapter: chapter,
         wakeService: wakeService,
@@ -122,6 +128,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
     try {
       if (_isSingleChapter) {
         await widget.downloadService.downloadChapter(
+          widget.voice,
           widget.bookId,
           widget.chapter!,
           cancelToken: token,
@@ -138,6 +145,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
         }
       } else {
         final result = await widget.downloadService.downloadBook(
+          widget.voice,
           widget.bookId,
           cancelToken: token,
           onProgress: (p) {

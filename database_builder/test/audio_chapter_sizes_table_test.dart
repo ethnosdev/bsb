@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:database_builder/database_builder.dart';
 import 'package:database_builder/src/audio_chapter_sizes_table.dart';
+import 'package:database_builder/src/audio_timings_table.dart';
 import 'package:database_builder/src/database_helper.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -10,9 +11,9 @@ void main() {
   late Directory tempDir;
   late DatabaseHelper dbHelper;
 
-  List<String> buildValidLines() {
+  List<String> buildValidLines({int startSize = 100000}) {
     final lines = <String>[];
-    var size = 100000;
+    var size = startSize;
     for (final entry in bookIdToChapterCountMap.entries) {
       for (var chapter = 1; chapter <= entry.value; chapter++) {
         lines.add('${entry.key * 1000 + chapter}\t${size++}');
@@ -40,27 +41,53 @@ void main() {
     }
   });
 
-  test('parses valid 1189-row TSV (ignoring trailing blank lines) and inserts into DB', () async {
-    final lines = buildValidLines();
-    final path = writeSizesFile('valid.tsv', '${lines.join('\n')}\n\n');
+  test('parses valid multi-voice 1189-row TSVs and inserts into WITHOUT ROWID DB', () async {
+    final v1Path = writeSizesFile('v1.tsv', '${buildValidLines().join('\n')}\n\n');
+    final v2Path = writeSizesFile(
+      'v2.tsv',
+      buildValidLines(startSize: 200000).join('\n'),
+    );
 
-    await createAudioChapterSizesTable(dbHelper, sizesFilePath: path);
+    await createAudioChapterSizesTable(
+      dbHelper,
+      voices: [
+        AudioVoiceDataset(
+          voiceId: 1,
+          slug: 'afbella',
+          timingsFilePath: '',
+          sizesFilePath: v1Path,
+        ),
+        AudioVoiceDataset(
+          voiceId: 2,
+          slug: 'amliam',
+          timingsFilePath: '',
+          sizesFilePath: v2Path,
+        ),
+      ],
+    );
 
     final rows = dbHelper.database.select(
-      'SELECT ${Schema.acsColBookChapter}, ${Schema.acsColSizeBytes} '
+      'SELECT ${Schema.acsColVoiceId}, ${Schema.acsColBookChapter}, ${Schema.acsColSizeBytes} '
       'FROM ${Schema.audioChapterSizesTable} '
-      'ORDER BY ${Schema.acsColBookChapter};',
+      'ORDER BY ${Schema.acsColVoiceId}, ${Schema.acsColBookChapter};',
     );
-    expect(rows.length, 1189);
+    expect(rows.length, 1189 * 2);
+    expect(rows.first[Schema.acsColVoiceId], 1);
     expect(rows.first[Schema.acsColBookChapter], 1001);
     expect(rows.first[Schema.acsColSizeBytes], 100000);
+    expect(rows.last[Schema.acsColVoiceId], 2);
     expect(rows.last[Schema.acsColBookChapter], 66022);
-    expect(rows.last[Schema.acsColSizeBytes], 101188);
+    expect(rows.last[Schema.acsColSizeBytes], 201188);
   });
 
-  test('validates committed audio_timings/hays_sizes.tsv', () async {
-    final records = await parseAndValidateAudioChapterSizes();
-    expect(records.length, 1189);
+  test('validates both committed Kokoro chapter size TSVs', () async {
+    for (final voice in defaultAudioVoiceDatasets) {
+      final records = await parseAndValidateAudioChapterSizes(
+        voiceId: voice.voiceId,
+        sizesFilePath: voice.sizesFilePath,
+      );
+      expect(records.length, 1189, reason: 'voice=${voice.slug}');
+    }
   });
 
   test('rejects missing chapter', () async {
@@ -68,7 +95,10 @@ void main() {
     final path = writeSizesFile('missing.tsv', lines.join('\n'));
 
     await expectLater(
-      () => parseAndValidateAudioChapterSizes(sizesFilePath: path),
+      () => parseAndValidateAudioChapterSizes(
+        voiceId: 1,
+        sizesFilePath: path,
+      ),
       throwsA(
         isA<AudioChapterSizesValidationException>().having(
           (e) => e.violations.join('\n'),
@@ -85,7 +115,10 @@ void main() {
     final path = writeSizesFile('duplicate.tsv', lines.join('\n'));
 
     await expectLater(
-      () => parseAndValidateAudioChapterSizes(sizesFilePath: path),
+      () => parseAndValidateAudioChapterSizes(
+        voiceId: 1,
+        sizesFilePath: path,
+      ),
       throwsA(
         isA<AudioChapterSizesValidationException>().having(
           (e) => e.violations.join('\n'),
@@ -102,7 +135,10 @@ void main() {
     final path = writeSizesFile('malformed.tsv', lines.join('\n'));
 
     await expectLater(
-      () => parseAndValidateAudioChapterSizes(sizesFilePath: path),
+      () => parseAndValidateAudioChapterSizes(
+        voiceId: 1,
+        sizesFilePath: path,
+      ),
       throwsA(
         isA<AudioChapterSizesValidationException>().having(
           (e) => e.violations.join('\n'),
@@ -120,7 +156,10 @@ void main() {
     final path = writeSizesFile('non_positive.tsv', lines.join('\n'));
 
     await expectLater(
-      () => parseAndValidateAudioChapterSizes(sizesFilePath: path),
+      () => parseAndValidateAudioChapterSizes(
+        voiceId: 1,
+        sizesFilePath: path,
+      ),
       throwsA(
         isA<AudioChapterSizesValidationException>().having(
           (e) => e.violations.join('\n'),

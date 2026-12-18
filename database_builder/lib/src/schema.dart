@@ -181,40 +181,46 @@ class Schema {
   // Audio timings table
   static const String audioTimingsTable = "audio_timings";
 
+  static const String atColVoiceId = 'voice_id';
   static const String atColReference = 'reference';
   static const String atColStartMs = 'start_ms';
   static const String atColEndMs = 'end_ms';
 
   static const String createAudioTimingsTable = '''
   CREATE TABLE IF NOT EXISTS $audioTimingsTable (
-    $atColReference INTEGER PRIMARY KEY,
+    $atColVoiceId INTEGER NOT NULL,
+    $atColReference INTEGER NOT NULL,
     $atColStartMs INTEGER NOT NULL,
-    $atColEndMs INTEGER NOT NULL
-  )
+    $atColEndMs INTEGER NOT NULL,
+    PRIMARY KEY ($atColVoiceId, $atColReference)
+  ) WITHOUT ROWID
   ''';
 
   static const String insertAudioTiming = '''
     INSERT INTO $audioTimingsTable (
-      $atColReference, $atColStartMs, $atColEndMs
-    ) VALUES (?, ?, ?)
+      $atColVoiceId, $atColReference, $atColStartMs, $atColEndMs
+    ) VALUES (?, ?, ?, ?)
   ''';
 
   // Audio chapter sizes table
   static const String audioChapterSizesTable = "audio_chapter_sizes";
 
+  static const String acsColVoiceId = 'voice_id';
   static const String acsColBookChapter = 'book_chapter';
   static const String acsColSizeBytes = 'size_bytes';
 
   static const String createAudioChapterSizesTable = '''
   CREATE TABLE IF NOT EXISTS $audioChapterSizesTable (
-    $acsColBookChapter INTEGER PRIMARY KEY,
-    $acsColSizeBytes INTEGER NOT NULL
-  )
+    $acsColVoiceId INTEGER NOT NULL,
+    $acsColBookChapter INTEGER NOT NULL,
+    $acsColSizeBytes INTEGER NOT NULL,
+    PRIMARY KEY ($acsColVoiceId, $acsColBookChapter)
+  ) WITHOUT ROWID
   ''';
 
   static const String insertAudioChapterSize = '''
     INSERT INTO $audioChapterSizesTable (
-      $acsColBookChapter, $acsColSizeBytes
-    ) VALUES (?, ?)
+      $acsColVoiceId, $acsColBookChapter, $acsColSizeBytes
+    ) VALUES (?, ?, ?)
   ''';
 }

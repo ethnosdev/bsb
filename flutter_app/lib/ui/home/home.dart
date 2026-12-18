@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:bsb/app_state.dart';
+import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/deep_link_handler.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/audio/audio_player_bottom_bar.dart';
 import 'package:bsb/ui/audio/audio_player_modal_sheet.dart';
+import 'package:bsb/ui/audio/audio_voice_picker.dart';
 import 'package:bsb/ui/home/book_chooser.dart';
 import 'package:bsb/ui/home/drawer.dart';
 import 'package:bsb/ui/home/list_book_chooser.dart';
@@ -100,33 +102,12 @@ class _HomePageState extends State<HomePage> {
     manager.isPlayerVisible.addListener(_onPlayerVisibilityChanged);
     manager.playbackErrorNotifier.addListener(_onAudioError);
     manager.onChapterChanged = _onAudioChapterChanged;
-    manager.confirmFirstDownload = _confirmFirstAudioDownload;
+    manager.selectFirstVoice = _selectFirstAudioVoice;
   }
 
-  Future<bool> _confirmFirstAudioDownload() async {
-    if (!mounted) return false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Download Audio'),
-        content: const Text(
-          'Audio chapters are downloaded to your device for offline listening. '
-          'You can manage downloaded audio anytime in Settings -> Audio Downloads.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Download & Play'),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
+  Future<AudioVoice?> _selectFirstAudioVoice() async {
+    if (!mounted) return null;
+    return showFirstPlayVoiceDialog(context, manager: _cachedAudioManager);
   }
 
   AudioPlaybackManager? get _audioManager {
@@ -150,9 +131,8 @@ class _HomePageState extends State<HomePage> {
     if (_cachedAudioManager?.onChapterChanged == _onAudioChapterChanged) {
       _cachedAudioManager?.onChapterChanged = null;
     }
-    if (_cachedAudioManager?.confirmFirstDownload ==
-        _confirmFirstAudioDownload) {
-      _cachedAudioManager?.confirmFirstDownload = null;
+    if (_cachedAudioManager?.selectFirstVoice == _selectFirstAudioVoice) {
+      _cachedAudioManager?.selectFirstVoice = null;
     }
     _deepLinkHandler?.dispose();
     _playlistShareHandler?.dispose();

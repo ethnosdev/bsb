@@ -21,6 +21,7 @@ class AudioPreDownloadScheduler {
 
   void maybeSchedule({
     required int generation,
+    required AudioVoice voice,
     required bool playing,
     required bool hasLoadedSource,
     required bool isLoopSeeking,
@@ -63,6 +64,6 @@ class AudioPreDownloadScheduler {
     if (remainingAdjustedMs > _preDownloadThresholdMs) return;
 
     _triggeredGeneration = generation;
-    unawaited(_downloadService.preDownloadChapter(next.$1, next.$2));
+    unawaited(_downloadService.preDownloadChapter(voice, next.$1, next.$2));
   }
 }

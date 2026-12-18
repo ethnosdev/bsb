@@ -20,7 +20,7 @@ class MemorizeScriptureLauncher {
       queryParameters: {
         'prompt': prompt,
         'text': text,
-        if (version != null) 'version': version,
+        'version': ?version,
       },
     );
   }

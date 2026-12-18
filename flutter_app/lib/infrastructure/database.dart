@@ -18,10 +18,10 @@ import 'package:database_builder/database_builder.dart';
 
 class DatabaseHelper {
   static const _databaseName = "database.db";
-  static const _databaseVersion = 37;
+  static const _databaseVersion = 38;
   late Database _database;
   bool _useBritishSpelling = false;
-  Map<int, int>? _audioChapterSizesCache;
+  final Map<int, Map<int, int>> _audioChapterSizesCache = {};
 
   bool get useBritishSpelling => _useBritishSpelling;
 
@@ -35,7 +35,7 @@ class DatabaseHelper {
   void setDatabaseForTesting(Database db) {
     _database = db;
     _chapterWordsCache.clear();
-    _audioChapterSizesCache = null;
+    _audioChapterSizesCache.clear();
   }
 
   @visibleForTesting
@@ -166,8 +166,12 @@ class DatabaseHelper {
     return (lowerBound, upperBound);
   }
 
-  /// Queries per-verse audio timings for [bookId] and [chapter].
-  Future<ChapterTimings> getChapterTimings(int bookId, int chapter) async {
+  /// Queries per-verse audio timings for [voiceId], [bookId], and [chapter].
+  Future<ChapterTimings> getChapterTimings(
+    int voiceId,
+    int bookId,
+    int chapter,
+  ) async {
     final (lowerBound, upperBound) = _chapterBounds(bookId, chapter);
     final rows = await _database.query(
       Schema.audioTimingsTable,
@@ -176,8 +180,11 @@ class DatabaseHelper {
         Schema.atColStartMs,
         Schema.atColEndMs,
       ],
-      where: '${Schema.atColReference} >= ? AND ${Schema.atColReference} < ?',
-      whereArgs: [lowerBound, upperBound],
+      where:
+          '${Schema.atColVoiceId} = ? AND '
+          '${Schema.atColReference} >= ? AND '
+          '${Schema.atColReference} < ?',
+      whereArgs: [voiceId, lowerBound, upperBound],
       orderBy: '${Schema.atColReference} ASC',
     );
     if (rows.isEmpty) {
@@ -798,20 +805,22 @@ class DatabaseHelper {
   }
 
   /// Returns a memoized map of `book_chapter` (`bookId * 1000 + chapter`) to
-  /// MP3 byte sizes from `audio_chapter_sizes`.
-  Future<Map<int, int>> getAudioChapterSizes() async {
-    final cached = _audioChapterSizesCache;
+  /// Opus byte sizes from `audio_chapter_sizes` for [voiceId].
+  Future<Map<int, int>> getAudioChapterSizes(int voiceId) async {
+    final cached = _audioChapterSizesCache[voiceId];
     if (cached != null) return cached;
 
     final rows = await _database.query(
       Schema.audioChapterSizesTable,
       columns: [Schema.acsColBookChapter, Schema.acsColSizeBytes],
+      where: '${Schema.acsColVoiceId} = ?',
+      whereArgs: [voiceId],
     );
     final map = <int, int>{
       for (final row in rows)
         row[Schema.acsColBookChapter] as int: row[Schema.acsColSizeBytes] as int,
     };
-    _audioChapterSizesCache = map;
+    _audioChapterSizesCache[voiceId] = map;
     return map;
   }
 }

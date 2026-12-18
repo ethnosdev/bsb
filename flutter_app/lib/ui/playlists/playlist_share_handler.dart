@@ -108,8 +108,6 @@ class PlaylistShareHandler {
         dialogTitle: 'Export Playlist',
         fileName: fileName,
         bytes: utf8.encode(jsonContent),
-        type: FileType.custom,
-        allowedExtensions: ['bsbplaylist', 'json'],
       );
 
       if (savedUri != null && context.mounted) {

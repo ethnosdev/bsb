@@ -17,7 +17,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:rxdart/rxdart.dart';
 
 typedef ChapterTimingsLoader =
-    Future<ChapterTimings> Function(int bookId, int chapter);
+    Future<ChapterTimings> Function(int voiceId, int bookId, int chapter);
 
 class _VersePauseTarget {
   final int bookId;
@@ -49,6 +49,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   final Stream<void>? becomingNoisyEvents;
   Uri? _cachedArtUri;
 
+  AudioVoice _voice;
   int? _currentBookId;
   int? _currentChapter;
   ChapterTimings? _currentTimings;
@@ -104,6 +105,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
   StreamSubscription<void>? _becomingNoisySubscription;
 
+  AudioVoice get voice => _voice;
   int? get currentBookId => _currentBookId;
   int? get currentChapter => _currentChapter;
   ChapterTimings? get currentTimings => _currentTimings;
@@ -126,14 +128,21 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
           ? getIt<AudioDownloadService>()
           : (_ownedDownloadService ??= AudioDownloadService()));
 
+  String get _artistLabel => 'Berean Standard Bible (${_voice.label})';
+
+  void setVoice(AudioVoice voice) {
+    _voice = voice;
+  }
+
   bool isScopeActive(AudioDeleteScope scope) {
     if (_currentBookId != null &&
         _currentChapter != null &&
-        scope.matches(_currentBookId!, _currentChapter!)) {
+        scope.matches(_voice, _currentBookId!, _currentChapter!)) {
       return true;
     }
     final pending = _pendingPauseTarget;
-    if (pending != null && scope.matches(pending.bookId, pending.chapter)) {
+    if (pending != null &&
+        scope.matches(_voice, pending.bookId, pending.chapter)) {
       return true;
     }
     return false;
@@ -184,9 +193,11 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     this.artworkUriLoader,
     this.interruptionEvents,
     this.becomingNoisyEvents,
+    AudioVoice initialVoice = AudioVoice.female,
   }) : _player = player ?? AudioPlayer(),
        _urlResolver = urlResolver ?? const AudioUrlResolver(),
-       _downloadServiceOverride = downloadService {
+       _downloadServiceOverride = downloadService,
+       _voice = initialVoice {
     _preDownloadScheduler = AudioPreDownloadScheduler(
       _downloadService,
       urlResolver: _urlResolver,
@@ -562,10 +573,14 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<ChapterTimings> _loadTimings(int bookId, int chapter) async {
     try {
       if (timingsLoader != null) {
-        return await timingsLoader!(bookId, chapter);
+        return await timingsLoader!(_voice.dbId, bookId, chapter);
       }
       if (getIt.isRegistered<DatabaseHelper>()) {
-        return await getIt<DatabaseHelper>().getChapterTimings(bookId, chapter);
+        return await getIt<DatabaseHelper>().getChapterTimings(
+          _voice.dbId,
+          bookId,
+          chapter,
+        );
       }
     } catch (_) {
       // Gracefully degrade if timings aren't available (e.g. in minimal tests).
@@ -578,6 +593,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
 
     _preDownloadScheduler.maybeSchedule(
       generation: _loadGeneration,
+      voice: _voice,
       playing: _player.playing,
       hasLoadedSource: _hasLoadedSource,
       isLoopSeeking: _isLoopSeeking,
@@ -1292,7 +1308,8 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     final initialPosition = (targetVerse != null && targetVerse > 1)
         ? (timings.timingFor(targetVerse)?.start ?? Duration.zero)
         : Duration.zero;
-    if (!wasPlaying && !(await _downloadService.isDownloaded(bookId, chapter))) {
+    if (!wasPlaying &&
+        !(await _downloadService.isDownloaded(_voice, bookId, chapter))) {
       if (entryGeneration != _loadGeneration || _isDisposed) return;
       await _player.stop();
       if (entryGeneration != _loadGeneration || _isDisposed) return;
@@ -1313,14 +1330,14 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       final artUri = await _resolveArtworkUri();
       if (entryGeneration != _loadGeneration || _isDisposed) return;
-      final url = _urlResolver.getChapterUrl(bookId, chapter);
+      final url = _urlResolver.getChapterUrl(_voice, bookId, chapter);
       final chapterTitle = _urlResolver.getChapterTitle(bookId, chapter);
       mediaItem.add(
         MediaItem(
           id: url,
           album: 'Berean Standard Bible',
           title: _formatMediaTitle(chapterTitle, verse: initialVerse),
-          artist: 'Berean Standard Bible',
+          artist: _artistLabel,
           artUri: artUri,
           extras: {
             'bookId': bookId,
@@ -1339,6 +1356,38 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
       seekPositionHint: initialPosition,
       preloadedTimings: timings,
       autoPlay: wasPlaying,
+    );
+  }
+
+  /// Reloads the currently loaded chapter in [voice], seeking to [targetVerse]
+  /// (or the chapter start when `null`) and preserving [autoPlay].
+  Future<void> reloadCurrentChapterForVoice(
+    AudioVoice voice, {
+    int? targetVerse,
+    required bool autoPlay,
+  }) async {
+    _voice = voice;
+    final bookId = _currentBookId;
+    final chapter = _currentChapter;
+    if (bookId == null || chapter == null) return;
+
+    final entryGeneration = ++_loadGeneration;
+    await _cancelVersePause(resumePlayer: false);
+    if (entryGeneration != _loadGeneration || _isDisposed) return;
+
+    final timings = await _loadTimings(bookId, chapter);
+    if (entryGeneration != _loadGeneration || _isDisposed) return;
+
+    final seekPos = targetVerse != null
+        ? (timings.timingFor(targetVerse)?.start ?? Duration.zero)
+        : Duration.zero;
+    await _prepareChapterInPlayer(
+      bookId,
+      chapter,
+      targetVerse: targetVerse,
+      seekPositionHint: seekPos,
+      preloadedTimings: timings,
+      autoPlay: autoPlay,
     );
   }
 
@@ -1395,7 +1444,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
       _notifyModeChanged();
     }
 
-    final url = _urlResolver.getChapterUrl(bookId, chapter);
+    final url = _urlResolver.getChapterUrl(_voice, bookId, chapter);
     final chapterTitle = _urlResolver.getChapterTitle(bookId, chapter);
 
     final item = MediaItem(
@@ -1406,7 +1455,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
         verse: initialVerse,
         pauseRemainingSeconds: pauseRemainingSeconds,
       ),
-      artist: 'Berean Standard Bible',
+      artist: _artistLabel,
       artUri: artUri,
       extras: {
         'bookId': bookId,
@@ -1417,7 +1466,11 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     mediaItem.add(item);
 
     try {
-      File? localFile = await _downloadService.getLocalFile(bookId, chapter);
+      File? localFile = await _downloadService.getLocalFile(
+        _voice,
+        bookId,
+        chapter,
+      );
       if (generation != _loadGeneration || _isDisposed) return;
 
       if (localFile == null) {
@@ -1440,6 +1493,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
         }
 
         localFile = await _downloadService.downloadChapter(
+          _voice,
           bookId,
           chapter,
           cancelToken: token,
@@ -1465,10 +1519,6 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
           options: const ProgressiveAudioSourceOptions(
             darwinAssetOptions: DarwinAssetOptions(
               preferPreciseDurationAndTiming: true,
-            ),
-            androidExtractorOptions: AndroidExtractorOptions(
-              constantBitrateSeekingEnabled: false,
-              mp3Flags: AndroidExtractorOptions.flagMp3EnableIndexSeeking,
             ),
           ),
         ),
