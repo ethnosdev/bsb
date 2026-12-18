@@ -83,13 +83,24 @@ class _ChapterTextState extends State<ChapterText>
   int? _verseAtZoomStart;
   double? _lastRenderedTextSize;
 
+  static const int _keepAlivePageDistance = 1;
+
   final GlobalKey _contentColumnKey = GlobalKey();
-  bool _doesContentOverflow = false;
-  bool _isVerseScrubberVisible = false;
+  final _scrubberStateNotifier =
+      ValueNotifier<({bool canScroll, bool isVisible})>((
+        canScroll: false,
+        isVisible: false,
+      ));
   bool _isScrubbing = false;
   Timer? _verseScrubberTimer;
   Timer? _sectionScrollTimer;
   Timer? _verseScrollTimer;
+
+  List<Highlight>? _cachedRawHighlights;
+  Brightness? _cachedHighlightBrightness;
+  int? _cachedHighlightAudioVerse;
+  Color? _cachedHighlightPrimaryColor;
+  List<HighlightRange> _cachedHighlightRanges = const [];
 
   AudioPlaybackManager? _audioManager;
   StreamSubscription<MediaItem?>? _audioMediaSub;
@@ -112,8 +123,29 @@ class _ChapterTextState extends State<ChapterText>
   Timer? _continuedLongPressTimer;
   bool _isWordSelectionMode = false;
 
+  bool get _doesContentOverflow => _scrubberStateNotifier.value.canScroll;
+  bool get _isVerseScrubberVisible => _scrubberStateNotifier.value.isVisible;
+
+  void _updateScrubberState({bool? canScroll, bool? isVisible}) {
+    final current = _scrubberStateNotifier.value;
+    final next = (
+      canScroll: canScroll ?? current.canScroll,
+      isVisible: isVisible ?? current.isVisible,
+    );
+    if (next != current) {
+      _scrubberStateNotifier.value = next;
+    }
+  }
+
   @override
-  bool get wantKeepAlive => true;
+  bool get wantKeepAlive {
+    final activeListenable = widget.activePageIndexListenable;
+    final pageIndex = widget.pageIndex;
+    if (activeListenable == null || pageIndex == null) {
+      return true;
+    }
+    return (pageIndex - activeListenable.value).abs() <= _keepAlivePageDistance;
+  }
 
   String get _chapterTitle {
     final book =
@@ -153,12 +185,7 @@ class _ChapterTextState extends State<ChapterText>
   void _checkContentOverflow(List<int> sortedVerses) {
     if (!mounted) return;
     if (sortedVerses.length < 4) {
-      if (_doesContentOverflow) {
-        setState(() {
-          _doesContentOverflow = false;
-          _isVerseScrubberVisible = false;
-        });
-      }
+      _updateScrubberState(canScroll: false, isVisible: false);
       return;
     }
 
@@ -174,29 +201,21 @@ class _ChapterTextState extends State<ChapterText>
         : MediaQuery.sizeOf(context).height;
 
     final overflows = contentHeight > viewportHeight;
-    final overflowChanged = overflows != _doesContentOverflow;
-
-    if (overflowChanged) {
-      _doesContentOverflow = overflows;
-      if (!overflows && _isVerseScrubberVisible) {
-        _isVerseScrubberVisible = false;
-      }
-    }
+    _updateScrubberState(
+      canScroll: overflows,
+      isVisible: overflows ? null : false,
+    );
 
     if (overflows && !_hasInitiallyShownScrubber && _isVerseSidebarEnabled) {
       _hasInitiallyShownScrubber = true;
       if (_isActive) {
         _showVerseScrubberWithTimeout();
-        return;
       }
-    }
-
-    if (overflowChanged) {
-      setState(() {});
     }
   }
 
   void _handleActivePageChange() {
+    updateKeepAlive();
     if (!_isVerseSidebarEnabled) return;
     if (_isActive && _doesContentOverflow) {
       _showVerseScrubberWithTimeout();
@@ -217,27 +236,17 @@ class _ChapterTextState extends State<ChapterText>
   }) {
     if (!_isVerseSidebarEnabled || !_doesContentOverflow) return;
     _verseScrubberTimer?.cancel();
-    if (!_isVerseScrubberVisible) {
-      setState(() {
-        _isVerseScrubberVisible = true;
-      });
-    }
+    _updateScrubberState(isVisible: true);
     _verseScrubberTimer = Timer(duration, () {
       if (mounted && !_isScrubbing) {
-        setState(() {
-          _isVerseScrubberVisible = false;
-        });
+        _updateScrubberState(isVisible: false);
       }
     });
   }
 
   void _hideVerseScrubber() {
     _verseScrubberTimer?.cancel();
-    if (_isVerseScrubberVisible) {
-      setState(() {
-        _isVerseScrubberVisible = false;
-      });
-    }
+    _updateScrubberState(isVisible: false);
   }
 
   void _scrollFromScrubber(int verse) {
@@ -304,6 +313,9 @@ class _ChapterTextState extends State<ChapterText>
         _handleActivePageChange,
       );
       widget.activePageIndexListenable?.addListener(_handleActivePageChange);
+      updateKeepAlive();
+    } else if (widget.pageIndex != oldWidget.pageIndex) {
+      updateKeepAlive();
     }
     if (widget.showScrubberNotifier != oldWidget.showScrubberNotifier) {
       oldWidget.showScrubberNotifier?.removeListener(
@@ -318,8 +330,9 @@ class _ChapterTextState extends State<ChapterText>
     if (widget.bookId != oldWidget.bookId ||
         widget.chapter != oldWidget.chapter) {
       _hasInitiallyShownScrubber = false;
-      _doesContentOverflow = false;
-      _isVerseScrubberVisible = false;
+      _updateScrubberState(canScroll: false, isVisible: false);
+      _cachedRawHighlights = null;
+      _cachedHighlightRanges = const [];
       _verseAtZoomStart = null;
       _lastRenderedTextSize = null;
       _lastRenderedAudioVerse = null;
@@ -370,6 +383,7 @@ class _ChapterTextState extends State<ChapterText>
     _selectionController.removeListener(_handleSelectionChange);
     _selectionController.dispose();
     _scrollController.dispose();
+    _scrubberStateNotifier.dispose();
     manager.dispose();
     super.dispose();
   }
@@ -1233,6 +1247,51 @@ class _ChapterTextState extends State<ChapterText>
     );
   }
 
+  List<HighlightRange> _resolveHighlightRanges({
+    required List<Highlight> rawHighlights,
+    required Brightness brightness,
+    required int? activeAudioVerse,
+    required Color primaryColor,
+  }) {
+    final normalizedAudioVerse =
+        (activeAudioVerse != null && activeAudioVerse > 0)
+        ? activeAudioVerse
+        : null;
+    if (identical(rawHighlights, _cachedRawHighlights) &&
+        brightness == _cachedHighlightBrightness &&
+        normalizedAudioVerse == _cachedHighlightAudioVerse &&
+        primaryColor == _cachedHighlightPrimaryColor) {
+      return _cachedHighlightRanges;
+    }
+    _cachedRawHighlights = rawHighlights;
+    _cachedHighlightBrightness = brightness;
+    _cachedHighlightAudioVerse = normalizedAudioVerse;
+    _cachedHighlightPrimaryColor = primaryColor;
+    if (normalizedAudioVerse == null && rawHighlights.isEmpty) {
+      _cachedHighlightRanges = const [];
+      return _cachedHighlightRanges;
+    }
+    _cachedHighlightRanges = <HighlightRange>[
+      if (normalizedAudioVerse != null)
+        HighlightRange(
+          startId:
+              (widget.bookId * 1000000 +
+                  widget.chapter * 1000 +
+                  normalizedAudioVerse) *
+              1000,
+          endId:
+              (widget.bookId * 1000000 +
+                  widget.chapter * 1000 +
+                  normalizedAudioVerse) *
+              1000 +
+              999,
+          color: primaryColor.withValues(alpha: 0.12),
+        ),
+      ...rawHighlights.map((h) => h.toHighlightRange(brightness)),
+    ];
+    return _cachedHighlightRanges;
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1265,9 +1324,13 @@ class _ChapterTextState extends State<ChapterText>
         return ValueListenableBuilder<bool>(
           valueListenable: wordsOfJesusInRedListenable,
           builder: (context, wordsOfJesusInRed, child) {
-            return ValueListenableBuilder<List<UsfmLine>>(
-              valueListenable: manager.textParagraphNotifier,
-              builder: (context, verseLines, child) {
+            return ValueListenableBuilder<ChapterContent>(
+              valueListenable: manager.contentNotifier,
+              builder: (context, content, child) {
+                final verseLines = content.lines;
+                final rawHighlights = content.highlights;
+                final noteMarkers = content.noteMarkers;
+
                 if (verseLines.isNotEmpty &&
                     widget.targetSection != null &&
                     _lastScrolledSection != widget.targetSection) {
@@ -1290,204 +1353,158 @@ class _ChapterTextState extends State<ChapterText>
                   _scheduleOverflowCheck(sortedVerses);
                 }
 
-                return ValueListenableBuilder<List<Highlight>>(
-                  valueListenable: manager.highlightsNotifier,
-                  builder: (context, rawHighlights, child) {
-                    final activeAudioVerse = _activeAudioVerse();
-                    if (verseLines.isNotEmpty &&
-                        _isActive &&
-                        widget.targetVerse == null &&
-                        activeAudioVerse != null &&
-                        activeAudioVerse > 0 &&
-                        !_isAutoScrollPaused &&
-                        _lastAutoScrolledVerse != activeAudioVerse) {
-                      _scheduleAudioAutoScroll(activeAudioVerse);
-                    }
+                final activeAudioVerse = _activeAudioVerse();
+                if (verseLines.isNotEmpty &&
+                    _isActive &&
+                    widget.targetVerse == null &&
+                    activeAudioVerse != null &&
+                    activeAudioVerse > 0 &&
+                    !_isAutoScrollPaused &&
+                    _lastAutoScrolledVerse != activeAudioVerse) {
+                  _scheduleAudioAutoScroll(activeAudioVerse);
+                }
 
-                    final highlights = <HighlightRange>[
-                      if (activeAudioVerse != null && activeAudioVerse > 0)
-                        HighlightRange(
-                          startId:
-                              (widget.bookId * 1000000 +
-                                  widget.chapter * 1000 +
-                                  activeAudioVerse) *
-                              1000,
-                          endId:
-                              (widget.bookId * 1000000 +
-                                  widget.chapter * 1000 +
-                                  activeAudioVerse) *
-                              1000 +
-                              999,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.primary.withValues(alpha: 0.12),
-                        ),
-                      ...rawHighlights.map((h) => h.toHighlightRange(brightness)),
-                    ];
-                    return ValueListenableBuilder<List<NoteMarker>>(
-                      valueListenable: manager.noteMarkersNotifier,
-                      builder: (context, noteMarkers, child) {
-                        return ClipRect(
-                          child: Stack(
-                            children: [
-                              NotificationListener<ScrollNotification>(
-                                onNotification: (notification) {
-                                  if (notification is ScrollStartNotification &&
-                                      notification.dragDetails != null) {
-                                    _isUserDragging = true;
-                                    _pauseAutoScrollForManualInteraction();
-                                    if (_isVerseScrubberVisible &&
-                                        !_isScrubbing) {
-                                      _hideVerseScrubber();
-                                    }
-                                  } else if (notification
-                                          is ScrollUpdateNotification &&
-                                      notification.dragDetails != null) {
-                                    _lastManualScrollTime = DateTime.now();
-                                  } else if (notification
-                                      is ScrollEndNotification) {
-                                    if (_isUserDragging ||
-                                        _isAutoScrollPaused) {
-                                      _isUserDragging = false;
-                                      _lastManualScrollTime = DateTime.now();
-                                      _syncAutoScrollPauseAfterManualScroll();
-                                    }
-                                  }
-                                  return false;
-                                },
-                                child: SingleChildScrollView(
-                                  controller: _scrollController,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: _handleReaderTap,
-                                    child: SizedBox(
-                                      width: double.infinity,
-                                      child: Padding(
-                                        padding: EdgeInsets.only(
-                                          left: 16.0,
-                                          top: _topPadding,
-                                          right: 16.0,
-                                          bottom: screenHeight * 0.8,
+                final highlights = _resolveHighlightRanges(
+                  rawHighlights: rawHighlights,
+                  brightness: brightness,
+                  activeAudioVerse: activeAudioVerse,
+                  primaryColor: Theme.of(context).colorScheme.primary,
+                );
+
+                return ClipRect(
+                  child: Stack(
+                    children: [
+                      NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification is ScrollStartNotification &&
+                              notification.dragDetails != null) {
+                            _isUserDragging = true;
+                            _pauseAutoScrollForManualInteraction();
+                            if (_isVerseScrubberVisible && !_isScrubbing) {
+                              _hideVerseScrubber();
+                            }
+                          } else if (notification is ScrollUpdateNotification &&
+                              notification.dragDetails != null) {
+                            _lastManualScrollTime = DateTime.now();
+                          } else if (notification is ScrollEndNotification) {
+                            if (_isUserDragging || _isAutoScrollPaused) {
+                              _isUserDragging = false;
+                              _lastManualScrollTime = DateTime.now();
+                              _syncAutoScrollPauseAfterManualScroll();
+                            }
+                          }
+                          return false;
+                        },
+                        child: SingleChildScrollView(
+                          controller: _scrollController,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _handleReaderTap,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  left: 16.0,
+                                  top: _topPadding,
+                                  right: 16.0,
+                                  bottom: screenHeight * 0.8,
+                                ),
+                                child: Column(
+                                  key: _contentColumnKey,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 24.0,
+                                      ),
+                                      child: Text(
+                                        _chapterTitle,
+                                        key: ValueKey(
+                                          'chapter_header_${widget.bookId}_${widget.chapter}',
                                         ),
-                                        child: Column(
-                                          key: _contentColumnKey,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 24.0,
-                                              ),
-                                              child: Text(
-                                                _chapterTitle,
-                                                key: ValueKey(
-                                                  'chapter_header_${widget.bookId}_${widget.chapter}',
-                                                ),
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .headlineMedium
-                                                    ?.copyWith(
-                                                      fontSize:
-                                                          currentTextSize * 1.5,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                    ),
-                                                textAlign: TextAlign.center,
-                                              ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineMedium
+                                            ?.copyWith(
+                                              fontSize: currentTextSize * 1.5,
+                                              fontWeight: FontWeight.bold,
                                             ),
-                                            Listener(
-                                              behavior:
-                                                  HitTestBehavior.translucent,
-                                              onPointerDown:
-                                                  _handlePointerDown,
-                                              onPointerMove:
-                                                  _handlePointerMove,
-                                              onPointerUp:
-                                                  _handlePointerUpOrCancel,
-                                              onPointerCancel:
-                                                  _handlePointerUpOrCancel,
-                                              child: UsfmWidget(
-                                                verseLines: verseLines,
-                                                selectionController:
-                                                    _selectionController,
-                                                autoScrollEdgeInsets:
-                                                    EdgeInsets.only(
-                                                      top: _topPadding,
-                                                      bottom: 80.0,
-                                                    ),
-                                                highlights: highlights,
-                                                noteMarkers: noteMarkers,
-                                                onFootnoteTapped:
-                                                    _onFootnoteTapped,
-                                                onNoteTapped: _onNoteTapped,
-                                                onAmbiguousTapped:
-                                                    _onAmbiguousTapped,
-                                                onTapWhitespace:
-                                                    _handleReaderTap,
-                                                onWordTapped: (id) {
-                                                  log("Tapped word $id");
-                                                  _handleReaderTap();
-                                                },
-                                                onSelectionRequested:
-                                                    (wordId) =>
-                                                        _handleSelectionRequested(
-                                                          wordId,
-                                                          verseLines,
-                                                        ),
-                                                styleBuilder: (format) =>
-                                                    buildScriptureParagraphStyle(
-                                                      context,
-                                                      format: format,
-                                                      baseStyle:
-                                                          Theme.of(context)
-                                                              .textTheme
-                                                              .bodyMedium!
-                                                              .copyWith(
-                                                                fontSize:
-                                                                    currentTextSize,
-                                                              ),
-                                                      wordsOfJesusInRed:
-                                                          wordsOfJesusInRed,
-                                                    ),
-                                              ),
-                                            ),
-                                            _buildReadingPlanButton(),
-                                          ],
-                                        ),
+                                        textAlign: TextAlign.center,
                                       ),
                                     ),
-                                  ),
+                                    Listener(
+                                      behavior: HitTestBehavior.translucent,
+                                      onPointerDown: _handlePointerDown,
+                                      onPointerMove: _handlePointerMove,
+                                      onPointerUp: _handlePointerUpOrCancel,
+                                      onPointerCancel: _handlePointerUpOrCancel,
+                                      child: UsfmWidget(
+                                        verseLines: verseLines,
+                                        selectionController:
+                                            _selectionController,
+                                        autoScrollEdgeInsets: EdgeInsets.only(
+                                          top: _topPadding,
+                                          bottom: 80.0,
+                                        ),
+                                        highlights: highlights,
+                                        noteMarkers: noteMarkers,
+                                        onFootnoteTapped: _onFootnoteTapped,
+                                        onNoteTapped: _onNoteTapped,
+                                        onAmbiguousTapped: _onAmbiguousTapped,
+                                        onTapWhitespace: _handleReaderTap,
+                                        onWordTapped: (id) {
+                                          log("Tapped word $id");
+                                          _handleReaderTap();
+                                        },
+                                        onSelectionRequested: (wordId) =>
+                                            _handleSelectionRequested(
+                                              wordId,
+                                              verseLines,
+                                            ),
+                                        styleBuilder: (format) =>
+                                            buildScriptureParagraphStyle(
+                                              context,
+                                              format: format,
+                                              baseStyle: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyMedium!
+                                                  .copyWith(
+                                                    fontSize: currentTextSize,
+                                                  ),
+                                              wordsOfJesusInRed:
+                                                  wordsOfJesusInRed,
+                                            ),
+                                      ),
+                                    ),
+                                    _buildReadingPlanButton(),
+                                  ],
                                 ),
                               ),
-                              _buildVerseScrubberOverlay(sortedVerses),
-                              if (_isActive &&
-                                  _isAutoScrollPaused &&
-                                  _isCurrentVerseOffScreen &&
-                                  activeAudioVerse != null &&
-                                  activeAudioVerse > 0)
-                                Positioned(
-                                  bottom: 16.0,
-                                  left: 0,
-                                  right: 0,
-                                  child: Center(
-                                    child: ActionChip(
-                                      avatar: const Icon(
-                                        Icons.my_location,
-                                        size: 16,
-                                      ),
-                                      label: Text(
-                                        'Jump to verse $activeAudioVerse',
-                                      ),
-                                      onPressed: _jumpToCurrentAudioVerse,
-                                    ),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
-                        );
-                      },
-                    );
-                  },
+                        ),
+                      ),
+                      _buildVerseScrubberOverlay(sortedVerses),
+                      if (_isActive &&
+                          _isAutoScrollPaused &&
+                          _isCurrentVerseOffScreen &&
+                          activeAudioVerse != null &&
+                          activeAudioVerse > 0)
+                        Positioned(
+                          bottom: 16.0,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: ActionChip(
+                              avatar: const Icon(Icons.my_location, size: 16),
+                              label: Text('Jump to verse $activeAudioVerse'),
+                              onPressed: _jumpToCurrentAudioVerse,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 );
               },
             );
@@ -1520,62 +1537,67 @@ class _ChapterTextState extends State<ChapterText>
   }
 
   Widget _buildVerseScrubberWidget(List<int> sortedVerses) {
-    if (widget.activePageIndexListenable != null && widget.pageIndex != null) {
-      return ValueListenableBuilder<int>(
-        valueListenable: widget.activePageIndexListenable!,
-        builder: (context, activeIndex, _) {
-          final isCurrentActivePage = activeIndex == widget.pageIndex;
-          return VerseScrubber(
-            verses: sortedVerses,
-            isActive: isCurrentActivePage,
-            isVisible: _isVerseScrubberVisible,
-            canScroll: _doesContentOverflow,
-            isDistractionFree: widget.isDistractionFree,
-            onVerseSelected: (verse) {
-              _scrollFromScrubber(verse);
-              _hideVerseScrubber();
-            },
-            onDismiss: () {
-              _hideVerseScrubber();
-            },
-            onInteractionStart: () {
-              _isScrubbing = true;
-              _verseScrubberTimer?.cancel();
-            },
-            onInteractionEnd: () {
-              _isScrubbing = false;
-              if (_isVerseScrubberVisible) {
-                _showVerseScrubberWithTimeout();
-              }
+    return ValueListenableBuilder<({bool canScroll, bool isVisible})>(
+      valueListenable: _scrubberStateNotifier,
+      builder: (context, scrubberState, _) {
+        if (widget.activePageIndexListenable != null &&
+            widget.pageIndex != null) {
+          return ValueListenableBuilder<int>(
+            valueListenable: widget.activePageIndexListenable!,
+            builder: (context, activeIndex, _) {
+              final isCurrentActivePage = activeIndex == widget.pageIndex;
+              return VerseScrubber(
+                verses: sortedVerses,
+                isActive: isCurrentActivePage,
+                isVisible: scrubberState.isVisible,
+                canScroll: scrubberState.canScroll,
+                isDistractionFree: widget.isDistractionFree,
+                onVerseSelected: (verse) {
+                  _scrollFromScrubber(verse);
+                  _hideVerseScrubber();
+                },
+                onDismiss: () {
+                  _hideVerseScrubber();
+                },
+                onInteractionStart: () {
+                  _isScrubbing = true;
+                  _verseScrubberTimer?.cancel();
+                },
+                onInteractionEnd: () {
+                  _isScrubbing = false;
+                  if (_isVerseScrubberVisible) {
+                    _showVerseScrubberWithTimeout();
+                  }
+                },
+              );
             },
           );
-        },
-      );
-    } else {
-      return VerseScrubber(
-        verses: sortedVerses,
-        isVisible: _isVerseScrubberVisible,
-        canScroll: _doesContentOverflow,
-        isDistractionFree: widget.isDistractionFree,
-        onVerseSelected: (verse) {
-          _scrollFromScrubber(verse);
-          _hideVerseScrubber();
-        },
-        onDismiss: () {
-          _hideVerseScrubber();
-        },
-        onInteractionStart: () {
-          _isScrubbing = true;
-          _verseScrubberTimer?.cancel();
-        },
-        onInteractionEnd: () {
-          _isScrubbing = false;
-          if (_isVerseScrubberVisible) {
-            _showVerseScrubberWithTimeout();
-          }
-        },
-      );
-    }
+        }
+        return VerseScrubber(
+          verses: sortedVerses,
+          isVisible: scrubberState.isVisible,
+          canScroll: scrubberState.canScroll,
+          isDistractionFree: widget.isDistractionFree,
+          onVerseSelected: (verse) {
+            _scrollFromScrubber(verse);
+            _hideVerseScrubber();
+          },
+          onDismiss: () {
+            _hideVerseScrubber();
+          },
+          onInteractionStart: () {
+            _isScrubbing = true;
+            _verseScrubberTimer?.cancel();
+          },
+          onInteractionEnd: () {
+            _isScrubbing = false;
+            if (_isVerseScrubberVisible) {
+              _showVerseScrubberWithTimeout();
+            }
+          },
+        );
+      },
+    );
   }
 
   Future<void> _onAmbiguousTapped({

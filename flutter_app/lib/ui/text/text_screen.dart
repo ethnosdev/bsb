@@ -90,6 +90,7 @@ class _TextScreenState extends State<TextScreen>
   final ValueNotifier<int> _zoomStartNotifier = ValueNotifier<int>(0);
   final _moreKey = GlobalKey();
   late Language _currentLanguage;
+  Widget? _cachedPageView;
 
   @override
   void initState() {
@@ -130,12 +131,15 @@ class _TextScreenState extends State<TextScreen>
         _pageIndex = currentIndex;
         _activePageIndexNotifier.value = currentIndex;
         _screenManager.updateTitle(index: _pageIndex);
-        _pendingSectionHeading = null;
-        _targetSectionBookId = null;
-        _targetSectionChapter = null;
-        _pendingTargetVerse = null;
-        _targetVerseBookId = null;
-        _targetVerseChapter = null;
+        if (_pendingSectionHeading != null || _pendingTargetVerse != null) {
+          _pendingSectionHeading = null;
+          _targetSectionBookId = null;
+          _targetSectionChapter = null;
+          _pendingTargetVerse = null;
+          _targetVerseBookId = null;
+          _targetVerseChapter = null;
+          _cachedPageView = null;
+        }
         // Hide the bottom bar when swiping to a new page
         _activeController?.clear();
         if (_showBottomBarNotifier.value) {
@@ -155,6 +159,11 @@ class _TextScreenState extends State<TextScreen>
   @override
   void didUpdateWidget(covariant TextScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isDistractionFree != oldWidget.isDistractionFree ||
+        widget.onToggleDistractionFree != oldWidget.onToggleDistractionFree) {
+      _cachedPageView = null;
+    }
+
     final bookOrChapterChanged =
         widget.bookId != oldWidget.bookId ||
         widget.chapter != oldWidget.chapter;
@@ -165,19 +174,28 @@ class _TextScreenState extends State<TextScreen>
         widget.initialTargetVerse != null &&
         widget.initialTargetVerse != oldWidget.initialTargetVerse;
 
-    if (bookOrChapterChanged || newSectionHeading || newTargetVerse) {
-      if (bookOrChapterChanged && _chapterNotifier.value != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            _chapterNotifier.value = null;
-          }
-        });
-      }
+    if (bookOrChapterChanged && _chapterNotifier.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _chapterNotifier.value = null;
+        }
+      });
+    }
+
+    final (currentBookId, currentChapter) = _screenManager
+        .bookAndChapterForPageIndex(_pageIndex);
+    final matchesCurrentPage =
+        widget.bookId == currentBookId && widget.chapter == currentChapter;
+
+    if ((!matchesCurrentPage && bookOrChapterChanged) ||
+        newSectionHeading ||
+        newTargetVerse) {
       _navigateToChapterAndSection(
         widget.bookId,
         widget.chapter,
         widget.initialSectionHeading,
         widget.initialTargetVerse,
+        false,
       );
     }
   }
@@ -263,7 +281,7 @@ class _TextScreenState extends State<TextScreen>
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        _buildChapterTextPageView(),
+        _cachedPageView ??= _buildChapterTextPageView(),
         _buildChapterChooserOverlay(),
         _buildBottomMenuBar(),
       ],
@@ -364,11 +382,13 @@ class _TextScreenState extends State<TextScreen>
                   _pendingSectionHeading = null;
                   _targetSectionBookId = null;
                   _targetSectionChapter = null;
+                  _cachedPageView = null;
                 });
               } else {
                 _pendingSectionHeading = null;
                 _targetSectionBookId = null;
                 _targetSectionChapter = null;
+                _cachedPageView = null;
               }
               if (getIt.isRegistered<TabManager>()) {
                 final activeTab = getIt<TabManager>().activeTab;
@@ -383,11 +403,13 @@ class _TextScreenState extends State<TextScreen>
                   _pendingTargetVerse = null;
                   _targetVerseBookId = null;
                   _targetVerseChapter = null;
+                  _cachedPageView = null;
                 });
               } else {
                 _pendingTargetVerse = null;
                 _targetVerseBookId = null;
                 _targetVerseChapter = null;
+                _cachedPageView = null;
               }
               if (getIt.isRegistered<TabManager>()) {
                 final activeTab = getIt<TabManager>().activeTab;
@@ -432,7 +454,8 @@ class _TextScreenState extends State<TextScreen>
 
     return ValueListenableBuilder<double>(
       valueListenable: appState.textSizeNotifier,
-      builder: (context, currentSize, _) {
+      child: pageView,
+      builder: (context, currentSize, child) {
         return ZoomWrapper(
           initialScale: currentSize,
           minScale: FontScale.minBaseSize,
@@ -443,7 +466,7 @@ class _TextScreenState extends State<TextScreen>
           onScaleChanged: (newScale) {
             appState.setTextSize(newScale);
           },
-          builder: (context, scale) => pageView,
+          builder: (context, scale) => child!,
         );
       },
     );
@@ -487,14 +510,28 @@ class _TextScreenState extends State<TextScreen>
     int chapter, [
     String? sectionHeading,
     int? targetVerse,
+    bool triggerRebuild = true,
   ]) {
-    final pageIndex = _screenManager.pageIndexForBookAndChapter(
-      bookId: bookId,
-      chapter: chapter,
-    );
+    final (currentBookId, currentChapter) = _screenManager
+        .bookAndChapterForPageIndex(_pageIndex);
+    final isSameChapter = currentBookId == bookId && currentChapter == chapter;
+    final pageIndex = isSameChapter
+        ? _pageIndex
+        : _screenManager.pageIndexForBookAndChapter(
+            bookId: bookId,
+            chapter: chapter,
+          );
     final index = pageIndex + _initialPageOffset;
 
-    setState(() {
+    final targetChanged =
+        _targetSectionBookId != bookId ||
+        _targetSectionChapter != chapter ||
+        _pendingSectionHeading != sectionHeading ||
+        _targetVerseBookId != bookId ||
+        _targetVerseChapter != chapter ||
+        _pendingTargetVerse != targetVerse;
+
+    void applyState() {
       _targetSectionBookId = bookId;
       _targetSectionChapter = chapter;
       _pendingSectionHeading = sectionHeading;
@@ -504,7 +541,16 @@ class _TextScreenState extends State<TextScreen>
       _pageIndex = pageIndex;
       _activePageIndexNotifier.value = pageIndex;
       _screenManager.updateTitle(index: pageIndex);
-    });
+      if (targetChanged) {
+        _cachedPageView = null;
+      }
+    }
+
+    if (triggerRebuild) {
+      setState(applyState);
+    } else {
+      applyState();
+    }
 
     if (_pageController.hasClients) {
       final currentPage = (_pageController.page ?? _initialPageOffset).round();

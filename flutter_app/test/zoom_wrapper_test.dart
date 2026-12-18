@@ -207,4 +207,73 @@ void main() {
       expect(newScale, isNull);
     },
   );
+
+  testWidgets(
+    'ZoomWrapper repeated single-finger horizontal swipes never trigger zoom, and pinch still works afterwards',
+    (tester) async {
+      int zoomStartCount = 0;
+      double? newScale;
+      final pageController = PageController();
+      addTearDown(pageController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ZoomWrapper(
+              initialScale: 20.0,
+              minScale: 8.0,
+              maxScale: 30.0,
+              onZoomStart: (_) {
+                zoomStartCount++;
+              },
+              onScaleChanged: (scale) {
+                newScale = scale;
+              },
+              builder: (context, scale) {
+                return PageView.builder(
+                  controller: pageController,
+                  itemCount: 10,
+                  itemBuilder: (context, index) =>
+                      Center(child: Text('Page $index')),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      // Perform 5 consecutive single-finger swipes. Previously, pointer 1 leaked
+      // _pointerCount on rejection so swipe #2+ falsely triggered onZoomStart.
+      for (var i = 0; i < 5; i++) {
+        await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
+        await tester.pumpAndSettle();
+      }
+
+      expect(zoomStartCount, equals(0));
+      expect(newScale, isNull);
+      expect(pageController.page?.round(), equals(5));
+
+      // Verify 2-finger pinch-to-zoom still works after single-finger swipes.
+      final gesture1 = await tester.startGesture(
+        const Offset(350, 300),
+        pointer: 10,
+      );
+      final gesture2 = await tester.startGesture(
+        const Offset(450, 300),
+        pointer: 11,
+      );
+      await tester.pump();
+
+      await gesture1.moveBy(const Offset(-80, 0));
+      await gesture2.moveBy(const Offset(80, 0));
+      await tester.pump();
+
+      await gesture1.up();
+      await gesture2.up();
+      await tester.pumpAndSettle();
+
+      expect(zoomStartCount, equals(1));
+      expect(newScale, equals(30.0));
+    },
+  );
 }

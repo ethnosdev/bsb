@@ -11,16 +11,30 @@ import 'package:flutter/foundation.dart';
 import 'package:scripture/scripture.dart';
 import 'package:scripture/usfm_core.dart';
 
+class ChapterContent {
+  const ChapterContent({
+    this.lines = const [],
+    this.highlights = const [],
+    this.noteMarkers = const [],
+  });
+
+  final List<UsfmLine> lines;
+  final List<Highlight> highlights;
+  final List<NoteMarker> noteMarkers;
+}
+
 class ChapterManager {
   final _dbHelper = getIt<DatabaseHelper>();
   final _annotationService = getIt<AnnotationService>();
   final textParagraphNotifier = ValueNotifier<List<UsfmLine>>([]);
   final highlightsNotifier = ValueNotifier<List<Highlight>>([]);
   final noteMarkersNotifier = ValueNotifier<List<NoteMarker>>([]);
+  final contentNotifier = ValueNotifier<ChapterContent>(const ChapterContent());
   AppState? _appState;
   bool _disposed = false;
   int _currentBookId = 0;
   int _currentChapter = 0;
+  int _requestId = 0;
 
   ChapterManager() {
     _annotationService.changeNotifier.addListener(_onAnnotationsChanged);
@@ -37,6 +51,7 @@ class ChapterManager {
     textParagraphNotifier.dispose();
     highlightsNotifier.dispose();
     noteMarkersNotifier.dispose();
+    contentNotifier.dispose();
   }
 
   void _onLocalizationChanged() {
@@ -51,14 +66,77 @@ class ChapterManager {
     }
   }
 
-  Future<void> _loadAnnotations(int bookId, int chapter) async {
-    final highlights = await _annotationService.getHighlights(bookId, chapter);
-    if (_disposed) return;
-    highlightsNotifier.value = highlights;
+  bool _highlightsEqual(List<Highlight> a, List<Highlight> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final left = a[i];
+      final right = b[i];
+      if (left.id != right.id ||
+          left.startWordId != right.startWordId ||
+          left.endWordId != right.endWordId ||
+          left.color != right.color) {
+        return false;
+      }
+    }
+    return true;
+  }
 
-    final notes = await _annotationService.getNotes(bookId, chapter);
-    if (_disposed) return;
-    noteMarkersNotifier.value = notes.map((n) => n.toNoteMarker()).toList();
+  bool _noteMarkersEqual(List<NoteMarker> a, List<NoteMarker> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final left = a[i];
+      final right = b[i];
+      if (left.id != right.id ||
+          left.wordId != right.wordId ||
+          left.marker != right.marker ||
+          left.icon != right.icon) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _updateHighlightsIfChanged(List<Highlight> highlights) {
+    if (_highlightsEqual(highlightsNotifier.value, highlights)) {
+      return false;
+    }
+    highlightsNotifier.value = highlights;
+    return true;
+  }
+
+  bool _updateNoteMarkersIfChanged(List<NoteMarker> noteMarkers) {
+    if (_noteMarkersEqual(noteMarkersNotifier.value, noteMarkers)) {
+      return false;
+    }
+    noteMarkersNotifier.value = noteMarkers;
+    return true;
+  }
+
+  Future<void> _loadAnnotations(int bookId, int chapter) async {
+    final requestId = _requestId;
+    final results = await Future.wait<Object>([
+      _annotationService.getHighlights(bookId, chapter),
+      _annotationService.getNotes(bookId, chapter),
+    ]);
+    if (_disposed || requestId != _requestId) return;
+
+    final highlights = results[0] as List<Highlight>;
+    final noteMarkers = (results[1] as List<Note>)
+        .map((n) => n.toNoteMarker())
+        .toList();
+
+    final highlightsChanged = _updateHighlightsIfChanged(highlights);
+    final notesChanged = _updateNoteMarkersIfChanged(noteMarkers);
+    if (highlightsChanged || notesChanged) {
+      final current = contentNotifier.value;
+      contentNotifier.value = ChapterContent(
+        lines: current.lines,
+        highlights: highlightsChanged ? highlights : current.highlights,
+        noteMarkers: notesChanged ? noteMarkers : current.noteMarkers,
+      );
+    }
   }
 
   double get textSize => getIt.isRegistered<AppState>()
@@ -68,10 +146,29 @@ class ChapterManager {
   Future<void> requestText({required int bookId, required int chapter}) async {
     _currentBookId = bookId;
     _currentChapter = chapter;
-    final lines = await _dbHelper.getChapter(bookId, chapter);
-    if (_disposed) return;
+    final requestId = ++_requestId;
+
+    final results = await Future.wait<Object>([
+      _dbHelper.getChapter(bookId, chapter),
+      _annotationService.getHighlights(bookId, chapter),
+      _annotationService.getNotes(bookId, chapter),
+    ]);
+    if (_disposed || requestId != _requestId) return;
+
+    final lines = results[0] as List<UsfmLine>;
+    final highlights = results[1] as List<Highlight>;
+    final noteMarkers = (results[2] as List<Note>)
+        .map((n) => n.toNoteMarker())
+        .toList();
+
     textParagraphNotifier.value = lines;
-    await _loadAnnotations(bookId, chapter);
+    _updateHighlightsIfChanged(highlights);
+    _updateNoteMarkersIfChanged(noteMarkers);
+    contentNotifier.value = ChapterContent(
+      lines: lines,
+      highlights: highlightsNotifier.value,
+      noteMarkers: noteMarkersNotifier.value,
+    );
   }
 
   Future<Note?> getNoteById(String id) {

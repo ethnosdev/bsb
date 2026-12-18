@@ -10,6 +10,7 @@
 - Improve recent searches list.
 - Support three-letter book abbreviations in `bsb://bible` deep links.
 - Continue long-pressing to just select a single word.
+- Performance improvements for swiping between chapters.
 
 # 2.9.0 - 2026.11.19
 

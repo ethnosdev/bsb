@@ -54,12 +54,15 @@ class _ZoomWrapperState extends State<ZoomWrapper> {
                   _updateTransformAlignment(details.localFocalPoint);
                 }
                 ..onUpdate = (details) {
-                  setState(() {
-                    _visualScale = details.scale.clamp(
-                      widget.minScale / _gestureStartAbsoluteScale,
-                      widget.maxScale / _gestureStartAbsoluteScale,
-                    );
-                  });
+                  final nextScale = details.scale.clamp(
+                    widget.minScale / _gestureStartAbsoluteScale,
+                    widget.maxScale / _gestureStartAbsoluteScale,
+                  );
+                  if (nextScale != _visualScale) {
+                    setState(() {
+                      _visualScale = nextScale;
+                    });
+                  }
                 }
                 ..onEnd = (details) {
                   final newAbsoluteScale =
@@ -72,9 +75,11 @@ class _ZoomWrapperState extends State<ZoomWrapper> {
                     widget.onScaleChanged(newAbsoluteScale.roundToDouble());
                   }
                   widget.onZoomEnd?.call();
-                  setState(() {
-                    _visualScale = 1.0;
-                  });
+                  if (_visualScale != 1.0) {
+                    setState(() {
+                      _visualScale = 1.0;
+                    });
+                  }
                 };
             },
           ),
@@ -119,28 +124,35 @@ class _ZoomWrapperState extends State<ZoomWrapper> {
 class CustomScaleGestureRecognizer extends ScaleGestureRecognizer {
   CustomScaleGestureRecognizer({super.debugOwner});
 
-  int _pointerCount = 0;
+  final Set<int> _activePointers = <int>{};
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    _activePointers.add(event.pointer);
     super.addAllowedPointer(event);
-    _pointerCount++;
   }
 
   @override
   void handleEvent(PointerEvent event) {
     super.handleEvent(event);
     if (event is PointerUpEvent || event is PointerCancelEvent) {
-      _pointerCount--;
+      _activePointers.remove(event.pointer);
     }
   }
 
   @override
   void rejectGesture(int pointer) {
-    if (_pointerCount >= 2) {
+    if (_activePointers.length >= 2) {
       acceptGesture(pointer);
     } else {
+      _activePointers.remove(pointer);
       super.rejectGesture(pointer);
     }
+  }
+
+  @override
+  void dispose() {
+    _activePointers.clear();
+    super.dispose();
   }
 }
