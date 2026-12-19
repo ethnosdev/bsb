@@ -747,6 +747,92 @@ void main() {
     });
 
     testWidgets(
+      'passage word chips wrap horizontally on the same row instead of stacking vertically',
+      (tester) async {
+        final words = [
+          OriginalWord(
+            id: 1,
+            originalId: 101,
+            language: Language.greek,
+            word: 'Ἐν',
+            transliteration: 'En',
+            englishGloss: 'In',
+            strongsNumber: 1722,
+            partOfSpeech: 'Prep',
+            bsbSort: 1,
+          ),
+          OriginalWord(
+            id: 2,
+            originalId: 102,
+            language: Language.greek,
+            word: 'ἀρχῇ',
+            transliteration: 'archē',
+            englishGloss: 'the beginning',
+            strongsNumber: 746,
+            partOfSpeech: 'N',
+            bsbSort: 2,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 400,
+                child: Column(
+                  children: [
+                    EnglishPassageCard(
+                      words: words,
+                      selectedWord: words.first,
+                      onWordSelected: (_) {},
+                    ),
+                    OriginalPassageCard(
+                      language: Language.greek,
+                      words: words,
+                      selectedWord: words.first,
+                      onWordSelected: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final englishFirst = tester.getRect(
+          find.descendant(
+            of: find.byType(EnglishPassageCard),
+            matching: find.byType(PassageWordChip),
+          ).first,
+        );
+        final englishSecond = tester.getRect(
+          find.descendant(
+            of: find.byType(EnglishPassageCard),
+            matching: find.byType(PassageWordChip),
+          ).last,
+        );
+        expect(englishFirst.top, equals(englishSecond.top));
+        expect(englishSecond.left, greaterThan(englishFirst.right));
+
+        final originalFirst = tester.getRect(
+          find.descendant(
+            of: find.byType(OriginalPassageCard),
+            matching: find.byType(PassageWordChip),
+          ).first,
+        );
+        final originalSecond = tester.getRect(
+          find.descendant(
+            of: find.byType(OriginalPassageCard),
+            matching: find.byType(PassageWordChip),
+          ).last,
+        );
+        expect(originalFirst.top, equals(originalSecond.top));
+        expect(originalSecond.left, greaterThan(originalFirst.right));
+      },
+    );
+
+    testWidgets(
       'displays Occurrences button and navigates to SimilarVersesPage',
       (tester) async {
         fakeDb.words.add(

@@ -36,33 +36,29 @@ class PassageWordChip extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          child: Container(
-            alignment: Alignment.center,
-            padding: padding,
-            decoration: BoxDecoration(
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.colorScheme.primaryContainer
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
               color: isSelected
-                  ? theme.colorScheme.primaryContainer
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: isSelected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.outlineVariant.withAlpha(50),
-              ),
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.outlineVariant.withAlpha(50),
             ),
-            child: Text(
-              text,
-              textDirection: textDirection,
-              style: TextStyle(
-                fontFamily: fontFamily,
-                fontSize: fontSize,
-                fontWeight: FontWeight.normal,
-                color: isSelected
-                    ? theme.colorScheme.onPrimaryContainer
-                    : theme.textTheme.bodyLarge?.color,
-              ),
+          ),
+          child: Text(
+            text,
+            textDirection: textDirection,
+            style: TextStyle(
+              fontFamily: fontFamily,
+              fontSize: fontSize,
+              fontWeight: FontWeight.normal,
+              color: isSelected
+                  ? theme.colorScheme.onPrimaryContainer
+                  : theme.textTheme.bodyLarge?.color,
             ),
           ),
         ),
