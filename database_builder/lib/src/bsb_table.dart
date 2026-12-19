@@ -10,268 +10,225 @@ Future<void> createBsbTable(DatabaseHelper dbHelper) async {
   final directory = Directory('bsb_usfm');
 
   if (!await directory.exists()) {
-    print('Directory does not exist');
-    return;
+    throw StateError('BSB USFM directory does not exist: ${directory.path}');
   }
 
-  dbHelper.beginTransaction();
+  dbHelper.transaction(() {
+    int bookId = 0;
+    int chapter = 0;
+    int verse = 0;
+    String? text;
+    ParagraphFormat? format;
 
-  int bookId = 0;
-  int chapter = 0;
-  int verse = 0;
-  String? text;
-  ParagraphFormat? format;
+    final parentheses = RegExp(r'[()]');
 
-  final parentheses = RegExp(r'[()]');
+    for (String bookFilename in bibleBookFilenames) {
+      print('Processing: $bookFilename');
+      final file = File('${directory.path}/$bookFilename');
 
-  for (String bookFilename in bibleBookFilenames) {
-    print('Processing: $bookFilename');
-    final file = File('${directory.path}/$bookFilename');
-
-    if (!file.existsSync()) {
-      throw Exception('${file.path} does not exist');
-    }
-
-    final lines = await file.readAsLines();
-    String oldMarker = '';
-    for (String newLine in lines) {
-      if (newLine.trim().isEmpty) continue;
-
-      // Normalize Words of Jesus tags (\wj and \wj*):
-      // - Shift punctuation inside closing tags
-      // - Normalize \wj before \v
-      // - Split spans crossing verse boundaries so all verse rows are self-contained
-      newLine = _normalizeUsfmLine(newLine);
-
-      // split at a space or a newline and take the text before it
-      String marker = newLine.split(RegExp(r'[ \n]'))[0];
-      final remainder = newLine.substring(marker.length).trim();
-      marker = marker.replaceAll(r'\', '');
-      if (marker == 'lf') {
-        marker = 'pmo';
+      if (!file.existsSync()) {
+        throw Exception('${file.path} does not exist');
       }
 
-      // We will flag if the insert happens normally at the bottom,
-      // or if we handle multiple inserts inside the switch case.
-      bool insertAtBottom = true;
+      final lines = file.readAsLinesSync();
+      String oldMarker = '';
+      for (String newLine in lines) {
+        if (newLine.trim().isEmpty) continue;
 
-      switch (marker) {
-        case 'id': // book
-          bookId = _getBookId(remainder);
-          format = null;
-          continue;
-        case 'usfm': // format identifier
-        case 'h': // book title
-        case 'toc1': // book title
-        case 'toc2': // book title
-        case 'toc3': // book abbreviation
-        case 'mt1': // book title
-        case 'mt2': // book title
-          // ignore
-          continue;
-        case 'c': // chapter
-          chapter = _getChapter(remainder);
-          verse = 0;
-          continue;
-        case 'r': // cross reference
-          format = ParagraphFormat.r;
-          if (remainder.isEmpty) continue;
+        // Normalize Words of Jesus tags (\wj and \wj*):
+        // - Shift punctuation inside closing tags
+        // - Normalize \wj before \v
+        // - Split spans crossing verse boundaries so all verse rows are self-contained
+        newLine = _normalizeUsfmLine(newLine);
 
-          text = remainder
-              .replaceAll(parentheses, '')
-              .replaceAll(RegExp(r'\\ref\s+'), '') // removes "\ref "
-              .replaceAll(
-                RegExp(r'\|.*?\\ref\*'),
-                '',
-              ) // removes "|JHN 1:1-5\ref*"
-              .replaceAll(r'\ref*', '') // removes remaining "\ref*"
-              .trim();
-          break; // Let it insert at the bottom
-        case 'p': // standard paragraph marker
-        case 's1': // section heading level 1
-        case 's2': // section heading level 2
-        case 'ms': // major section (Psalms)
-        case 'mr': // major section range (Psalms)
-        case 'qa': // Acrostic heading (Psalm 119)
-        case 'm': // margin
-        case 'pmo': // indented paragraph margin opening
-        case 'li1': // list item level 1
-        case 'li2': // list item level 2
-        case 'q1': // poetry indentation level 1
-        case 'q2': // poetry indentation level 2
-        case 'qr': // right aligned
-          format = ParagraphFormat.fromJson(marker);
-          if (remainder.isEmpty) continue;
+        // split at a space or a newline and take the text before it
+        String marker = newLine.split(RegExp(r'[ \n]'))[0];
+        final remainder = newLine.substring(marker.length).trim();
+        marker = marker.replaceAll(r'\', '');
+        if (marker == 'lf') {
+          marker = 'pmo';
+        }
 
-          insertAtBottom = false; // We will handle multiple inserts here
+        // We will flag if the insert happens normally at the bottom,
+        // or if we handle multiple inserts inside the switch case.
+        bool insertAtBottom = true;
 
-          // Auto-insert paragraph break for standard text blocks
-          if (_shouldInsertBreak(oldMarker, marker)) {
-            dbHelper.insertBsbLine(
-              bookId: bookId,
-              chapter: chapter,
-              verse: verse,
-              text: '',
-              format: ParagraphFormat.b.id,
-            );
-          }
+        switch (marker) {
+          case 'id': // book
+            bookId = _getBookId(remainder);
+            chapter = 0;
+            verse = 0;
+            format = null;
+            oldMarker = '';
+            continue;
+          case 'usfm': // format identifier
+          case 'h': // book title
+          case 'toc1': // book title
+          case 'toc2': // book title
+          case 'toc3': // book abbreviation
+          case 'mt1': // book title
+          case 'mt2': // book title
+            // ignore
+            continue;
+          case 'c': // chapter
+            chapter = _getChapter(remainder);
+            verse = 0;
+            oldMarker = '';
+            continue;
+          case 'r': // cross reference
+            format = ParagraphFormat.r;
+            if (remainder.isEmpty) continue;
 
-          // Split the text by "\v " to separate multiple verses on the same line
-          List<String> chunks = remainder.split(r'\v ');
-          for (int i = 0; i < chunks.length; i++) {
-            String chunk = chunks[i].trim();
-            if (chunk.isEmpty) continue;
+            text = remainder
+                .replaceAll(parentheses, '')
+                .replaceAll(RegExp(r'\\ref\s+'), '') // removes "\ref "
+                .replaceAll(
+                  RegExp(r'\|.*?\\ref\*'),
+                  '',
+                ) // removes "|JHN 1:1-5\ref*"
+                .replaceAll(r'\ref*', '') // removes remaining "\ref*"
+                .trim();
+            break; // Let it insert at the bottom
+          case 'p': // standard paragraph marker
+          case 's1': // section heading level 1
+          case 's2': // section heading level 2
+          case 'ms': // major section (Psalms)
+          case 'mr': // major section range (Psalms)
+          case 'qa': // Acrostic heading (Psalm 119)
+          case 'm': // margin
+          case 'pmo': // indented paragraph margin opening
+          case 'li1': // list item level 1
+          case 'li2': // list item level 2
+          case 'q1': // poetry indentation level 1
+          case 'q2': // poetry indentation level 2
+          case 'qr': // right aligned
+          case 'pc': // centered
+            format = ParagraphFormat.fromJson(marker);
+            if (remainder.isEmpty) continue;
 
-            if (i > 0 || remainder.startsWith(r'\v ')) {
-              // This chunk starts with a verse number
-              final verseData = _getVerse(chunk);
-              verse = verseData.$1;
-              text = verseData.$2;
-            } else {
-              // This chunk is text before any \v marker (belongs to the current verse)
-              text = chunk;
+            insertAtBottom = false; // We will handle multiple inserts here
+
+            // Auto-insert paragraph break for standard text blocks
+            if (_shouldInsertBreak(oldMarker, marker)) {
+              dbHelper.insertBsbLine(
+                bookId: bookId,
+                chapter: chapter,
+                verse: verse,
+                text: '',
+                format: ParagraphFormat.b.id,
+              );
             }
 
-            dbHelper.insertBsbLine(
+            verse = _insertVerseChunks(
+              dbHelper: dbHelper,
               bookId: bookId,
               chapter: chapter,
-              verse: verse,
-              text: text,
-              format: format.id,
+              currentVerse: verse,
+              remainder: remainder,
+              format: format,
             );
-          }
-          break;
-        case 'v': // verse (if it still appears on its own line)
-          insertAtBottom = false; // We will handle multiple inserts here
+            break;
+          case 'v': // verse (if it still appears on its own line)
+            insertAtBottom = false; // We will handle multiple inserts here
 
-          if (format == null) {
-            print('Format null at: $marker (chapter: $chapter, verse: $verse)');
-            return;
-          }
-
-          // A line starting with \v might also contain subsequent \v markers
-          List<String> chunks = remainder.split(r'\v ');
-          for (int i = 0; i < chunks.length; i++) {
-            String chunk = chunks[i].trim();
-            if (chunk.isEmpty) continue;
-
-            final verseData = _getVerse(chunk);
-            verse = verseData.$1;
-            text = verseData.$2;
-
-            dbHelper.insertBsbLine(
-              bookId: bookId,
-              chapter: chapter,
-              verse: verse,
-              text: text,
-              format: format.id,
-            );
-          }
-          break;
-        case 'd': // descriptive title
-          format = ParagraphFormat.d;
-          if (remainder.isEmpty) continue;
-
-          insertAtBottom = false;
-
-          List<String> chunks = remainder.split(r'\v ');
-          for (int i = 0; i < chunks.length; i++) {
-            String chunk = chunks[i].trim();
-            if (chunk.isEmpty) continue;
-
-            if (i > 0 || remainder.startsWith(r'\v ')) {
-              // Extract the inline verse number
-              final verseData = _getVerse(chunk);
-              verse = verseData.$1;
-              text = verseData.$2;
-            } else {
-              text = chunk;
-              // If \d has no \v marker, it is historically verse 0.
-              verse = 0;
+            if (format == null) {
+              throw StateError(
+                'Format null at: $marker (book: $bookId, chapter: $chapter, verse: $verse)',
+              );
             }
 
-            dbHelper.insertBsbLine(
+            verse = _insertVerseChunks(
+              dbHelper: dbHelper,
               bookId: bookId,
               chapter: chapter,
-              verse: verse,
-              text: text,
-              format: format.id,
+              currentVerse: verse,
+              remainder: remainder,
+              format: format,
+              forceLeadingVerse: true,
             );
-          }
-          break;
+            break;
+          case 'd': // descriptive title
+            format = ParagraphFormat.d;
+            if (remainder.isEmpty) continue;
 
-        case 'b': // break
-          // ignore unnecessary breaks after section headings
-          if (oldMarker == 's1' || oldMarker == 's2') continue;
-          format = ParagraphFormat.b;
-          text = '';
-          break; // Let it insert at the bottom
+            insertAtBottom = false;
 
-        case 'pc': // centered
-          format = ParagraphFormat.pc;
-          if (remainder.isEmpty) continue;
-
-          insertAtBottom = false;
-
-          // Auto-insert paragraph break for centered text blocks
-          if (_shouldInsertBreak(oldMarker, marker)) {
-            dbHelper.insertBsbLine(
+            // Preserve current verse: `\c` resets verse to 0 so chapter-opening
+            // Psalm titles stay at verse 0, while Hab 3:19's postscript retains
+            // verse 19 (35003019), keeping bible.reference strictly monotonic.
+            verse = _insertVerseChunks(
+              dbHelper: dbHelper,
               bookId: bookId,
               chapter: chapter,
-              verse: verse,
-              text: '',
-              format: ParagraphFormat.b.id,
+              currentVerse: verse,
+              remainder: remainder,
+              format: format,
             );
-          }
+            break;
 
-          List<String> chunks = remainder.split(r'\v ');
-          for (int i = 0; i < chunks.length; i++) {
-            String chunk = chunks[i].trim();
-            if (chunk.isEmpty) continue;
+          case 'b': // break
+            // ignore unnecessary breaks after section headings
+            if (oldMarker == 's1' || oldMarker == 's2') continue;
+            format = ParagraphFormat.b;
+            text = '';
+            break; // Let it insert at the bottom
 
-            if (i > 0 || remainder.startsWith(r'\v ')) {
-              final verseData = _getVerse(chunk);
-              verse = verseData.$1;
-              text = verseData.$2;
-            } else {
-              text = chunk;
-            }
-
-            dbHelper.insertBsbLine(
-              bookId: bookId,
-              chapter: chapter,
-              verse: verse,
-              text: text,
-              format: format.id,
+          default:
+            throw Exception(
+              'Unknown marker: $marker (chapter: $chapter, verse: $verse)',
             );
-          }
-          break;
-        default:
-          throw Exception(
-            'Unknown marker: $marker (chapter: $chapter, verse: $verse)',
+        }
+
+        // If it wasn't handled inside the switch case, insert it now
+        if (insertAtBottom) {
+          dbHelper.insertBsbLine(
+            bookId: bookId,
+            chapter: chapter,
+            verse: verse,
+            text: text!,
+            format: format.id,
           );
-      }
+        }
 
-      // If it wasn't handled inside the switch case, insert it now
-      if (insertAtBottom) {
-        dbHelper.insertBsbLine(
-          bookId: bookId,
-          chapter: chapter,
-          verse: verse,
-          text: text!,
-          format: format.id,
-        );
+        text = null;
+        oldMarker = marker;
       }
-
-      text = null;
-      oldMarker = marker;
     }
+  });
+}
 
-    // Uncomment this for testing the first book only:
-    // break;
+int _insertVerseChunks({
+  required DatabaseHelper dbHelper,
+  required int bookId,
+  required int chapter,
+  required int currentVerse,
+  required String remainder,
+  required ParagraphFormat format,
+  bool forceLeadingVerse = false,
+}) {
+  var verse = currentVerse;
+  final chunks = remainder.split(r'\v ');
+  final startsWithVerse = forceLeadingVerse || remainder.startsWith(r'\v ');
+  for (var i = 0; i < chunks.length; i++) {
+    final chunk = chunks[i].trim();
+    if (chunk.isEmpty) continue;
+    final String text;
+    if (i > 0 || startsWithVerse) {
+      final verseData = _getVerse(chunk);
+      verse = verseData.$1;
+      text = verseData.$2;
+    } else {
+      text = chunk;
+    }
+    dbHelper.insertBsbLine(
+      bookId: bookId,
+      chapter: chapter,
+      verse: verse,
+      text: text,
+      format: format.id,
+    );
   }
-
-  dbHelper.commitTransaction();
+  return verse;
 }
 
 int _getBookId(String textAfterMarker) {
@@ -346,6 +303,11 @@ String _cleanMainTextWhitespace(String text) {
       .replaceAll(RegExp(r'(?<!\.) \.(?!\.| \.)'), '.')
       // Collapse stray spaces after opening quotes/parens
       .replaceAllMapped(RegExp(r'([“‘\(]) +'), (m) => m[1]!)
+      // Defensive spacing guard for glued `word:Word` / `word,word` typos
+      .replaceAllMapped(
+        RegExp(r'([A-Za-z][,:;])([A-Za-z])'),
+        (m) => '${m[1]} ${m[2]}',
+      )
       // Collapse multiple spaces between words
       .replaceAll(RegExp(r' {2,}'), ' ');
 }

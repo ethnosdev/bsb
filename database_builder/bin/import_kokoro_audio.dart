@@ -5,16 +5,30 @@ import 'dart:typed_data';
 import 'package:database_builder/src/book_id.dart';
 import 'package:path/path.dart' as p;
 
-const String _defaultCorpusRoot =
-    '/Users/suragch/Dev/ethnosdev/public_domain/bsb-audio/output';
-
 const List<({String sourceDir, String slug})> _voices = [
   (sourceDir: 'af_bella', slug: 'afbella'),
   (sourceDir: 'am_liam', slug: 'amliam'),
 ];
 
 Future<void> main(List<String> args) async {
-  final corpusRoot = args.isNotEmpty ? args.first : _defaultCorpusRoot;
+  String? corpusRoot;
+  for (final arg in args) {
+    if (arg.startsWith('--corpus-root=')) {
+      corpusRoot = arg.substring('--corpus-root='.length).trim();
+    } else if (!arg.startsWith('-')) {
+      corpusRoot = arg.trim();
+    }
+  }
+  corpusRoot ??= Platform.environment['BSB_AUDIO_CORPUS_ROOT']?.trim();
+  if (corpusRoot == null || corpusRoot.isEmpty) {
+    stderr.writeln(
+      'Usage: dart run bin/import_kokoro_audio.dart <corpus_root>\n'
+      '   or: BSB_AUDIO_CORPUS_ROOT=/path/to/output dart run bin/import_kokoro_audio.dart',
+    );
+    exitCode = 64;
+    return;
+  }
+
   final outDir = Directory('audio_timings');
   if (!outDir.existsSync()) {
     throw StateError(

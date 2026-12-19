@@ -33,8 +33,10 @@ It is highly preferable that the source files be edited by the BSB team at the s
 
 Known errors (handled manually in `bsb_usfm/` until fixed upstream):
 
+- Numbers 6:23 (change `sons:This` to `sons: This`)
 - Judges 1:6 (move `\p` marker to the beginning of verse 6)
 - Jeremiah 22:24 (change `evenif` to `even if`)
+- Jeremiah 29:19 (change `LORD,which` to `LORD, which`)
 - Habakkuk 3:19 (add `\b` on the line above `\d For the choirmaster. With stringed instruments.`)
 
 Automated USFM normalizations applied at build time in `database_builder/lib/src/bsb_table.dart` (`_normalizeUsfmLine` / `createBsbTable`):
@@ -45,22 +47,15 @@ Automated USFM normalizations applied at build time in `database_builder/lib/src
 
 ## Create and verify the database
 
-- Run `database_builder/bin/main.dart` (which calls the `createDatabase` function).
-- Run `dart test` in `database_builder/` to verify that the generated database passes all integrity, canon, text hygiene, and interlinear checks.
-
-## Update database in app assets
-
-To ensure a clean asset replacement:
-
-- Delete the old database: remove `flutter_app/assets/database/database.db`.
-- Add the new database: copy the newly generated `database_builder/database.db` to `flutter_app/assets/database/database.db`.
+- Run `dart run bin/main.dart --sync-asset` in `database_builder/` (builds atomically into `database.db.tmp`, runs FTS4 `'optimize'`, stamps `PRAGMA user_version`, runs `ANALYZE` and `VACUUM`, verifies integrity, atomically renames to `database.db`, and syncs `flutter_app/assets/database/database.db`).
+- Run `dart test` in `database_builder/` to verify that the generated database passes all integrity, canon, text hygiene, interlinear, lexicon, and SHA-256 asset-parity checks.
 
 ## Update database version
 
 Incrementing the version number is critical because it triggers existing installs of the app to delete their cached local copy and re-copy the fresh database from assets when upgraded:
 
-- Open `flutter_app/lib/infrastructure/database.dart`.
-- Increment the `_databaseVersion` integer constant (e.g., from `22` to `23`).
+- Open `database_builder/lib/src/schema.dart`.
+- Increment `Schema.databaseVersion` (e.g., from `38` to `39`). Both `PRAGMA user_version` in `database.db` and `DatabaseHelper._databaseVersion` in `flutter_app` read from this single constant.
 
 ## Check the formatting
 

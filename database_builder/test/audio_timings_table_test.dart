@@ -231,4 +231,58 @@ void main() {
       expect(records.length, 31086, reason: 'voice=${voice.slug}');
     }
   });
+
+  test('rejects non-contiguous (interleaved) chapters', () async {
+    seedBibleVerses([(1, 1, 1), (1, 1, 2), (1, 2, 1)]);
+    final path = writeTsv(
+      'interleaved.tsv',
+      '1001001\t1000\t2000\n'
+          '1002001\t2000\t3000\n'
+          '1001002\t3000\t4000\n',
+    );
+
+    await expectLater(
+      () => parseAndValidateAudioTimings(
+        dbHelper: dbHelper,
+        voiceId: 1,
+        timingsFilePath: path,
+      ),
+      throwsA(
+        isA<AudioTimingsValidationException>().having(
+          (e) => e.violations.join('\n'),
+          'violations',
+          contains('non-contiguously'),
+        ),
+      ),
+    );
+  });
+
+  test('rejects duplicate voiceId across configured audio datasets', () async {
+    await expectLater(
+      () => createAudioTimingsTable(
+        dbHelper,
+        voices: const [
+          AudioVoiceDataset(
+            voiceId: 1,
+            slug: 'a',
+            timingsFilePath: '',
+            sizesFilePath: '',
+          ),
+          AudioVoiceDataset(
+            voiceId: 1,
+            slug: 'b',
+            timingsFilePath: '',
+            sizesFilePath: '',
+          ),
+        ],
+      ),
+      throwsA(
+        isA<AudioTimingsValidationException>().having(
+          (e) => e.violations.join('\n'),
+          'violations',
+          contains('Duplicate audio voiceId configured: 1'),
+        ),
+      ),
+    );
+  });
 }

@@ -36,7 +36,7 @@ Denotes a major section or division within the books of Psalms. Example:
 ```
 
 ## `\mr` - Reference Range (5)
-Marks the reference range in Psalms for the book of Psalms. Example:
+Marks the reference range in Psalms for the book of Psalms. Included in `Schema.nonVerseFormats`. Example:
 
 ```
 \ms BOOK I
@@ -44,7 +44,7 @@ Marks the reference range in Psalms for the book of Psalms. Example:
 ```
 
 ## `\d` - Descriptive Title (123)
-Provides a descriptive heading or title for a chapter or book (Psalms and Habakkuk 3). For example, "A Psalm of David".
+Provides a descriptive heading or title for a chapter or book (Psalms and Habakkuk 3). For example, "A Psalm of David". Chapter-opening Psalm `\d` lines have `verse = 0`, while Habakkuk 3:19's postscript retains `verse = 19` (`35003019`).
 
 ## `\s1` - Section Heading Level 1 (3016)
 These are the section titles, not Biblical text.
@@ -77,7 +77,7 @@ Indicates the first level of poetic lines. Indent one stop.
 Indicates the second level of poetic lines, indented under level 1. Indent two stops.
 
 ## `\qa` - Acrostic Heading (44)
-Used for headings in an acrostic poem. Only in Psalm 119 for words like "ALEPH".
+Used for headings in an acrostic poem. Only in Psalm 119 for words like "ALEPH". Included in `Schema.nonVerseFormats`.
 
 ## `\qr` - Right-Aligned Text (223)
 Marks text that should be right-aligned. For example, "Selah".

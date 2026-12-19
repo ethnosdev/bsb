@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:scripture/usfm_core.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -28,12 +31,34 @@ void main() {
         containsAll([
           Schema.bibleTextTable,
           Schema.audioTimingsTable,
+          Schema.audioChapterSizesTable,
           Schema.interlinearTable,
           Schema.originalLanguageTable,
           Schema.englishTable,
           Schema.partOfSpeechTable,
+          Schema.lexiconContentTable,
+          Schema.lexiconEntryTable,
+          Schema.verseSearchTable,
         ]),
       );
+    });
+
+    test('PRAGMA user_version matches Schema.databaseVersion', () {
+      final userVersion =
+          db.select('PRAGMA user_version;').first.values.first as int;
+      expect(userVersion, equals(Schema.databaseVersion));
+    });
+
+    test('zero AUTOINCREMENT tables and no sqlite_sequence table', () {
+      final autoIncTables = db.select(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND UPPER(sql) LIKE '%AUTOINCREMENT%';",
+      );
+      expect(autoIncTables, isEmpty);
+
+      final seqTables = db.select(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence';",
+      );
+      expect(seqTables, isEmpty);
     });
 
     test('all tables have expected row counts', () {
@@ -222,19 +247,26 @@ void main() {
     test(
       'references are strictly monotonic (non-decreasing) in bible table',
       () {
-        // Note: Habakkuk 3:19 is followed by a musical postscript (\d, ref 35003000).
         final outOfOrder =
             db.select('''
         SELECT count(*) as c FROM (
           SELECT ${Schema.colReference} as ref,
                  LAG(${Schema.colReference}) OVER (ORDER BY ${Schema.colId}) as prev_ref
           FROM ${Schema.bibleTextTable}
-        ) WHERE prev_ref IS NOT NULL AND ref < prev_ref
-          AND ref != 35003000;
+        ) WHERE prev_ref IS NOT NULL AND ref < prev_ref;
       ''').first['c']
                 as int;
 
         expect(outOfOrder, equals(0));
+
+        final hab319Postscript = db.select('''
+          SELECT ${Schema.colReference} as ref, ${Schema.colText} as text
+          FROM ${Schema.bibleTextTable}
+          WHERE ${Schema.colReference} / 1000 = 35003
+            AND ${Schema.colFormat} = 'd';
+        ''');
+        expect(hab319Postscript, isNotEmpty);
+        expect(hab319Postscript.first['ref'], equals(35003019));
       },
     );
 
@@ -536,7 +568,33 @@ void main() {
       expect(job1622, isNot(contains('[’’]')));
     });
 
-    test('repaired typos in Num 24:11 and Jer 22:24 have clean text', () {
+    test('repaired typos in Num 6:23, Num 24:11, Jer 22:24, and Jer 29:19 have clean text', () {
+      final num623 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 4006023;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(num623, contains('sons: This'));
+      expect(num623, isNot(contains('sons:This')));
+
+      final jer2919 = db.select(
+        'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 24029019;',
+      ).map((r) => r['text'] as String).join(' ');
+      expect(jer2919, contains('LORD, which'));
+      expect(jer2919, isNot(contains('LORD,which')));
+
+      final footnoteRegex = RegExp(r'\\f\b.*?\\f\*');
+      final gluedPunctRegex = RegExp(r'[A-Za-z][,:;][A-Za-z]');
+      final allRows = db.select(
+        'SELECT ${Schema.colReference}, ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colText} != \'\';',
+      );
+      for (final row in allRows) {
+        final mainText = (row['text'] as String).replaceAll(footnoteRegex, ' ');
+        expect(
+          gluedPunctRegex.hasMatch(mainText),
+          isFalse,
+          reason: 'Glued punctuation in ${row[Schema.colReference]}: $mainText',
+        );
+      }
+
       final num2411 = db.select(
         'SELECT ${Schema.colText} as text FROM ${Schema.bibleTextTable} WHERE ${Schema.colReference} = 4024011;',
       ).map((r) => r['text'] as String).join(' ');
@@ -617,6 +675,23 @@ void main() {
       expect(consecutiveBreaks, equals(0));
     });
 
+    test('section headings resolve Psalm 119 acrostic heading to verse 1', () {
+      final rows = db.select('''
+        SELECT s.${Schema.colReference} as ref,
+               s.${Schema.colText} as heading_text,
+               (SELECT v.${Schema.colReference} FROM ${Schema.bibleTextTable} v
+                WHERE v.${Schema.colId} > s.${Schema.colId}
+                  AND v.${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})
+                LIMIT 1) as next_ref
+        FROM ${Schema.bibleTextTable} s
+        WHERE s.${Schema.colReference} = 19119000
+          AND s.${Schema.colFormat} IN ('s1', 's2')
+        ORDER BY s.${Schema.colId} ASC;
+      ''');
+      expect(rows, isNotEmpty);
+      expect((rows.first['next_ref'] as int) % 1000, equals(1));
+    });
+
     test('section headings (s1, s2) have non-empty text', () {
       final emptyHeadings =
           db.select('''
@@ -642,18 +717,50 @@ void main() {
       expect(count, greaterThan(440000));
     });
 
-    test('interlinear references are strictly monotonic (non-decreasing)', () {
-      final outOfOrder =
-          db.select('''
-        SELECT count(*) as c FROM (
-          SELECT ${Schema.ilColReference} as ref,
-                 LAG(${Schema.ilColReference}) OVER (ORDER BY ${Schema.ilColId}) as prev_ref
-          FROM ${Schema.interlinearTable}
-        ) WHERE prev_ref IS NOT NULL AND ref < prev_ref;
-      ''').first['c']
-              as int;
+    test('interlinear is WITHOUT ROWID with PRIMARY KEY (reference, _id) and sequential per-verse _id', () {
+      final ddl = db
+          .select(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${Schema.interlinearTable}';",
+          )
+          .first['sql'] as String;
+      expect(ddl.toUpperCase(), contains('WITHOUT ROWID'));
+      expect(ddl, contains('PRIMARY KEY (reference, _id)'));
 
-      expect(outOfOrder, equals(0));
+      final badSequences = db.select('''
+        SELECT ${Schema.ilColReference}, MIN(${Schema.ilColId}) as min_id,
+               MAX(${Schema.ilColId}) as max_id, COUNT(*) as cnt
+        FROM ${Schema.interlinearTable}
+        GROUP BY ${Schema.ilColReference}
+        HAVING min_id != 1 OR max_id != cnt;
+      ''');
+      expect(badSequences, isEmpty);
+    });
+
+    test('interlinear LEFT JOIN pos parity and Matt 3:11 recovery', () {
+      final rawCount = db
+          .select('SELECT COUNT(*) as c FROM ${Schema.interlinearTable};')
+          .first['c'] as int;
+      final leftJoinCount = db
+          .select('''
+            SELECT COUNT(*) as c
+            FROM ${Schema.interlinearTable} i
+            JOIN ${Schema.originalLanguageTable} o ON i.${Schema.ilColOriginal} = o.${Schema.olColId}
+            JOIN ${Schema.englishTable} e ON i.${Schema.ilColEnglish} = e.${Schema.engColId}
+            LEFT JOIN ${Schema.partOfSpeechTable} p ON i.${Schema.ilColPartOfSpeech} = p.${Schema.posColId};
+          ''')
+          .first['c'] as int;
+      expect(leftJoinCount, equals(rawCount));
+
+      final matt311 = db.select('''
+        SELECT o.${Schema.olColWord} as word, p.${Schema.posColName} as pos
+        FROM ${Schema.interlinearTable} i
+        JOIN ${Schema.originalLanguageTable} o ON i.${Schema.ilColOriginal} = o.${Schema.olColId}
+        LEFT JOIN ${Schema.partOfSpeechTable} p ON i.${Schema.ilColPartOfSpeech} = p.${Schema.posColId}
+        WHERE i.${Schema.ilColReference} = 40003011
+          AND o.${Schema.olColWord} = 'ὑμᾶς';
+      ''');
+      expect(matt311, isNotEmpty);
+      expect(matt311.first['pos'], equals('PPro-A2P'));
     });
 
     test('interlinear does not contain verse 0 references', () {
@@ -923,7 +1030,7 @@ void main() {
       expect(indexes, contains('idx_bible_ref'));
     });
 
-    test('interlinear table has reference, strongs, and original indexes', () {
+    test('interlinear table has covering strongs and original indexes without idx_il_ref', () {
       final indexes = db
           .select(
             "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'interlinear';",
@@ -932,18 +1039,162 @@ void main() {
           .toList();
       expect(
         indexes,
-        containsAll(['idx_il_ref', 'idx_il_strongs', 'idx_il_original']),
+        containsAll(['idx_il_strongs', 'idx_il_original']),
+      );
+      expect(indexes, isNot(contains('idx_il_ref')));
+    });
+
+    test('EXPLAIN QUERY PLAN uses PK, covering indexes, and lemma_norm index', () {
+      String planOf(String sql) => db
+          .select('EXPLAIN QUERY PLAN $sql')
+          .map((r) => r['detail'] as String)
+          .join(' | ');
+
+      expect(
+        planOf(
+          'SELECT * FROM interlinear WHERE reference = 1001001 ORDER BY _id;',
+        ),
+        contains('USING PRIMARY KEY'),
+      );
+      expect(
+        planOf(
+          'SELECT DISTINCT reference FROM interlinear WHERE language = 0 AND strongs = 430 ORDER BY reference;',
+        ),
+        contains('USING COVERING INDEX idx_il_strongs'),
+      );
+      expect(
+        planOf(
+          'SELECT DISTINCT reference FROM interlinear WHERE original = 1 ORDER BY reference;',
+        ),
+        contains('USING COVERING INDEX idx_il_original'),
+      );
+      expect(
+        planOf(
+          "SELECT c.content FROM lexicon_entry e JOIN lexicon_content c ON e.content_id = c._id WHERE e.language = 0 AND e.lemma_norm = 'אל';",
+        ),
+        contains('USING INDEX idx_lex_lemma_norm'),
       );
     });
 
-    test('lexicon content is readable markdown text', () {
+    test('lexicon content is deduplicated readable markdown text', () {
+      final entryCount = db
+          .select('SELECT COUNT(*) as c FROM ${Schema.lexiconEntryTable};')
+          .first['c'] as int;
+      final contentCount = db
+          .select('SELECT COUNT(*) as c FROM ${Schema.lexiconContentTable};')
+          .first['c'] as int;
+      expect(contentCount, greaterThan(0));
+      expect(contentCount, lessThan(entryCount));
+
       final row = db.select('''
-        SELECT language, strongs, lemma, content FROM lexicon_entry
-        WHERE language = 2 AND strongs = 1 LIMIT 1;
+        SELECT e.language, e.strongs, e.lemma, c.content
+        FROM lexicon_entry e
+        JOIN lexicon_content c ON e.content_id = c._id
+        WHERE e.language = 2 AND e.strongs = 1
+        LIMIT 1;
       ''').first;
       final text = row['content'] as String;
       expect(text, contains('ἄλφα'));
       expect(text, contains('alpha'));
+    });
+
+    test('lexicon Strong\'s coverage meets v39 threshold with symmetric Hebrew/Aramaic fallback', () {
+      final lexKeys = db
+          .select(
+            'SELECT DISTINCT ${Schema.lexColLanguage} as l, ${Schema.lexColStrongs} as s '
+            'FROM ${Schema.lexiconEntryTable} WHERE ${Schema.lexColStrongs} > 0;',
+          )
+          .map((r) => (r['l'] as int, r['s'] as int))
+          .toSet();
+
+      final usedCounts = db.select(
+        'SELECT ${Schema.ilColLanguage} as l, ${Schema.ilColStrongsNumber} as s, COUNT(*) as cnt '
+        'FROM ${Schema.interlinearTable} '
+        'WHERE ${Schema.ilColStrongsNumber} > 0 '
+        'GROUP BY l, s;',
+      );
+
+      int missingTokens = 0;
+      int missingKeys = 0;
+      for (final row in usedCounts) {
+        final lang = row['l'] as int;
+        final strongs = row['s'] as int;
+        final cnt = row['cnt'] as int;
+        final found = lexKeys.contains((lang, strongs)) ||
+            (lang == 0 && lexKeys.contains((1, strongs))) ||
+            (lang == 1 && lexKeys.contains((0, strongs)));
+        if (!found) {
+          missingKeys++;
+          missingTokens += cnt;
+        }
+      }
+
+      expect(missingTokens, lessThanOrEqualTo(100));
+      expect(missingKeys, lessThanOrEqualTo(45));
+    });
+
+    test('lex: cross-links resolve >= 99.0% via indexed lemma and lemma_norm', () {
+      final exactLemmas = <(int, String)>{};
+      final normLemmas = <(int, String)>{};
+      for (final row in db.select(
+        'SELECT ${Schema.lexColLanguage} as l, ${Schema.lexColLemma} as lemma, '
+        '${Schema.lexColLemmaNorm} as lemma_norm FROM ${Schema.lexiconEntryTable};',
+      )) {
+        final l = row['l'] as int;
+        exactLemmas.add((l, row['lemma'] as String));
+        normLemmas.add((l, row['lemma_norm'] as String));
+      }
+
+      final lexLinkRegex = RegExp(r'\]\(lex:([^)]+)\)');
+      final hebrewRegex = RegExp(r'[\u0590-\u05FF]');
+      int total = 0;
+      int resolved = 0;
+
+      for (final row in db.select(
+        'SELECT ${Schema.lexContentColContent} as content FROM ${Schema.lexiconContentTable};',
+      )) {
+        final content = row['content'] as String;
+        for (final m in lexLinkRegex.allMatches(content)) {
+          final target = m.group(1)!.trim();
+          if (target.isEmpty) continue;
+          total++;
+          final langs = hebrewRegex.hasMatch(target) ? [0, 1] : [2];
+          var hit = false;
+          for (final l in langs) {
+            if (exactLemmas.contains((l, target)) ||
+                normLemmas.contains((l, normalizeLexiconLemma(target, l)))) {
+              hit = true;
+              break;
+            }
+          }
+          if (hit) resolved++;
+        }
+      }
+
+      // Deduplicated across lexicon_content (3,264 unique lex: link occurrences)
+      expect(total, greaterThan(3000));
+      final rate = resolved / total;
+      expect(
+        rate,
+        greaterThanOrEqualTo(0.99),
+        reason: 'Only resolved $resolved / $total lex: links (${(rate * 100).toStringAsFixed(2)}%)',
+      );
+    });
+
+    test('flutter_app asset database.db matches builder output SHA-256', () async {
+      final builderDb = File('database.db');
+      final assetDb = File('../flutter_app/assets/database/database.db');
+      expect(builderDb.existsSync(), isTrue);
+      expect(assetDb.existsSync(), isTrue);
+
+      final builderHash = await sha256.bind(builderDb.openRead()).first;
+      final assetHash = await sha256.bind(assetDb.openRead()).first;
+      expect(
+        assetHash.toString(),
+        equals(builderHash.toString()),
+        reason:
+            'Asset database.db is out of sync! Run: cd database_builder && dart run bin/main.dart --sync-asset',
+      );
     });
 
     test(

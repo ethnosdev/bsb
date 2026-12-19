@@ -1,4 +1,25 @@
 class Schema {
+  /// Schema & content version stamped into `PRAGMA user_version` and checked
+  /// by `flutter_app`'s `DatabaseHelper`.
+  static const int databaseVersion = 39;
+
+  /// Non-verse paragraph formats excluded from verse search, section heading
+  /// target resolution, and plain verse text extraction.
+  static const List<String> nonVerseFormats = [
+    's1',
+    's2',
+    'r',
+    'd',
+    'ms',
+    'mr',
+    'qa',
+    'b',
+  ];
+
+  /// SQL `IN (...)` literal list matching [nonVerseFormats].
+  static const String nonVerseFormatsSql =
+      "'s1', 's2', 'r', 'd', 'ms', 'mr', 'qa', 'b'";
+
   // Bible table
   static const String bibleTextTable = "bible";
 
@@ -12,7 +33,7 @@ class Schema {
 
   static const String createBsbTable = '''
   CREATE TABLE IF NOT EXISTS $bibleTextTable (
-    $colId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $colId INTEGER PRIMARY KEY,
     $colReference INTEGER NOT NULL,
     $colText TEXT NOT NULL,
     $colFormat TEXT NOT NULL
@@ -71,7 +92,7 @@ class Schema {
   // SQL statements
   static const String createInterlinearTable = '''
   CREATE TABLE IF NOT EXISTS $interlinearTable (
-    $ilColId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $ilColId INTEGER NOT NULL,
     $ilColReference INTEGER NOT NULL,
     $ilColLanguage INTEGER NOT NULL,
     $ilColOriginal INTEGER NOT NULL,
@@ -79,22 +100,45 @@ class Schema {
     $ilColStrongsNumber INTEGER NOT NULL,
     $ilColEnglish INTEGER NOT NULL,
     $ilColPunctuation TEXT,
-    $ilColBsbSort INTEGER NOT NULL
-  )
+    $ilColBsbSort INTEGER NOT NULL,
+    PRIMARY KEY ($ilColReference, $ilColId)
+  ) WITHOUT ROWID
   ''';
 
+  // NOTE: Do NOT add a partial `WHERE strongs > 0` clause to idx_il_strongs.
+  // SQLite ignores partial indexes for parameterized `strongs = ?` queries and
+  // falls back to a full table scan. Because `interlinear` is WITHOUT ROWID
+  // with PRIMARY KEY (reference, _id), both non-partial secondary indexes
+  // automatically cover `reference` and `_id`. `idx_il_ref` is dropped because
+  // the clustered PRIMARY KEY already serves `WHERE reference = ? ORDER BY _id`.
   static const String createInterlinearIndexes = '''
-  CREATE INDEX IF NOT EXISTS idx_il_ref ON $interlinearTable($ilColReference);
   CREATE INDEX IF NOT EXISTS idx_il_strongs ON $interlinearTable($ilColLanguage, $ilColStrongsNumber);
   CREATE INDEX IF NOT EXISTS idx_il_original ON $interlinearTable($ilColOriginal);
   ''';
 
   static const String insertInterlinear = '''
     INSERT INTO $interlinearTable (
-      $ilColReference, $ilColLanguage,
+      $ilColId, $ilColReference, $ilColLanguage,
       $ilColOriginal, $ilColPartOfSpeech, $ilColStrongsNumber,
       $ilColEnglish, $ilColPunctuation, $ilColBsbSort
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ''';
+
+  // Lexicon content table (deduplicated uncompressed Markdown text)
+  static const String lexiconContentTable = "lexicon_content";
+
+  static const String lexContentColId = '_id';
+  static const String lexContentColContent = 'content';
+
+  static const String createLexiconContentTable = '''
+  CREATE TABLE IF NOT EXISTS $lexiconContentTable (
+    $lexContentColId INTEGER PRIMARY KEY,
+    $lexContentColContent TEXT NOT NULL
+  )
+  ''';
+
+  static const String insertLexiconContent = '''
+    INSERT INTO $lexiconContentTable ($lexContentColContent) VALUES (?)
   ''';
 
   // Lexicon entry table
@@ -104,27 +148,30 @@ class Schema {
   static const String lexColLanguage = 'language';
   static const String lexColStrongs = 'strongs';
   static const String lexColLemma = 'lemma';
-  static const String lexColContent = 'content';
+  static const String lexColLemmaNorm = 'lemma_norm';
+  static const String lexColContentId = 'content_id';
 
   static const String createLexiconEntryTable = '''
   CREATE TABLE IF NOT EXISTS $lexiconEntryTable (
-    $lexColId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $lexColId INTEGER PRIMARY KEY,
     $lexColLanguage INTEGER NOT NULL,
     $lexColStrongs INTEGER NOT NULL,
     $lexColLemma TEXT NOT NULL,
-    $lexColContent TEXT NOT NULL
+    $lexColLemmaNorm TEXT NOT NULL,
+    $lexColContentId INTEGER NOT NULL
   )
   ''';
 
   static const String createLexiconIndexes = '''
   CREATE INDEX IF NOT EXISTS idx_lex_strongs ON $lexiconEntryTable($lexColLanguage, $lexColStrongs);
   CREATE INDEX IF NOT EXISTS idx_lex_lemma ON $lexiconEntryTable($lexColLemma);
+  CREATE INDEX IF NOT EXISTS idx_lex_lemma_norm ON $lexiconEntryTable($lexColLanguage, $lexColLemmaNorm);
   ''';
 
   static const String insertLexiconEntry = '''
     INSERT INTO $lexiconEntryTable (
-      $lexColLanguage, $lexColStrongs, $lexColLemma, $lexColContent
-    ) VALUES (?, ?, ?, ?)
+      $lexColLanguage, $lexColStrongs, $lexColLemma, $lexColLemmaNorm, $lexColContentId
+    ) VALUES (?, ?, ?, ?, ?)
   ''';
 
   // Part of speech table
@@ -135,7 +182,7 @@ class Schema {
 
   static const String createPartOfSpeechTable = '''
   CREATE TABLE IF NOT EXISTS $partOfSpeechTable (
-    $posColId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $posColId INTEGER PRIMARY KEY,
     $posColName TEXT NOT NULL
   )
   ''';
@@ -152,7 +199,7 @@ class Schema {
 
   static const String createOriginalLanguageTable = '''
   CREATE TABLE IF NOT EXISTS $originalLanguageTable (
-    $olColId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $olColId INTEGER PRIMARY KEY,
     $olColWord TEXT NOT NULL
   )
   ''';
@@ -169,7 +216,7 @@ class Schema {
 
   static const String createEnglishTable = '''
   CREATE TABLE IF NOT EXISTS $englishTable (
-    $engColId INTEGER PRIMARY KEY AUTOINCREMENT,
+    $engColId INTEGER PRIMARY KEY,
     $engColWord TEXT NOT NULL
   )
   ''';

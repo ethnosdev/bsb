@@ -117,8 +117,6 @@ bool _isUpperGamma(String char) => char == 'Γ';
 bool _isLowerGamma(String char) => char == 'γ';
 
 final _hReplacements = {
-  'Ἱ': 'I',
-  'Ἵ': 'I',
   'ἵ': 'i',
   'ἷ': 'i',
   'ἱ': 'i',
@@ -297,6 +295,7 @@ final _directReplacements = {
   '’': '’',
   '᾽': '᾽',
   '¦': '¦',
+  '‿': '',
 };
 
 final _hebrewEndMarkerRegex = RegExp(r'[\u05C3][פס]?$|[פס]$|[־-]$');

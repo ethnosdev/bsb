@@ -3,6 +3,33 @@ import 'package:database_builder/src/language/language.dart';
 import 'lexicon_record.dart';
 
 class BdbParser {
+  /// Verified curated Strong's supplements for high-frequency BDB entries whose
+  /// upstream CSV Strong's column is empty or contains a typo.
+  static const Map<String, List<int>> _supplementStrongsByBdbId = {
+    'BDB5385': [5375], // נָשָׂא (655x) — verb: lift, carry, take
+    'BDB7372': [4725], // מָקוֺם (401x) — noun: place (upstream sn_col empty)
+    'BDB5777': [5668], // II. עָבוּר (49x) — on account of, sake (CSV typo H5666)
+    'BDB548': [553],   // אָמֵץ (41x) — verb: be stout, strong, alert (CSV typo H533)
+    'BDB3549': [4138], // מוֺלֶ֫דֶת (22x) — kindred, birth (CSV typo H4038)
+    'BDB5555': [5503], // סָחַר (21x) — verb: go around, trade (CSV typo H5502)
+    'BDB9973': [8133], // שְׁנָא (21x, Aramaic) — verb: change (CSV typo H8128)
+    'BDB893': [887],   // בָּאַשׁ (18x) — verb: stink (CSV typo H807)
+    'BDB4526': [4118], // I. מַהֵר (17x) — adj: hastening, speedy (CSV tagged H4116)
+    'BDB9251': [8646], // תֶּ֫רַח (13x) — Terah (CSV typo H8648)
+    'BDB2217': [8419], // תַּהְפֻּכָה (10x) — perversity (CSV typo H5419)
+    'BDB5761': [5858], // II. עֵיבָל (8x) — Ebal (person, CSV typo H5658)
+    'BDB5762': [5858], // III. עֵיבָל (8x) — Ebal (mountain, CSV typo H5658)
+    'BDB3345': [2929], // טַלְמֹן (5x) — Talmon (CSV typo H2829)
+    'BDB7299': [6919], // קָדַח (5x) — verb: kindle (CSV typo H6916)
+    'BDB5782': [5687], // עָבוֺת (4x) — adj: interwoven foliage (CSV typo H5887)
+    'BDB9677': [4756], // מָרֵא (4x, Aramaic) — lord (CSV typo H4576)
+    'BDB1882': [1746], // II. דּוּמָה (3x) — Dumah (CSV tagged H1748)
+    'BDB3864': [4195], // מוֺתָר (3x) — abundance (CSV typo H3195)
+    'BDB6369': [6165], // עָרַג (3x) — verb: long for (CSV typo H6166)
+    'BDB7623': [7083], // קֶ֫סֶת (3x) — inkhorn (CSV typo H7183)
+    'BDB7614': [7119], // קַר (3x) — adj: cool (CSV typo H7179)
+  };
+
   static List<LexiconRecord> parseFile(String filePath) {
     final file = File(filePath);
     final lines = file.readAsLinesSync();
@@ -28,6 +55,16 @@ class BdbParser {
         final num = int.tryParse(match.group(1)!);
         if (num != null && !strongsNumbers.contains(num)) {
           strongsNumbers.add(num);
+        }
+      }
+
+      final bdbId = cols[0].trim();
+      final extras = _supplementStrongsByBdbId[bdbId];
+      if (extras != null) {
+        for (final sn in extras) {
+          if (!strongsNumbers.contains(sn)) {
+            strongsNumbers.add(sn);
+          }
         }
       }
 
@@ -88,8 +125,11 @@ class BdbParser {
       final b = int.parse(m.group(1)!);
       final c = int.parse(m.group(2)!);
       final v = int.parse(m.group(3)!);
-      final packed = b * 1000000 + c * 1000 + v;
       final inner = m.group(4)?.trim() ?? '';
+      if (b < 1 || b > 66 || c < 1 || v < 0) {
+        return inner;
+      }
+      final packed = b * 1000000 + c * 1000 + v;
       return '[$inner](ref:$packed)';
     });
     // Fallback for any remaining <ref> tags
@@ -155,8 +195,21 @@ class BdbParser {
       (m) => '\n   • **${m.group(1)}** ',
     );
 
-    // Remaining <div class="point"> and </div>
+    // Convert editorial remark blocks and section dividers cleanly to Markdown.
+    // Strips the BDB double-asterisk marker `<b>**</b>` that previously became `******`.
+    text = text.replaceAll(
+      RegExp(r'<div class="remarks">\s*(?:<b>\*\*</b>\s*)?'),
+      '\n\n> ',
+    );
+    text = text.replaceAll(
+      RegExp(r'<div class="section">\s*'),
+      '\n\n',
+    );
+    // Strip any standalone `<b>**</b>` markers outside remarks blocks.
+    text = text.replaceAll(RegExp(r'<b>\*\*</b>'), '');
+    // Remaining <div ...> and </div>
     text = text.replaceAll('<div class="point">', '\n\n• ');
+    text = text.replaceAll(RegExp(r'<div\b[^>]*>'), '\n\n');
     text = text.replaceAll('</div>', '\n');
 
     // 8. Grammatical categories (Conjugations) onto new lines
@@ -170,10 +223,18 @@ class BdbParser {
     text = text.replaceAllMapped(conjRegex, (m) => '\n\n- *${m.group(1)}*');
 
     // 9. Formatting tags
-    text = text.replaceAllMapped(
-      RegExp(r'<b>(.*?)</b>', dotAll: true),
-      (m) => '**${m.group(1)}**',
-    );
+    // Unwrap nested <b>...</b> innermost-first so `<b><b>N.B.</b></b>` -> `**N.B.**`.
+    final innerBoldRegex = RegExp(r'<b>((?:(?!<b>).)*?)</b>', dotAll: true);
+    while (innerBoldRegex.hasMatch(text)) {
+      text = text.replaceAllMapped(innerBoldRegex, (m) {
+        final inner = m.group(1)!.trim();
+        if (inner.isEmpty) return '';
+        if (inner.startsWith('**') && inner.endsWith('**')) return inner;
+        return '**$inner**';
+      });
+    }
+    // Collapse any accidental `****` or `******` runs left by adjacent bolds.
+    text = text.replaceAll(RegExp(r'\*{4,}'), '');
     text = text.replaceAllMapped(
       RegExp(r'<highlightword>(.*?)</highlightword>', dotAll: true),
       (m) => '**${m.group(1)}**',
@@ -187,19 +248,19 @@ class BdbParser {
       (m) => '*${m.group(1)}*',
     );
 
-    // 10. Superscripts and subscripts
-    text = text.replaceAllMapped(
-      RegExp(r'<sup>(.*?)</sup>', dotAll: true),
-      (m) => '^${m.group(1)}',
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'<sub>(.*?)</sub>', dotAll: true),
-      (m) => '_${m.group(1)}',
-    );
+    // 10. Superscripts and subscripts (iterative for nested tags)
+    final innerSupRegex = RegExp(r'<sup>((?:(?!<sup>).)*?)</sup>', dotAll: true);
+    while (innerSupRegex.hasMatch(text)) {
+      text = text.replaceAllMapped(innerSupRegex, (m) => '^${m.group(1)}');
+    }
+    final innerSubRegex = RegExp(r'<sub>((?:(?!<sub>).)*?)</sub>', dotAll: true);
+    while (innerSubRegex.hasMatch(text)) {
+      text = text.replaceAllMapped(innerSubRegex, (m) => '_${m.group(1)}');
+    }
 
-    // 11. Foreign tags and unneeded tags
+    // 11. Foreign tags and unneeded/orphaned tags
     text = text.replaceAll(
-      RegExp(r'</?(?:bdbheb|bdbarc|grk|entry|big|u)>'),
+      RegExp(r'</?(?:bdbheb|bdbarc|grk|entry|big|u|b|sup|sub)>'),
       '',
     );
 

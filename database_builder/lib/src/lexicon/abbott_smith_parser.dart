@@ -1,9 +1,93 @@
 import 'dart:io';
+import 'package:database_builder/src/book_id.dart';
 import 'package:database_builder/src/language/language.dart';
 import 'package:xml/xml.dart';
 import 'lexicon_record.dart';
 
 class AbbottSmithParser {
+  /// Verified curated Strong's supplements for Abbott-Smith entries that are
+  /// untagged or filed under a parent/cognate Strong's number.
+  static const Map<String, List<int>> _supplementStrongsByEntryN = {
+    'πρῶτος|G4413': [4412],     // πρῶτον (58x) — adverbial neuter of πρῶτος
+    'ἅπτω|G681': [680],         // ἅπτομαι (35x) — middle of ἅπτω
+    'πρότερος|G4387': [4386],   // πρότερον (11x) — adverbial neuter
+    'ὕστερος|G5306': [5305],    // ὕστερον (11x) — adverbial neuter
+    'μοιχαλίς|G3426': [3428],   // μοιχαλίς (7x) — XML tagged G3426
+    'ἐνκακέω': [1573],          // ἐνκακέω (6x) — untagged in XML
+    'ὅστις|G3748': [3755],      // ὅτου (5x) — genitive of ὅστις
+    'συμβουλεύω|G4821': [4823], // συμβουλεύω (4x) — XML tagged G4821
+    'τετρακόσιοι': [5071],      // τετρακόσιοι (4x) — untagged in XML
+    'συμπόσιον|G4844': [4849],  // συμπόσιον (2x) — XML tagged G4844
+    'ἐκτενής|G1618': [1617],    // ἐκτενέστερον (1x) — comparative
+    'ἐλάχιστος|G1646': [1647],  // ἐλαχιστότερος (1x) — comparative
+    'σπουδαίως|G4709': [4708],  // σπουδαιοτέρως (1x) — comparative
+  };
+
+  static final RegExp _gluedBookChapterVerseRegex = RegExp(
+    r'^([1-3]?[A-Za-z]+)(\d+)[.:](\d+)$',
+  );
+  static final RegExp _fullBookChapterVerseRegex = RegExp(
+    r'^([1-3]?[A-Za-z]+)\.(\d+)[.:](\d+)$',
+  );
+  static final RegExp _chapterOnlyRegex = RegExp(
+    r'^([1-3]?[A-Za-z]+)\.(\d+)$',
+  );
+
+  /// Parses a canonical 66-book OSIS reference into a packed `BBCCCVVV`
+  /// starting-verse integer, or returns `null` for deuterocanonical/Apocrypha
+  /// or malformed references.
+  ///
+  /// Supports:
+  /// - Standard OSIS (`Luke.1.5`)
+  /// - Ranges (`Matt.26.26-Matt.26.28`, `Gen.4.4-10`) → packed start verse
+  /// - Colon verse separators (`1Cor.10:2`, `Acts.9:31`)
+  /// - `LXX:` prefixes (`LXX:Ps.30.4`)
+  /// - Missing-dot 2-part forms (`Mark14.39`, `1Cor15.29`)
+  /// - Chapter-only refs (`Gen.16`, `Dan.7`) → verse 1 of that chapter
+  static int? parseCanonicalOsisToPackedStart(String osisRef) {
+    var s = osisRef.trim();
+    if (s.isEmpty) return null;
+    if (s.startsWith('LXX:')) {
+      s = s.substring(4).trim();
+    }
+    // Take the starting bound of any OSIS range (e.g. "Matt.26.26-Matt.26.28").
+    final dashIdx = s.indexOf('-');
+    final startPart = (dashIdx >= 0 ? s.substring(0, dashIdx) : s).trim();
+    if (startPart.isEmpty) return null;
+
+    int? bookId;
+    int? chapter;
+    int? verse;
+
+    final fullMatch = _fullBookChapterVerseRegex.firstMatch(startPart);
+    if (fullMatch != null) {
+      bookId = _osisBookToId[fullMatch.group(1)!];
+      chapter = int.tryParse(fullMatch.group(2)!);
+      verse = int.tryParse(fullMatch.group(3)!);
+    } else {
+      final gluedMatch = _gluedBookChapterVerseRegex.firstMatch(startPart);
+      if (gluedMatch != null) {
+        bookId = _osisBookToId[gluedMatch.group(1)!];
+        chapter = int.tryParse(gluedMatch.group(2)!);
+        verse = int.tryParse(gluedMatch.group(3)!);
+      } else {
+        final chMatch = _chapterOnlyRegex.firstMatch(startPart);
+        if (chMatch != null) {
+          bookId = _osisBookToId[chMatch.group(1)!];
+          chapter = int.tryParse(chMatch.group(2)!);
+          verse = 1;
+        }
+      }
+    }
+
+    if (bookId == null || chapter == null || verse == null) return null;
+    final maxChapter = bookIdToChapterCountMap[bookId];
+    if (maxChapter == null || chapter < 1 || chapter > maxChapter || verse < 1) {
+      return null;
+    }
+    return bookId * 1000000 + chapter * 1000 + verse;
+  }
+
   static List<LexiconRecord> parseFile(String filePath) {
     final file = File(filePath);
     final document = XmlDocument.parse(file.readAsStringSync());
@@ -21,6 +105,15 @@ class AbbottSmithParser {
         final num = int.tryParse(match.group(1)!);
         if (num != null && !strongsNumbers.contains(num)) {
           strongsNumbers.add(num);
+        }
+      }
+
+      final extras = _supplementStrongsByEntryN[nAttr];
+      if (extras != null) {
+        for (final sn in extras) {
+          if (!strongsNumbers.contains(sn)) {
+            strongsNumbers.add(sn);
+          }
         }
       }
 
@@ -162,18 +255,14 @@ class AbbottSmithParser {
         if (innerText.isEmpty) return;
 
         if (osisRef != null) {
-          final parts = osisRef.split('.');
-          if (parts.length >= 3) {
-            final bookId = _osisBookToId[parts[0]];
-            final ch = int.tryParse(parts[1]);
-            final vs = int.tryParse(parts[2]);
-            if (bookId != null && ch != null && vs != null) {
-              final packed = bookId * 1000000 + ch * 1000 + vs;
-              buffer.write('[$innerText](ref:$packed)');
-              return;
-            }
+          final packed = parseCanonicalOsisToPackedStart(osisRef);
+          if (packed != null) {
+            buffer.write('[$innerText](ref:$packed)');
+          } else {
+            // Deuterocanonical/Apocrypha (Sir, Wis, 1-4Macc, Tob, Jdt, 1Esd, ...)
+            // or malformed OSIS refs render as plain text instead of dead links.
+            buffer.write(innerText);
           }
-          buffer.write('[$innerText](ref:$osisRef)');
           return;
         }
 
@@ -241,17 +330,16 @@ class AbbottSmithParser {
     'Mat': 40,
     'Mark': 41,
     'Mar': 41,
-    'Mark14': 41,
     'Luke': 42,
     'John': 43,
     'Acts': 44,
     'Act': 44,
     'Rom': 45,
     '1Cor': 46,
-    '1Cor15': 46,
     '2Cor': 47,
     'Gal': 48,
     'Eph': 49,
+    'Emph': 49,
     'Phil': 50,
     'Phi': 50,
     'Col': 51,

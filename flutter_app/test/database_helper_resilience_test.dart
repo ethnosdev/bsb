@@ -63,7 +63,7 @@ void main() {
   test('fresh install copies atomically and cleans stale .tmp file', () async {
     final assetBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,
-      version: 38,
+      version: Schema.databaseVersion,
       verseText: 'Genesis one verse one',
     );
     final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
@@ -97,14 +97,14 @@ void main() {
       dbPath,
       options: OpenDatabaseOptions(readOnly: true),
     );
-    expect(await raw.getVersion(), 38);
+    expect(await raw.getVersion(), Schema.databaseVersion);
     await raw.close();
   });
 
-  test('existing valid v38 database opens once without re-copying', () async {
+  test('existing valid current-version database opens once without re-copying', () async {
     final assetBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,
-      version: 38,
+      version: Schema.databaseVersion,
       verseText: 'Initial text',
     );
     final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
@@ -136,20 +136,20 @@ void main() {
     expect(lines.single.text, 'Initial text');
   });
 
-  test('outdated v37 database deletes old DB and upgrades to v38', () async {
-    final v37Bytes = await _buildMinimalDatabaseBytes(
+  test('outdated database deletes old DB and upgrades to current version', () async {
+    final oldBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,
-      version: 37,
-      verseText: 'Old v37 text',
+      version: Schema.databaseVersion - 1,
+      verseText: 'Old text',
     );
-    final v38Bytes = await _buildMinimalDatabaseBytes(
+    final newBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,
-      version: 38,
-      verseText: 'New v38 text',
+      version: Schema.databaseVersion,
+      verseText: 'New text',
     );
     final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
     final dbPath = p.join(dbDir.path, 'database.db');
-    await File(dbPath).writeAsBytes(v37Bytes, flush: true);
+    await File(dbPath).writeAsBytes(oldBytes, flush: true);
 
     var assetCalls = 0;
     final helper = DatabaseHelper(
@@ -157,7 +157,7 @@ void main() {
       databaseFactory: databaseFactoryFfi,
       assetLoader: (_) async {
         assetCalls++;
-        return _toByteData(v38Bytes);
+        return _toByteData(newBytes);
       },
       isApplePlatform: false,
     );
@@ -167,21 +167,21 @@ void main() {
     expect(assetCalls, 1);
     expect(File('$dbPath.tmp').existsSync(), isFalse);
     final lines = await helper.getChapter(1, 1);
-    expect(lines.single.text, 'New v38 text');
+    expect(lines.single.text, 'New text');
 
     await helper.close();
     final raw = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(readOnly: true),
     );
-    expect(await raw.getVersion(), 38);
+    expect(await raw.getVersion(), Schema.databaseVersion);
     await raw.close();
   });
 
   test('corrupt database.db triggers single clean recovery re-copy', () async {
-    final v38Bytes = await _buildMinimalDatabaseBytes(
+    final validBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,
-      version: 38,
+      version: Schema.databaseVersion,
       verseText: 'Recovered text',
     );
     final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
@@ -194,7 +194,7 @@ void main() {
       databaseFactory: databaseFactoryFfi,
       assetLoader: (_) async {
         assetCalls++;
-        return _toByteData(v38Bytes);
+        return _toByteData(validBytes);
       },
       isApplePlatform: false,
     );
@@ -240,7 +240,7 @@ void main() {
       () async {
         final assetBytes = await _buildMinimalDatabaseBytes(
           scratchDir: tempDir,
-          version: 38,
+          version: Schema.databaseVersion,
         );
         final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
         final expectedPath = p.join(dbDir.path, 'database.db');
@@ -281,7 +281,7 @@ void main() {
     test('swallows MissingPluginException cleanly on Apple platform', () async {
       final assetBytes = await _buildMinimalDatabaseBytes(
         scratchDir: tempDir,
-        version: 38,
+        version: Schema.databaseVersion,
       );
       final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
 
@@ -300,7 +300,7 @@ void main() {
     test('does not invoke excludeFromBackup on non-Apple platforms', () async {
       final assetBytes = await _buildMinimalDatabaseBytes(
         scratchDir: tempDir,
-        version: 38,
+        version: Schema.databaseVersion,
       );
       final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
       var called = false;
@@ -336,6 +336,7 @@ void main() {
       final origId = await db.rawInsert(Schema.insertOriginalLanguage, ['ὑμᾶς']);
       final engId = await db.rawInsert(Schema.insertEnglish, ['you']);
       await db.rawInsert(Schema.insertInterlinear, [
+        1,
         40003011,
         Language.greek.id,
         origId,
@@ -382,7 +383,7 @@ void main() {
           (w) =>
               w.word == 'ὑμᾶς' &&
               w.englishGloss == 'you' &&
-              w.partOfSpeech == '',
+              w.partOfSpeech == 'PPro-A2P',
         ),
         isTrue,
       );

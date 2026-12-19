@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 
@@ -22,7 +21,7 @@ typedef DatabaseBackupExcluder = Future<void> Function(String path);
 
 class DatabaseHelper {
   static const _databaseName = "database.db";
-  static const _databaseVersion = 38;
+  static const _databaseVersion = Schema.databaseVersion;
   static const _copyChunkSize = 256 * 1024; // 256 KiB chunks
   static const MethodChannel _backupChannel = MethodChannel(
     'dev.ethnos.bsb/audio_storage',
@@ -464,25 +463,47 @@ class DatabaseHelper {
     return resolveWordClusters(words);
   }
 
+  static final RegExp _hebrewCharsRegex = RegExp(r'[\u0590-\u05FF]');
+
+  static String _escapeLike(String input) => input
+      .replaceAll(r'\', r'\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+
   Future<String?> getLexiconContent(
     Language language,
     int strongsNumber,
   ) async {
-    final results = await _database.query(
-      Schema.lexiconEntryTable,
-      columns: [Schema.lexColContent],
-      where: '${Schema.lexColLanguage} = ? AND ${Schema.lexColStrongs} = ?',
-      whereArgs: [language.id, strongsNumber],
-      limit: 1,
-    );
-    if (results.isNotEmpty) {
-      final raw = results.first[Schema.lexColContent];
-      if (raw is Uint8List) {
-        return utf8.decode(zlib.decode(raw));
-      }
-      return raw as String?;
+    if (strongsNumber <= 0) return null;
+
+    Future<List<Map<String, Object?>>> queryLang(int langId) {
+      return _database.rawQuery(
+        'SELECT c.${Schema.lexContentColContent} AS content, '
+        'MIN(e.${Schema.lexColId}) AS first_id '
+        'FROM ${Schema.lexiconEntryTable} e '
+        'JOIN ${Schema.lexiconContentTable} c '
+        'ON e.${Schema.lexColContentId} = c.${Schema.lexContentColId} '
+        'WHERE e.${Schema.lexColLanguage} = ? AND e.${Schema.lexColStrongs} = ? '
+        'GROUP BY c.${Schema.lexContentColId} '
+        'ORDER BY first_id ASC',
+        [langId, strongsNumber],
+      );
     }
-    return null;
+
+    var results = await queryLang(language.id);
+    if (results.isEmpty &&
+        (language == Language.hebrew || language == Language.aramaic)) {
+      final fallbackLang = language == Language.hebrew
+          ? Language.aramaic
+          : Language.hebrew;
+      results = await queryLang(fallbackLang.id);
+    }
+
+    if (results.isEmpty) return null;
+    return results
+        .map((r) => r['content'] as String)
+        .where((s) => s.isNotEmpty)
+        .join('\n\n---\n\n');
   }
 
   Future<String?> getLexiconContentByLemma(
@@ -492,32 +513,82 @@ class DatabaseHelper {
     final cleanLemma = lemma.trim();
     if (cleanLemma.isEmpty) return null;
 
-    final whereClause = language != null
-        ? '(${Schema.lexColLanguage} = ? OR ${Schema.lexColLanguage} = ?) AND (${Schema.lexColLemma} = ? OR ${Schema.lexColLemma} LIKE ?)'
-        : '(${Schema.lexColLemma} = ? OR ${Schema.lexColLemma} LIKE ?)';
-    final whereArgs = language != null
-        ? [
-            language.id,
-            language == Language.hebrew ? Language.aramaic.id : language.id,
-            cleanLemma,
-            '%$cleanLemma%',
-          ]
-        : [cleanLemma, '%$cleanLemma%'];
-
-    final results = await _database.query(
-      Schema.lexiconEntryTable,
-      columns: [Schema.lexColContent],
-      where: whereClause,
-      whereArgs: whereArgs,
-      limit: 1,
-    );
-    if (results.isNotEmpty) {
-      final raw = results.first[Schema.lexColContent];
-      if (raw is Uint8List) {
-        return utf8.decode(zlib.decode(raw));
-      }
-      return raw as String?;
+    final List<int> candidateLangs;
+    if (language == Language.hebrew) {
+      candidateLangs = [Language.hebrew.id, Language.aramaic.id];
+    } else if (language == Language.aramaic) {
+      candidateLangs = [Language.aramaic.id, Language.hebrew.id];
+    } else if (language == Language.greek) {
+      candidateLangs = [Language.greek.id];
+    } else {
+      candidateLangs = _hebrewCharsRegex.hasMatch(cleanLemma)
+          ? [Language.hebrew.id, Language.aramaic.id]
+          : [Language.greek.id];
     }
+
+    String? joinRows(List<Map<String, Object?>> rows) {
+      if (rows.isEmpty) return null;
+      final contents = rows
+          .map((r) => r['content'] as String)
+          .where((s) => s.isNotEmpty)
+          .toList();
+      return contents.isEmpty ? null : contents.join('\n\n---\n\n');
+    }
+
+    // Tier 1: Exact `lemma = ?` using `idx_lex_lemma`, preferring primary language.
+    for (final langId in candidateLangs) {
+      final rows = await _database.rawQuery(
+        'SELECT c.${Schema.lexContentColContent} AS content, '
+        'MIN(e.${Schema.lexColId}) AS first_id '
+        'FROM ${Schema.lexiconEntryTable} e '
+        'JOIN ${Schema.lexiconContentTable} c '
+        'ON e.${Schema.lexColContentId} = c.${Schema.lexContentColId} '
+        'WHERE e.${Schema.lexColLemma} = ? AND e.${Schema.lexColLanguage} = ? '
+        'GROUP BY c.${Schema.lexContentColId} '
+        'ORDER BY first_id ASC',
+        [cleanLemma, langId],
+      );
+      final joined = joinRows(rows);
+      if (joined != null) return joined;
+    }
+
+    // Tier 2: Normalized `lemma_norm = ?` using `idx_lex_lemma_norm`.
+    for (final langId in candidateLangs) {
+      final norm = normalizeLexiconLemma(cleanLemma, langId);
+      if (norm.isEmpty) continue;
+      final rows = await _database.rawQuery(
+        'SELECT c.${Schema.lexContentColContent} AS content, '
+        'MIN(e.${Schema.lexColId}) AS first_id '
+        'FROM ${Schema.lexiconEntryTable} e '
+        'JOIN ${Schema.lexiconContentTable} c '
+        'ON e.${Schema.lexColContentId} = c.${Schema.lexContentColId} '
+        'WHERE e.${Schema.lexColLanguage} = ? AND e.${Schema.lexColLemmaNorm} = ? '
+        'GROUP BY c.${Schema.lexContentColId} '
+        'ORDER BY first_id ASC',
+        [langId, norm],
+      );
+      final joined = joinRows(rows);
+      if (joined != null) return joined;
+    }
+
+    // Tier 3: Escaped LIKE fallback only if Tiers 1-2 miss.
+    final escaped = '%${_escapeLike(cleanLemma)}%';
+    for (final langId in candidateLangs) {
+      final rows = await _database.rawQuery(
+        'SELECT c.${Schema.lexContentColContent} AS content '
+        'FROM ${Schema.lexiconEntryTable} e '
+        'JOIN ${Schema.lexiconContentTable} c '
+        'ON e.${Schema.lexColContentId} = c.${Schema.lexContentColId} '
+        'WHERE e.${Schema.lexColLanguage} = ? '
+        "AND e.${Schema.lexColLemma} LIKE ? ESCAPE '\\' "
+        'ORDER BY LENGTH(e.${Schema.lexColLemma}) ASC, e.${Schema.lexColId} ASC '
+        'LIMIT 1',
+        [langId, escaped],
+      );
+      final joined = joinRows(rows);
+      if (joined != null) return joined;
+    }
+
     return null;
   }
 
@@ -621,7 +692,7 @@ class DatabaseHelper {
              s.${Schema.colFormat} as heading_format,
              (SELECT v.${Schema.colReference} FROM ${Schema.bibleTextTable} v
               WHERE v.${Schema.colId} > s.${Schema.colId}
-                AND v.${Schema.colFormat} NOT IN ('s1', 's2', 'r', 'd', 'ms', 'b')
+                AND v.${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})
               LIMIT 1) as next_ref
       FROM ${Schema.bibleTextTable} s
       WHERE s.${Schema.colReference} >= ? AND s.${Schema.colReference} < ?
@@ -680,7 +751,7 @@ class DatabaseHelper {
     final rows = await _database.rawQuery('''
       SELECT ${Schema.colReference}, ${Schema.colText}
       FROM ${Schema.bibleTextTable}
-      WHERE ${Schema.colFormat} NOT IN ('s1', 's2', 'r', 'd', 'ms', 'mr', 'b', 'qa')
+      WHERE ${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})
         AND ${Schema.colReference} % 1000 != 0
       ORDER BY ${Schema.colId} ASC
     ''');
@@ -786,7 +857,7 @@ class DatabaseHelper {
           $docIdSubquery
         )
           $scopeClause
-          AND b.${Schema.colFormat} NOT IN ('s1', 's2', 'r', 'd', 'ms', 'mr', 'b', 'qa')
+          AND b.${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})
         GROUP BY b.${Schema.colReference}
         ORDER BY b.${Schema.colReference} ASC
         $limitClause
@@ -815,7 +886,7 @@ class DatabaseHelper {
       Schema.bibleTextTable,
       columns: [Schema.colText],
       where:
-          '${Schema.colReference} = ? AND ${Schema.colFormat} NOT IN (\'s1\', \'s2\', \'r\', \'d\', \'ms\', \'mr\', \'b\', \'qa\')',
+          '${Schema.colReference} = ? AND ${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})',
       whereArgs: [reference],
       orderBy: '${Schema.colId} ASC',
     );

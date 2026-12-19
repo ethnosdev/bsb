@@ -25,7 +25,7 @@ Future<void> createVerseSearchTable(DatabaseHelper dbHelper) async {
   final rows = db.select('''
     SELECT ${Schema.colReference}, ${Schema.colText}
     FROM ${Schema.bibleTextTable}
-    WHERE ${Schema.colFormat} NOT IN ('s1', 's2', 'r', 'd', 'ms', 'mr', 'b', 'qa')
+    WHERE ${Schema.colFormat} NOT IN (${Schema.nonVerseFormatsSql})
       AND ${Schema.colReference} % 1000 != 0
     ORDER BY ${Schema.colId} ASC
   ''');
@@ -39,15 +39,15 @@ Future<void> createVerseSearchTable(DatabaseHelper dbHelper) async {
     verses.putIfAbsent(ref, () => []).add(clean);
   }
 
-  dbHelper.beginTransaction();
-  for (final entry in verses.entries) {
-    final ref = entry.key;
-    final fullText = entry.value.join(' ');
+  dbHelper.transaction(() {
+    for (final entry in verses.entries) {
+      final ref = entry.key;
+      final fullText = entry.value.join(' ');
 
-    dbHelper.insertVerseSearch(
-      reference: ref,
-      text: fullText,
-    );
-  }
-  dbHelper.commitTransaction();
+      dbHelper.insertVerseSearch(
+        reference: ref,
+        text: fullText,
+      );
+    }
+  });
 }

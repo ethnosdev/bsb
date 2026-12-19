@@ -3,25 +3,29 @@ import 'package:database_builder/src/language/language.dart';
 import 'book_id.dart';
 import 'database_helper.dart';
 
+String _extractPos(List<String> columns) {
+  final primary = columns[9].trim();
+  if (primary.isNotEmpty) return primary;
+  return columns[8].trim();
+}
+
 /// Returns maps of original/pos/english values and their corresponding row IDs
 (Map<String, int>, Map<String, int>, Map<String, int>) createForeignTables(
   DatabaseHelper dbHelper,
   List<List<String>> rows,
 ) {
-
   final Map<String, int> originalMap = {};
   final Set<String> uniqueOriginal = {};
   int originalColumn = 5;
 
   final Map<String, int> posMap = {};
   final Set<String> uniquePos = {};
-  int posColumn = 9;
 
   final Map<String, int> englishMap = {};
   final Set<String> uniqueEnglish = {};
   int englishColumn = 18;
 
-  // Collect unique POS values
+  // Collect unique values
   for (int i = 0; i < rows.length; i++) {
     if (i > 0 && i % 50000 == 0) {
       print('Processing line $i');
@@ -32,7 +36,7 @@ import 'database_helper.dart';
       if (original.isNotEmpty) {
         uniqueOriginal.add(original);
       }
-      final pos = columns[posColumn].trim();
+      final pos = _extractPos(columns);
       if (pos.isNotEmpty) {
         uniquePos.add(pos);
       }
@@ -45,37 +49,37 @@ import 'database_helper.dart';
 
   int progress = 0;
   print('Inserting original values into the database');
-  dbHelper.beginTransaction();
-  for (var original in uniqueOriginal) {
-    if (progress % 10000 == 0) {
-      print('Inserting original values: $progress');
+  dbHelper.transaction(() {
+    for (var original in uniqueOriginal) {
+      if (progress % 10000 == 0) {
+        print('Inserting original values: $progress');
+      }
+      final rowId = dbHelper.insertOriginalLanguage(word: original);
+      originalMap[original] = rowId;
+      progress++;
     }
-    final rowId = dbHelper.insertOriginalLanguage(word: original);
-    originalMap[original] = rowId;
-    progress++;
-  }
-  dbHelper.commitTransaction();
+  });
 
   print('Inserting POS values into the database');
-  dbHelper.beginTransaction();
-  for (var pos in uniquePos) {
-    final rowId = dbHelper.insertPartOfSpeech(name: pos);
-    posMap[pos] = rowId;
-  }
-  dbHelper.commitTransaction();
+  dbHelper.transaction(() {
+    for (var pos in uniquePos) {
+      final rowId = dbHelper.insertPartOfSpeech(name: pos);
+      posMap[pos] = rowId;
+    }
+  });
 
   print('Inserting English values into the database');
-  dbHelper.beginTransaction();
-  progress = 0;
-  for (var english in uniqueEnglish) {
-    if (progress % 10000 == 0) {
-      print('Inserting English values: $progress');
+  dbHelper.transaction(() {
+    progress = 0;
+    for (var english in uniqueEnglish) {
+      if (progress % 10000 == 0) {
+        print('Inserting English values: $progress');
+      }
+      final rowId = dbHelper.insertEnglish(word: english);
+      englishMap[english] = rowId;
+      progress++;
     }
-    final rowId = dbHelper.insertEnglish(word: english);
-    englishMap[english] = rowId;
-    progress++;
-  }
-  dbHelper.commitTransaction();
+  });
 
   return (originalMap, posMap, englishMap);
 }
@@ -93,66 +97,60 @@ Future<void> createInterlinearTable(
 
   List<InterlinearWord> verseWords = [];
 
-  dbHelper.beginTransaction();
-  for (int i = 0; i < rows.length; i++) {
-    if (i > 0 && i % 10000 == 0) {
-      print('Processing line $i');
-    }
-    final columns = rows[i];
-
-    if (columns[5].isEmpty) {
-      if (verseWords.isNotEmpty) {
-        dbHelper.insertInterlinearVerse(verseWords, bookId, chapter, verse);
-        verseWords = [];
-        bookId = 0;
-        chapter = 0;
-        verse = 0;
+  dbHelper.transaction(() {
+    for (int i = 0; i < rows.length; i++) {
+      if (i > 0 && i % 10000 == 0) {
+        print('Processing line $i');
       }
-      continue;
-    }
-    final original = originalMap[columns[5].trim()]!;
+      final columns = rows[i];
 
-    final reference = columns[12];
-    if (reference.isNotEmpty) {
-      (bookId, chapter, verse) = _parseReference(reference);
-    }
+      if (columns[5].isEmpty) {
+        if (verseWords.isNotEmpty) {
+          dbHelper.insertInterlinearVerse(verseWords, bookId, chapter, verse);
+          verseWords = [];
+          bookId = 0;
+          chapter = 0;
+          verse = 0;
+        }
+        continue;
+      }
+      final original = originalMap[columns[5].trim()]!;
 
-    final language = Language.fromString(columns[4]);
-    // final transliteration = columns[7];
-    final partOfSpeech = posMap[columns[9].trim()] ?? -1;
-    if (partOfSpeech == -1) {
-      // print('No POS for $original ($bookId, $chapter, $verse)');
-    }
-    final strongsCol = (language == Language.greek) ? 11 : 10;
-    final strongsNumber = int.tryParse(columns[strongsCol]) ?? -1;
-    if (strongsNumber == -1) {
-      // print('No strongs number for $original ($bookId, $chapter, $verse)');
-    }
-    var english = _cleanEnglish(columns[18]);
-    if (english.isEmpty) {
-      english = '-';
-    }
-    final englishId = englishMap[english]!;
+      final reference = columns[12];
+      if (reference.isNotEmpty) {
+        (bookId, chapter, verse) = _parseReference(reference);
+      }
 
-    final punctuation = _cleanPunctuation(columns[19]);
-    final bsbSort = int.tryParse(columns[2].trim()) ?? 0;
+      final language = Language.fromString(columns[4]);
+      final posText = _extractPos(columns);
+      final partOfSpeech = posText.isEmpty ? -1 : (posMap[posText] ?? -1);
+      final strongsCol = (language == Language.greek) ? 11 : 10;
+      final strongsNumber = int.tryParse(columns[strongsCol]) ?? -1;
+      var english = _cleanEnglish(columns[18]);
+      if (english.isEmpty) {
+        english = '-';
+      }
+      final englishId = englishMap[english]!;
 
-    verseWords.add(
-      InterlinearWord(
-        language: language.id,
-        original: original,
-        partOfSpeech: partOfSpeech,
-        strongsNumber: strongsNumber,
-        english: englishId,
-        punctuation: punctuation.trim().isEmpty ? null : punctuation,
-        bsbSort: bsbSort,
-      ),
-    );
-  }
-  if (verseWords.isNotEmpty) {
-    dbHelper.insertInterlinearVerse(verseWords, bookId, chapter, verse);
-  }
-  dbHelper.commitTransaction();
+      final punctuation = _cleanPunctuation(columns[19]);
+      final bsbSort = int.tryParse(columns[2].trim()) ?? 0;
+
+      verseWords.add(
+        InterlinearWord(
+          language: language.id,
+          original: original,
+          partOfSpeech: partOfSpeech,
+          strongsNumber: strongsNumber,
+          english: englishId,
+          punctuation: punctuation.trim().isEmpty ? null : punctuation,
+          bsbSort: bsbSort,
+        ),
+      );
+    }
+    if (verseWords.isNotEmpty) {
+      dbHelper.insertInterlinearVerse(verseWords, bookId, chapter, verse);
+    }
+  });
 }
 
 final _htmlTagRegex = RegExp(r'<[^>]+>');

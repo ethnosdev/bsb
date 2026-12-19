@@ -172,4 +172,33 @@ void main() {
       ),
     );
   });
+
+  test('rejects duplicate voiceId across configured audio datasets', () async {
+    await expectLater(
+      () => createAudioChapterSizesTable(
+        dbHelper,
+        voices: const [
+          AudioVoiceDataset(
+            voiceId: 2,
+            slug: 'a',
+            timingsFilePath: '',
+            sizesFilePath: '',
+          ),
+          AudioVoiceDataset(
+            voiceId: 2,
+            slug: 'b',
+            timingsFilePath: '',
+            sizesFilePath: '',
+          ),
+        ],
+      ),
+      throwsA(
+        isA<AudioChapterSizesValidationException>().having(
+          (e) => e.violations.join('\n'),
+          'violations',
+          contains('Duplicate audio voiceId configured: 2'),
+        ),
+      ),
+    );
+  });
 }

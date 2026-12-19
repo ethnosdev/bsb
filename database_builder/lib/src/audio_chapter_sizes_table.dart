@@ -37,6 +37,15 @@ Future<void> createAudioChapterSizesTable(
   DatabaseHelper dbHelper, {
   List<AudioVoiceDataset> voices = defaultAudioVoiceDatasets,
 }) async {
+  final seenVoiceIds = <int>{};
+  for (final voice in voices) {
+    if (!seenVoiceIds.add(voice.voiceId)) {
+      throw AudioChapterSizesValidationException([
+        'Duplicate audio voiceId configured: ${voice.voiceId}',
+      ]);
+    }
+  }
+
   final allRecords = <AudioChapterSizeRecord>[];
   for (final voice in voices) {
     final records = await parseAndValidateAudioChapterSizes(
@@ -46,8 +55,7 @@ Future<void> createAudioChapterSizesTable(
     allRecords.addAll(records);
   }
 
-  dbHelper.beginTransaction();
-  try {
+  dbHelper.transaction(() {
     for (final record in allRecords) {
       dbHelper.insertAudioChapterSize(
         voiceId: record.voiceId,
@@ -55,11 +63,7 @@ Future<void> createAudioChapterSizesTable(
         sizeBytes: record.sizeBytes,
       );
     }
-    dbHelper.commitTransaction();
-  } catch (e) {
-    dbHelper.database.execute('ROLLBACK;');
-    rethrow;
-  }
+  });
 }
 
 /// Parses and validates the headerless chapter sizes TSV file at [sizesFilePath].

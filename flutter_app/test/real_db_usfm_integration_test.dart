@@ -11,6 +11,7 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
+import 'package:database_builder/database_builder.dart';
 import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
@@ -449,5 +450,50 @@ void main() {
         expect(words[2].style.fontStyle, isNot(equals(FontStyle.italic)));
       },
     );
+
+    test('v39 adapter: getLexiconContent, homographs, fallback, lemma_norm, and Psalm 119 heading', () async {
+      final h5375 = await dbHelper.getLexiconContent(Language.hebrew, 5375);
+      expect(h5375, isNotNull);
+      expect(h5375, contains('נָשָׂא'));
+
+      final h4725 = await dbHelper.getLexiconContent(Language.hebrew, 4725);
+      expect(h4725, isNotNull);
+      expect(h4725, contains('מָקוֺם'));
+
+      final g4412 = await dbHelper.getLexiconContent(Language.greek, 4412);
+      expect(g4412, isNotNull);
+      expect(g4412, contains('πρῶτος'));
+
+      final h2416 = await dbHelper.getLexiconContent(Language.hebrew, 2416);
+      expect(h2416, isNotNull);
+      expect(h2416, contains('\n\n---\n\n'));
+
+      expect(await dbHelper.getLexiconContent(Language.hebrew, -1), isNull);
+
+      final pointedEl = await dbHelper.getLexiconContentByLemma(
+        Language.hebrew,
+        'אֵל',
+      );
+      expect(pointedEl, isNotNull);
+      expect(pointedEl, isNot(contains('אֲבִיאֵל')));
+
+      final unpointedEl = await dbHelper.getLexiconContentByLemma(
+        Language.hebrew,
+        'אל',
+      );
+      expect(unpointedEl, isNotNull);
+
+      final aramaicElah = await dbHelper.getLexiconContentByLemma(
+        Language.aramaic,
+        'אלה',
+      );
+      expect(aramaicElah, isNotNull);
+
+      final psalmHeadings = await dbHelper.getSectionHeadings(19);
+      final lampHeading = psalmHeadings.firstWhere(
+        (h) => h.chapter == 119 && h.text == 'Your Word Is a Lamp to My Feet',
+      );
+      expect(lampHeading.verse, equals(1));
+    });
   });
 }

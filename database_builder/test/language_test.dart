@@ -162,6 +162,8 @@ void main() {
       expect(transliterateGreek('ὁ'), equals('ho'));
       expect(transliterateGreek('Λόγος'), equals('Logos'));
       expect(transliterateGreek('Θεός'), equals('Theos'));
+      expect(transliterateGreek('μή‿'), equals('mē'));
+      expect(transliterateGreek('Ἵνα‿'), equals('Hina'));
     });
   });
 

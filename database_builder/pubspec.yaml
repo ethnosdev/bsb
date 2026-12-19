@@ -1,10 +1,10 @@
 name: database_builder
-description: A sample command-line application.
+description: Build tool and shared schema for the Berean Standard Bible SQLite database.
 version: 1.0.0
 publish_to: none
 
 environment:
-  sdk: ^3.13.0
+  sdk: ^3.14.0
 
 dependencies:
   path: ^1.9.1
@@ -15,6 +15,7 @@ dependencies:
   xml: ^7.0.1
 
 dev_dependencies:
+  crypto: ^3.0.7
   lints: ^6.1.0
   test: ^1.24.0
 

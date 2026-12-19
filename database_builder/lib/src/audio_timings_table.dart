@@ -67,6 +67,15 @@ Future<void> createAudioTimingsTable(
   DatabaseHelper dbHelper, {
   List<AudioVoiceDataset> voices = defaultAudioVoiceDatasets,
 }) async {
+  final seenVoiceIds = <int>{};
+  for (final voice in voices) {
+    if (!seenVoiceIds.add(voice.voiceId)) {
+      throw AudioTimingsValidationException([
+        'Duplicate audio voiceId configured: ${voice.voiceId}',
+      ]);
+    }
+  }
+
   final allRecords = <AudioTimingRecord>[];
   for (final voice in voices) {
     final records = await parseAndValidateAudioTimings(
@@ -77,8 +86,7 @@ Future<void> createAudioTimingsTable(
     allRecords.addAll(records);
   }
 
-  dbHelper.beginTransaction();
-  try {
+  dbHelper.transaction(() {
     for (final record in allRecords) {
       dbHelper.insertAudioTiming(
         voiceId: record.voiceId,
@@ -87,11 +95,7 @@ Future<void> createAudioTimingsTable(
         endMs: record.endMs,
       );
     }
-    dbHelper.commitTransaction();
-  } catch (e) {
-    dbHelper.database.execute('ROLLBACK;');
-    rethrow;
-  }
+  });
 }
 
 /// Parses and validates a single voice's headerless timing TSV
@@ -121,6 +125,7 @@ Future<List<AudioTimingRecord>> parseAndValidateAudioTimings({
   final records = <AudioTimingRecord>[];
   final seenReferences = <int>{};
   final duplicateReferences = <int>{};
+  final seenBookChapters = <int>{};
 
   int? currentBookChapter;
   int prevVerse = 0;
@@ -154,6 +159,13 @@ Future<List<AudioTimingRecord>> parseAndValidateAudioTimings({
     final bookChapter = ref ~/ 1000;
     final verse = ref % 1000;
     if (bookChapter != currentBookChapter) {
+      if (currentBookChapter != null &&
+          seenBookChapters.contains(bookChapter)) {
+        violations.add(
+          '$timingsFilePath:$lineNum: chapter $bookChapter appears non-contiguously (interleaved)',
+        );
+      }
+      seenBookChapters.add(bookChapter);
       currentBookChapter = bookChapter;
       prevVerse = 0;
       prevEndMs = null;
