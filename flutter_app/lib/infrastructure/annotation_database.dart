@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'annotation_backup.dart';
 import 'annotation_models.dart';
 import 'playlist_models.dart';
 import 'reading_plan_models.dart';
@@ -10,6 +11,15 @@ import 'reading_plan_models.dart';
 class AnnotationDatabaseHelper {
   static const _databaseName = "user_annotations.db";
   static const _databaseVersion = 5;
+
+  final String? _databasePathOverride;
+  final DatabaseFactory? _databaseFactoryOverride;
+
+  AnnotationDatabaseHelper({
+    String? databasePath,
+    DatabaseFactory? databaseFactory,
+  }) : _databasePathOverride = databasePath,
+       _databaseFactoryOverride = databaseFactory;
 
   Database? _db;
 
@@ -20,8 +30,24 @@ class AnnotationDatabaseHelper {
   }
 
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, _databaseName);
+    final String path;
+    if (_databasePathOverride != null) {
+      path = _databasePathOverride;
+    } else {
+      final dbPath = await getDatabasesPath();
+      path = join(dbPath, _databaseName);
+    }
+
+    if (_databaseFactoryOverride != null) {
+      return await _databaseFactoryOverride.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: _databaseVersion,
+          onCreate: _onCreate,
+          onUpgrade: _onUpgrade,
+        ),
+      );
+    }
 
     return await openDatabase(
       path,
@@ -354,34 +380,303 @@ class AnnotationDatabaseHelper {
     return Playlist.fromMap(maps.first, items);
   }
 
+  /// Enforces that at most one plan in [plans] has `isActive == true`.
+  ///
+  /// Selection priority when multiple plans are marked active:
+  /// 1. [preferredActivePlanId] (used in Merge mode to preserve the user's
+  ///    current local active plan when the backup also has a different active plan).
+  /// 2. Most recent activity (`lastReadAt ?? startedAt` descending), breaking
+  ///    ties by `startedAt` descending and then `planId` ascending.
+  static List<UserPlanProgress> normalizeActivePlans(
+    Iterable<UserPlanProgress> plans, {
+    String? preferredActivePlanId,
+  }) {
+    final list = plans.toList();
+    final activePlans = list.where((p) => p.isActive).toList();
+    if (activePlans.length <= 1) return list;
+
+    String winnerId;
+    if (preferredActivePlanId != null &&
+        activePlans.any((p) => p.planId == preferredActivePlanId)) {
+      winnerId = preferredActivePlanId;
+    } else {
+      activePlans.sort((a, b) {
+        final aTime = a.lastReadAt ?? a.startedAt;
+        final bTime = b.lastReadAt ?? b.startedAt;
+        final cmp = bTime.compareTo(aTime);
+        if (cmp != 0) return cmp;
+        final startCmp = b.startedAt.compareTo(a.startedAt);
+        if (startCmp != 0) return startCmp;
+        return a.planId.compareTo(b.planId);
+      });
+      winnerId = activePlans.first.planId;
+    }
+
+    return list
+        .map(
+          (p) => p.isActive && p.planId != winnerId
+              ? p.copyWith(isActive: false)
+              : p,
+        )
+        .toList();
+  }
+
+  /// Atomically restores [backup] inside a single SQLite transaction.
+  ///
+  /// If any statement fails, SQLite rolls back all changes across all 5 tables
+  /// (`highlights`, `notes`, `playlists`, `playlist_items`,
+  /// `reading_plan_progress`).
+  Future<AnnotationImportResult> restoreBackupTransaction(
+    AnnotationBackup backup, {
+    required AnnotationImportMode mode,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      if (mode == AnnotationImportMode.replace) {
+        await txn.delete('highlights');
+        await txn.delete('notes');
+        await txn.delete('playlist_items');
+        await txn.delete('playlists');
+        await txn.delete('reading_plan_progress');
+
+        if (backup.highlights.isNotEmpty) {
+          final batch = txn.batch();
+          for (final h in backup.highlights) {
+            batch.insert(
+              'highlights',
+              h.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        }
+
+        if (backup.notes.isNotEmpty) {
+          final batch = txn.batch();
+          for (final n in backup.notes) {
+            batch.insert(
+              'notes',
+              n.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        }
+
+        for (final p in backup.playlists) {
+          await _savePlaylistInTxn(txn, p);
+        }
+
+        final dedupedPlans = <String, UserPlanProgress>{
+          for (final rp in backup.readingPlans) rp.planId: rp,
+        };
+        final normalizedPlans = normalizeActivePlans(dedupedPlans.values);
+        if (normalizedPlans.isNotEmpty) {
+          final batch = txn.batch();
+          for (final rp in normalizedPlans) {
+            batch.insert(
+              'reading_plan_progress',
+              rp.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        }
+
+        return AnnotationImportResult(
+          highlightsImported: backup.highlights.length,
+          notesImported: backup.notes.length,
+          playlistsImported: backup.playlists.length,
+          readingPlansImported: normalizedPlans.length,
+          mode: mode,
+        );
+      }
+
+      // --- Merge Mode (single transaction) ---
+
+      // 1. Highlights
+      final existingHighlightMaps = await txn.query('highlights');
+      final existingHighlights = <String, Highlight>{
+        for (final m in existingHighlightMaps)
+          m['id'] as String: Highlight.fromMap(m),
+      };
+      int highlightsCount = 0;
+      final highlightsToInsert = <Highlight>[];
+      for (final h in backup.highlights) {
+        final existing = existingHighlights[h.id];
+        if (existing == null || !h.updatedAt.isBefore(existing.updatedAt)) {
+          highlightsToInsert.add(h);
+          existingHighlights[h.id] = h;
+          highlightsCount++;
+        }
+      }
+      if (highlightsToInsert.isNotEmpty) {
+        final batch = txn.batch();
+        for (final h in highlightsToInsert) {
+          batch.insert(
+            'highlights',
+            h.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      }
+
+      // 2. Notes
+      final existingNoteMaps = await txn.query('notes');
+      final existingNotes = <String, Note>{
+        for (final m in existingNoteMaps) m['id'] as String: Note.fromMap(m),
+      };
+      int notesCount = 0;
+      final notesToInsert = <Note>[];
+      for (final n in backup.notes) {
+        final existing = existingNotes[n.id];
+        if (existing == null || !n.updatedAt.isBefore(existing.updatedAt)) {
+          notesToInsert.add(n);
+          existingNotes[n.id] = n;
+          notesCount++;
+        }
+      }
+      if (notesToInsert.isNotEmpty) {
+        final batch = txn.batch();
+        for (final n in notesToInsert) {
+          batch.insert(
+            'notes',
+            n.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      }
+
+      // 3. Playlists
+      final existingPlaylistMaps = await txn.query(
+        'playlists',
+        columns: ['id', 'updated_at'],
+      );
+      final existingPlaylistUpdatedAt = <String, DateTime>{
+        for (final m in existingPlaylistMaps)
+          m['id'] as String: DateTime.fromMillisecondsSinceEpoch(
+            (m['updated_at'] as num).toInt(),
+          ),
+      };
+      int playlistsCount = 0;
+      for (final p in backup.playlists) {
+        final existingUpdatedAt = existingPlaylistUpdatedAt[p.id];
+        if (existingUpdatedAt == null ||
+            !p.updatedAt.isBefore(existingUpdatedAt)) {
+          await _savePlaylistInTxn(txn, p);
+          existingPlaylistUpdatedAt[p.id] = p.updatedAt;
+          playlistsCount++;
+        }
+      }
+
+      // 4. Reading Plans + single-active-plan invariant
+      final existingPlanMaps = await txn.query('reading_plan_progress');
+      final mergedPlans = <String, UserPlanProgress>{};
+      String? existingActivePlanId;
+      for (final m in existingPlanMaps) {
+        final plan = UserPlanProgress.fromMap(m);
+        mergedPlans[plan.planId] = plan;
+        if (plan.isActive && existingActivePlanId == null) {
+          existingActivePlanId = plan.planId;
+        }
+      }
+
+      final touchedPlanIds = <String>{};
+      int readingPlansCount = 0;
+      for (final rp in backup.readingPlans) {
+        final existing = mergedPlans[rp.planId];
+        if (existing == null) {
+          mergedPlans[rp.planId] = rp;
+          touchedPlanIds.add(rp.planId);
+          readingPlansCount++;
+        } else {
+          final mergedDays = {...existing.completedDays, ...rp.completedDays};
+          final mergedReadings = {
+            ...existing.completedReadingIds,
+            ...rp.completedReadingIds,
+          };
+          final latestReadAt = (existing.lastReadAt == null)
+              ? rp.lastReadAt
+              : (rp.lastReadAt == null
+                    ? existing.lastReadAt
+                    : (rp.lastReadAt!.isAfter(existing.lastReadAt!)
+                          ? rp.lastReadAt
+                          : existing.lastReadAt));
+          mergedPlans[rp.planId] = existing.copyWith(
+            completedDays: mergedDays,
+            completedReadingIds: mergedReadings,
+            lastReadAt: latestReadAt,
+            isActive: existing.isActive || rp.isActive,
+          );
+          touchedPlanIds.add(rp.planId);
+          readingPlansCount++;
+        }
+      }
+
+      final normalizedPlans = normalizeActivePlans(
+        mergedPlans.values,
+        preferredActivePlanId: existingActivePlanId,
+      );
+      final planBatch = txn.batch();
+      bool hasPlanWrites = false;
+      for (final plan in normalizedPlans) {
+        final before = mergedPlans[plan.planId];
+        if (touchedPlanIds.contains(plan.planId) ||
+            (before != null && before.isActive != plan.isActive)) {
+          planBatch.insert(
+            'reading_plan_progress',
+            plan.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          hasPlanWrites = true;
+        }
+      }
+      if (hasPlanWrites) {
+        await planBatch.commit(noResult: true);
+      }
+
+      return AnnotationImportResult(
+        highlightsImported: highlightsCount,
+        notesImported: notesCount,
+        playlistsImported: playlistsCount,
+        readingPlansImported: readingPlansCount,
+        mode: mode,
+      );
+    });
+  }
+
+  Future<void> _savePlaylistInTxn(Transaction txn, Playlist playlist) async {
+    await txn.insert(
+      'playlists',
+      playlist.toMap(includeItems: false),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await txn.delete(
+      'playlist_items',
+      where: 'playlist_id = ?',
+      whereArgs: [playlist.id],
+    );
+    if (playlist.items.isEmpty) return;
+    final batch = txn.batch();
+    for (int i = 0; i < playlist.items.length; i++) {
+      final itemMap = playlist.items[i].toMap();
+      itemMap['playlist_id'] = playlist.id;
+      itemMap['order_index'] = i;
+      batch.insert(
+        'playlist_items',
+        itemMap,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
   Future<void> savePlaylist(Playlist playlist) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.insert(
-        'playlists',
-        playlist.toMap(includeItems: false),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-
-      await txn.delete(
-        'playlist_items',
-        where: 'playlist_id = ?',
-        whereArgs: [playlist.id],
-      );
-
-      final batch = txn.batch();
-      for (int i = 0; i < playlist.items.length; i++) {
-        final item = playlist.items[i];
-        final itemMap = item.toMap();
-        itemMap['playlist_id'] = playlist.id;
-        itemMap['order_index'] = i;
-        batch.insert(
-          'playlist_items',
-          itemMap,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-      await batch.commit(noResult: true);
+      await _savePlaylistInTxn(txn, playlist);
     });
   }
 

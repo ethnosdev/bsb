@@ -110,6 +110,7 @@ void main() {
       expect(copy.id, isNot(equals('p1')));
       expect(copy.title, 'Original Study (Copy)');
       expect(copy.items.length, 1);
+      expect(copy.items.first.id, isNot(equals(p.items.first.id)));
       expect(copy.items.first.noteText, 'Intro prompt');
 
       final all = await service.getPlaylists();

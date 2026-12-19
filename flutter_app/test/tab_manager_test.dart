@@ -352,5 +352,21 @@ void main() {
       expect(newManager.tabs.map((t) => t.label).toList(), ['PSA 23', 'JHN 3']);
       expect(newManager.activeTabId, jhnId);
     });
+
+    test('reconcilePlaylistTabs closes removed tabs with LRU fallback and updates titles', () async {
+      await tabManager.init();
+      tabManager.openTab(1, 1); // GEN 1
+      tabManager.openPlaylistTab('p1', 'Old Title');
+      final p1TabId = tabManager.activeTabId!;
+      tabManager.openPlaylistTab('p2', 'Removed Playlist');
+
+      tabManager.reconcilePlaylistTabs({'p1': 'New Title'});
+
+      expect(tabManager.tabs.map((t) => t.label).toList(), [
+        'GEN 1',
+        'New Title',
+      ]);
+      expect(tabManager.activeTabId, p1TabId);
+    });
   });
 }

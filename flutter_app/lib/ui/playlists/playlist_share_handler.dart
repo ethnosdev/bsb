@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:app_links/app_links.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
@@ -37,6 +38,38 @@ class PlaylistShareHandler {
   }
 
   // --- Compression & URL Encoding ---
+
+  static const int maxCompressedBytes = 256 * 1024; // 256 KB
+  static const int maxInflatedBytes = 1024 * 1024; // 1 MB
+  static const int _inflateChunkSize = 4096;
+
+  /// Decompresses a zlib stream while aborting as soon as output exceeds
+  /// [maxBytes], preventing OOM zlib-bomb attacks.
+  @visibleForTesting
+  static Uint8List inflateWithLimit(
+    List<int> compressed, {
+    int maxBytes = maxInflatedBytes,
+  }) {
+    if (compressed.length > maxCompressedBytes) {
+      throw FormatException(
+        'Compressed payload (${compressed.length} bytes) exceeds $maxCompressedBytes byte limit',
+      );
+    }
+    final outSink = _BoundedByteSink(maxBytes);
+    final inSink = ZLibDecoder().startChunkedConversion(outSink);
+    for (
+      var offset = 0;
+      offset < compressed.length;
+      offset += _inflateChunkSize
+    ) {
+      final end = (offset + _inflateChunkSize < compressed.length)
+          ? offset + _inflateChunkSize
+          : compressed.length;
+      inSink.addSlice(compressed, offset, end, false);
+    }
+    inSink.close();
+    return outSink.takeBytes();
+  }
 
   static String encodePlaylistToUrl(Playlist playlist) {
     final jsonStr = playlist.toJson();
@@ -76,14 +109,22 @@ class PlaylistShareHandler {
         normalized += '=';
       }
 
+      final maxBase64Chars = ((maxCompressedBytes + 2) ~/ 3) * 4;
+      if (normalized.length > maxBase64Chars) {
+        return null;
+      }
+
       final compressed = base64.decode(normalized);
-      final decompressed = zlib.decode(compressed);
+      final decompressed = inflateWithLimit(compressed);
       final jsonStr = utf8.decode(decompressed);
       return Playlist.fromJson(jsonStr);
     } catch (_) {
-      // Fallback: Check if it is direct JSON
+      // Fallback: Check if it is direct JSON within size limit
       try {
-        return Playlist.fromJson(urlOrData);
+        final trimmed = urlOrData.trim();
+        if (!trimmed.startsWith('{')) return null;
+        if (utf8.encode(trimmed).length > maxInflatedBytes) return null;
+        return Playlist.fromJson(trimmed);
       } catch (_) {
         return null;
       }
@@ -167,6 +208,12 @@ class PlaylistShareHandler {
     String content;
     try {
       final bytes = await file.readAsBytes();
+      if (bytes.length > maxInflatedBytes) {
+        if (context.mounted) {
+          _showErrorDialog(context, 'The selected playlist file is too large.');
+        }
+        return;
+      }
       content = utf8.decode(bytes);
     } catch (e) {
       if (context.mounted) {
@@ -263,6 +310,16 @@ class PlaylistShareHandler {
     try {
       final file = File(uri.toFilePath());
       if (await file.exists()) {
+        final length = await file.length();
+        if (length > maxInflatedBytes) {
+          if (context.mounted) {
+            _showErrorDialog(
+              context,
+              'The selected playlist file is too large.',
+            );
+          }
+          return;
+        }
         final content = await file.readAsString();
         final playlist = Playlist.fromJson(content);
         if (context.mounted) {
@@ -270,6 +327,19 @@ class PlaylistShareHandler {
         }
       }
     } catch (_) {}
+  }
+
+  /// Persists an imported [playlist] under brand-new playlist and item UUIDs
+  /// so imports never overwrite existing local playlists or steal items.
+  @visibleForTesting
+  Future<Playlist> saveImportedPlaylist(Playlist playlist) async {
+    final service = _playlistService;
+    if (service == null) {
+      throw StateError('PlaylistService is not available');
+    }
+    final isolated = playlist.copyWithFreshIds();
+    await service.savePlaylist(isolated);
+    return isolated;
   }
 
   // --- Dialogs ---
@@ -316,11 +386,19 @@ class PlaylistShareHandler {
     );
 
     if (confirmed == true && _playlistService != null) {
-      await _playlistService.savePlaylist(playlist);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Imported "${playlist.title}" successfully!')),
-        );
+      try {
+        final imported = await saveImportedPlaylist(playlist);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Imported "${imported.title}" successfully!'),
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          _showErrorDialog(context, 'Unable to save imported playlist: $e');
+        }
       }
     }
   }
@@ -340,4 +418,28 @@ class PlaylistShareHandler {
       ),
     );
   }
+}
+
+class _BoundedByteSink implements Sink<List<int>> {
+  _BoundedByteSink(this.maxBytes);
+
+  final int maxBytes;
+  final BytesBuilder _builder = BytesBuilder(copy: false);
+  int _totalBytes = 0;
+
+  @override
+  void add(List<int> chunk) {
+    _totalBytes += chunk.length;
+    if (_totalBytes > maxBytes) {
+      throw FormatException(
+        'Inflated playlist payload exceeds $maxBytes byte limit',
+      );
+    }
+    _builder.add(chunk);
+  }
+
+  @override
+  void close() {}
+
+  Uint8List takeBytes() => _builder.takeBytes();
 }

@@ -34,12 +34,17 @@ class PlaylistService {
   }
 
   Future<Playlist> duplicatePlaylist(Playlist playlist) async {
-    final newPlaylist = Playlist(
+    final newPlaylist = playlist.copyWithFreshIds(
       title: '${playlist.title} (Copy)',
-      items: playlist.items.map((i) => i.copyWith(id: null)).toList(),
     );
     await savePlaylist(newPlaylist);
     return newPlaylist;
+  }
+
+  /// Notifies listeners (`PlaylistsPage`, `PlaylistPresentationPage`) that
+  /// playlists changed outside `PlaylistService` (e.g., backup restore).
+  void notifyChanged() {
+    changeNotifier.value++;
   }
 
   Future<Playlist> touchPlaylist(Playlist playlist) async {

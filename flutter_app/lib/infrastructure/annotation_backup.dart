@@ -56,45 +56,108 @@ class AnnotationBackup {
     };
   }
 
-  factory AnnotationBackup.fromMap(Map<String, dynamic> map) {
-    final version = (map['version'] as num?)?.toInt() ?? 1;
-    final app = map['app'] as String? ?? 'bsb';
+  static const Set<String> _recognizedDataKeys = {
+    'highlights',
+    'notes',
+    'playlists',
+    'reading_plans',
+  };
 
+  static List<T> _parseCollection<T>(
+    Map<String, dynamic> map,
+    String key,
+    T Function(Map<String, dynamic>) parser,
+  ) {
+    if (!map.containsKey(key) || map[key] == null) return const [];
+    final raw = map[key];
+    if (raw is! List<dynamic>) {
+      throw FormatException('Invalid backup: "$key" must be a JSON array');
+    }
+    final result = <T>[];
+    for (int i = 0; i < raw.length; i++) {
+      final entry = raw[i];
+      if (entry is! Map<String, dynamic>) {
+        throw FormatException(
+          'Invalid backup: "$key[$i]" must be a JSON object',
+        );
+      }
+      result.add(parser(entry));
+    }
+    return result;
+  }
+
+  factory AnnotationBackup.fromMap(Map<String, dynamic> map) {
+    // Require at least one recognized BSB backup data key (rejects `{}` and unrelated JSON)
+    final hasRecognizedDataKey = _recognizedDataKeys.any(map.containsKey);
+    if (!hasRecognizedDataKey) {
+      throw const FormatException(
+        'Invalid backup format: missing BSB backup data sections',
+      );
+    }
+
+    // Validate `app` when present
+    final rawApp = map['app'];
+    if (rawApp != null) {
+      if (rawApp is! String || rawApp != 'bsb') {
+        throw FormatException(
+          'Invalid backup format: unrecognized app "$rawApp" (expected "bsb")',
+        );
+      }
+    }
+    final app = (rawApp as String?) ?? 'bsb';
+
+    // Validate `version` (1..currentVersion)
+    final rawVersion = map['version'];
+    final int version;
+    if (rawVersion == null) {
+      version = 1;
+    } else if (rawVersion is int) {
+      version = rawVersion;
+    } else if (rawVersion is num &&
+        rawVersion.isFinite &&
+        rawVersion == rawVersion.truncateToDouble()) {
+      version = rawVersion.toInt();
+    } else {
+      throw FormatException('Invalid backup version: $rawVersion');
+    }
+    if (version < 1) {
+      throw FormatException('Invalid backup version: $version (must be >= 1)');
+    }
+    if (version > currentVersion) {
+      throw FormatException(
+        'Unsupported backup version $version (maximum supported is $currentVersion). Please update the app.',
+      );
+    }
+
+    // Validate `exported_at` when present
     DateTime exportedAt = DateTime.now();
-    if (map['exported_at'] != null) {
-      if (map['exported_at'] is String) {
-        exportedAt =
-            DateTime.tryParse(map['exported_at'] as String) ?? DateTime.now();
-      } else if (map['exported_at'] is int) {
-        exportedAt = DateTime.fromMillisecondsSinceEpoch(
-          map['exported_at'] as int,
+    final rawExportedAt = map['exported_at'];
+    if (rawExportedAt != null) {
+      if (rawExportedAt is String) {
+        final parsed = DateTime.tryParse(rawExportedAt);
+        if (parsed == null) {
+          throw FormatException(
+            'Invalid backup "exported_at" date: $rawExportedAt',
+          );
+        }
+        exportedAt = parsed;
+      } else if (rawExportedAt is int) {
+        exportedAt = DateTime.fromMillisecondsSinceEpoch(rawExportedAt);
+      } else {
+        throw const FormatException(
+          'Invalid backup "exported_at": must be ISO-8601 string or epoch ms',
         );
       }
     }
 
-    final rawHighlights = map['highlights'] as List<dynamic>? ?? [];
-    final highlights = rawHighlights
-        .whereType<Map<String, dynamic>>()
-        .map((m) => Highlight.fromMap(m))
-        .toList();
-
-    final rawNotes = map['notes'] as List<dynamic>? ?? [];
-    final notes = rawNotes
-        .whereType<Map<String, dynamic>>()
-        .map((m) => Note.fromMap(m))
-        .toList();
-
-    final rawPlaylists = map['playlists'] as List<dynamic>? ?? [];
-    final playlists = rawPlaylists
-        .whereType<Map<String, dynamic>>()
-        .map((m) => Playlist.fromMap(m))
-        .toList();
-
-    final rawPlans = map['reading_plans'] as List<dynamic>? ?? [];
-    final readingPlans = rawPlans
-        .whereType<Map<String, dynamic>>()
-        .map((m) => UserPlanProgress.fromMap(m))
-        .toList();
+    final highlights = _parseCollection(map, 'highlights', Highlight.fromMap);
+    final notes = _parseCollection(map, 'notes', Note.fromMap);
+    final playlists = _parseCollection(map, 'playlists', Playlist.fromMap);
+    final readingPlans = _parseCollection(
+      map,
+      'reading_plans',
+      UserPlanProgress.fromMap,
+    );
 
     return AnnotationBackup(
       version: version,

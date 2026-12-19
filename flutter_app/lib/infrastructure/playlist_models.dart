@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:database_builder/database_builder.dart';
 import 'package:flutter/foundation.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:uuid/uuid.dart';
@@ -133,19 +134,105 @@ class PlaylistItem {
     };
   }
 
+  static int? _parseOptionalInt(
+    Map<String, dynamic> map,
+    String key,
+    String context,
+  ) {
+    final val = map[key];
+    if (val == null) return null;
+    if (val is int) return val;
+    if (val is num && val.isFinite && val == val.truncateToDouble()) {
+      return val.toInt();
+    }
+    throw FormatException('$context: "$key" must be an integer');
+  }
+
   factory PlaylistItem.fromMap(Map<String, dynamic> map) {
-    final type = PlaylistItemType.fromString(
-      map['type'] as String? ?? 'reference',
-    );
+    const ctx = 'PlaylistItem';
+    final rawType = map['type'];
+    if (rawType is! String) {
+      throw const FormatException('PlaylistItem: "type" must be a string');
+    }
+    final normalizedType = rawType.toLowerCase();
+    final PlaylistItemType type;
+    if (normalizedType == PlaylistItemType.reference.name) {
+      type = PlaylistItemType.reference;
+    } else if (normalizedType == PlaylistItemType.note.name) {
+      type = PlaylistItemType.note;
+    } else {
+      throw FormatException('PlaylistItem: unknown type "$rawType"');
+    }
+
+    final rawId = map['id'];
+    if (rawId != null && (rawId is! String || rawId.trim().isEmpty)) {
+      throw const FormatException(
+        'PlaylistItem: "id" must be a non-empty string',
+      );
+    }
+
+    final orderIndex = _parseOptionalInt(map, 'order_index', ctx) ?? 0;
+    final startWordId = _parseOptionalInt(map, 'start_word_id', ctx);
+    final endWordId = _parseOptionalInt(map, 'end_word_id', ctx);
+    if ((startWordId != null && startWordId < 0) ||
+        (endWordId != null && endWordId < 0)) {
+      throw const FormatException(
+        'PlaylistItem: trim word IDs must be non-negative',
+      );
+    }
+    if (startWordId != null && endWordId != null && startWordId > endWordId) {
+      throw FormatException(
+        'PlaylistItem: start_word_id ($startWordId) must be <= end_word_id ($endWordId)',
+      );
+    }
+
     Reference? reference;
-    if (type == PlaylistItemType.reference &&
-        map['book_id'] != null &&
-        map['chapter'] != null) {
-      final bookId = (map['book_id'] as num).toInt();
-      final chapter = (map['chapter'] as num).toInt();
-      final verse = (map['verse'] as num?)?.toInt();
-      final endChapter = (map['end_chapter'] as num?)?.toInt();
-      final endVerse = (map['end_verse'] as num?)?.toInt();
+    String? noteTitle;
+    String? noteText;
+
+    if (type == PlaylistItemType.reference) {
+      final bookId = _parseOptionalInt(map, 'book_id', ctx);
+      final chapter = _parseOptionalInt(map, 'chapter', ctx);
+      if (bookId == null || chapter == null) {
+        throw const FormatException(
+          'PlaylistItem: reference item requires "book_id" and "chapter"',
+        );
+      }
+      final maxChapters = bookIdToChapterCountMap[bookId];
+      if (maxChapters == null) {
+        throw FormatException(
+          'PlaylistItem: invalid book_id $bookId (expected 1..66)',
+        );
+      }
+      if (chapter < 1 || chapter > maxChapters) {
+        throw FormatException(
+          'PlaylistItem: invalid chapter $chapter for book $bookId (expected 1..$maxChapters)',
+        );
+      }
+      final verse = _parseOptionalInt(map, 'verse', ctx);
+      final endChapter = _parseOptionalInt(map, 'end_chapter', ctx);
+      final endVerse = _parseOptionalInt(map, 'end_verse', ctx);
+
+      if (verse != null && verse < 0) {
+        throw FormatException('PlaylistItem: invalid verse $verse');
+      }
+      if (endChapter != null &&
+          (endChapter < chapter || endChapter > maxChapters)) {
+        throw FormatException(
+          'PlaylistItem: invalid end_chapter $endChapter (expected $chapter..$maxChapters)',
+        );
+      }
+      if (endVerse != null) {
+        if (verse == null || endVerse < 0) {
+          throw FormatException('PlaylistItem: invalid end_verse $endVerse');
+        }
+        if ((endChapter == null || endChapter == chapter) && endVerse < verse) {
+          throw FormatException(
+            'PlaylistItem: end_verse ($endVerse) must be >= verse ($verse)',
+          );
+        }
+      }
+
       reference = Reference(
         bookId: bookId,
         chapter: chapter,
@@ -153,17 +240,32 @@ class PlaylistItem {
         endChapter: endChapter,
         endVerse: endVerse,
       );
+    } else {
+      final rawNoteText = map['note_text'];
+      if (rawNoteText is! String) {
+        throw const FormatException(
+          'PlaylistItem: note item requires string "note_text"',
+        );
+      }
+      final rawNoteTitle = map['note_title'];
+      if (rawNoteTitle != null && rawNoteTitle is! String) {
+        throw const FormatException(
+          'PlaylistItem: "note_title" must be a string or null',
+        );
+      }
+      noteTitle = rawNoteTitle as String?;
+      noteText = rawNoteText;
     }
 
     return PlaylistItem(
-      id: map['id'] as String? ?? const Uuid().v4(),
+      id: (rawId as String?) ?? const Uuid().v4(),
       type: type,
       reference: reference,
-      startWordId: (map['start_word_id'] as num?)?.toInt(),
-      endWordId: (map['end_word_id'] as num?)?.toInt(),
-      noteTitle: map['note_title'] as String?,
-      noteText: map['note_text'] as String?,
-      orderIndex: (map['order_index'] as num?)?.toInt() ?? 0,
+      startWordId: startWordId,
+      endWordId: endWordId,
+      noteTitle: noteTitle,
+      noteText: noteText,
+      orderIndex: orderIndex,
     );
   }
 
@@ -237,6 +339,25 @@ class Playlist {
     );
   }
 
+  /// Returns a deep copy of this playlist with brand-new UUID v4 identifiers
+  /// for the playlist and every [PlaylistItem], preventing SQLite PK
+  /// collisions when duplicating or importing shared playlists.
+  Playlist copyWithFreshIds({
+    String? title,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    const uuid = Uuid();
+    final now = DateTime.now();
+    return Playlist(
+      id: uuid.v4(),
+      title: title ?? this.title,
+      createdAt: createdAt ?? now,
+      updatedAt: updatedAt ?? now,
+      items: items.map((i) => i.copyWith(id: uuid.v4())).toList(),
+    );
+  }
+
   Map<String, dynamic> toMap({bool includeItems = true}) {
     final map = <String, dynamic>{
       'id': id,
@@ -254,31 +375,65 @@ class Playlist {
     Map<String, dynamic> map, [
     List<PlaylistItem>? externalItems,
   ]) {
-    DateTime parseDate(dynamic val) {
-      if (val is int) {
-        return DateTime.fromMillisecondsSinceEpoch(val);
-      } else if (val is String) {
-        return DateTime.tryParse(val) ?? DateTime.now();
-      }
-      return DateTime.now();
+    if (externalItems == null &&
+        !map.containsKey('title') &&
+        !map.containsKey('items')) {
+      throw const FormatException(
+        'Invalid playlist: must contain at least "title" or "items"',
+      );
     }
 
-    List<PlaylistItem> resolvedItems = [];
+    final rawId = map['id'];
+    if (rawId != null && (rawId is! String || rawId.trim().isEmpty)) {
+      throw const FormatException('Playlist: "id" must be a non-empty string');
+    }
+
+    final rawTitle = map['title'];
+    if (rawTitle != null && rawTitle is! String) {
+      throw const FormatException('Playlist: "title" must be a string');
+    }
+
+    DateTime parseDate(dynamic val, String key) {
+      if (val == null) return DateTime.now();
+      if (val is int) {
+        return DateTime.fromMillisecondsSinceEpoch(val);
+      }
+      if (val is String) {
+        final parsed = DateTime.tryParse(val);
+        if (parsed != null) return parsed;
+        throw FormatException('Playlist: invalid date for "$key": $val');
+      }
+      throw FormatException(
+        'Playlist: "$key" must be epoch milliseconds or ISO-8601 string',
+      );
+    }
+
+    final List<PlaylistItem> resolvedItems;
     if (externalItems != null) {
       resolvedItems = externalItems;
-    } else if (map['items'] != null && map['items'] is List) {
-      final rawList = map['items'] as List<dynamic>;
-      resolvedItems = rawList
-          .whereType<Map<String, dynamic>>()
-          .map((m) => PlaylistItem.fromMap(m))
-          .toList();
+    } else if (map.containsKey('items') && map['items'] != null) {
+      final rawItems = map['items'];
+      if (rawItems is! List<dynamic>) {
+        throw const FormatException('Playlist: "items" must be a list');
+      }
+      resolvedItems = <PlaylistItem>[];
+      for (final entry in rawItems) {
+        if (entry is! Map<String, dynamic>) {
+          throw const FormatException(
+            'Playlist: each entry in "items" must be a JSON object',
+          );
+        }
+        resolvedItems.add(PlaylistItem.fromMap(entry));
+      }
+    } else {
+      resolvedItems = const [];
     }
 
     return Playlist(
-      id: map['id'] as String? ?? const Uuid().v4(),
-      title: map['title'] as String? ?? 'Untitled Playlist',
-      createdAt: parseDate(map['created_at']),
-      updatedAt: parseDate(map['updated_at']),
+      id: (rawId as String?) ?? const Uuid().v4(),
+      title: (rawTitle as String?) ?? 'Untitled Playlist',
+      createdAt: parseDate(map['created_at'], 'created_at'),
+      updatedAt: parseDate(map['updated_at'], 'updated_at'),
       items: resolvedItems,
     );
   }

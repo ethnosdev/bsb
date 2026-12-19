@@ -299,6 +299,57 @@ class TabManager extends ChangeNotifier {
     }
   }
 
+  /// Reconciles open playlist tabs against the currently persisted playlists
+  /// (keyed as `playlistId -> title`).
+  ///
+  /// - Closes any playlist tab whose `playlistId` is absent from
+  ///   [playlistTitlesById] and updates `_activeTabId` via LRU history fallback.
+  /// - Updates `playlistTitle` on remaining playlist tabs whose title changed.
+  /// - Persists and notifies listeners once if any tab was removed or updated.
+  void reconcilePlaylistTabs(Map<String, String> playlistTitlesById) {
+    bool changed = false;
+    final removedTabIds = <String>{};
+
+    for (final tab in List<BibleTab>.from(_tabs)) {
+      if (!tab.isPlaylist) continue;
+      final pid = tab.playlistId;
+      if (pid == null || !playlistTitlesById.containsKey(pid)) {
+        _tabs.remove(tab);
+        _history.removeWhere((id) => id == tab.id);
+        removedTabIds.add(tab.id);
+        changed = true;
+      } else {
+        final newTitle = playlistTitlesById[pid]!;
+        if (tab.playlistTitle != newTitle) {
+          tab.playlistTitle = newTitle;
+          changed = true;
+        }
+      }
+    }
+
+    if (removedTabIds.isNotEmpty &&
+        _activeTabId != null &&
+        removedTabIds.contains(_activeTabId)) {
+      String? nextActiveId;
+      for (int i = _history.length - 1; i >= 0; i--) {
+        final id = _history[i];
+        if (_tabs.any((t) => t.id == id)) {
+          nextActiveId = id;
+          break;
+        }
+      }
+      _activeTabId = nextActiveId ?? (_tabs.isNotEmpty ? _tabs.last.id : null);
+      if (_tabs.isEmpty) {
+        _isAddingTab = false;
+      }
+    }
+
+    if (changed) {
+      _saveToPrefs();
+      notifyListeners();
+    }
+  }
+
   BibleTab? tabById(String tabId) {
     for (final tab in _tabs) {
       if (tab.id == tabId) return tab;

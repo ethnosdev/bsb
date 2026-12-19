@@ -253,67 +253,184 @@ class UserPlanProgress {
     'is_active': isActive ? 1 : 0,
   };
 
-  static Set<int> _parseCompletedDays(dynamic raw) {
-    try {
-      final dynamic decoded = raw is String ? jsonDecode(raw) : raw;
-      if (decoded is! List) return <int>{};
-      final result = <int>{};
-      for (final item in decoded) {
-        if (item is num) {
-          final day = item.toInt();
-          if (day >= 1) result.add(day);
-        } else if (item is String) {
-          final day = int.tryParse(item);
-          if (day != null && day >= 1) result.add(day);
-        }
-      }
-      return result;
-    } catch (_) {
-      return <int>{};
+  static int _parseRequiredInt(
+    Map<String, dynamic> map,
+    String key,
+    String context,
+  ) {
+    final val = map[key];
+    if (val is int) return val;
+    if (val is num && val.isFinite && val == val.truncateToDouble()) {
+      return val.toInt();
     }
+    throw FormatException('$context: "$key" must be an integer');
+  }
+
+  static DateTime _parseRequiredDateTime(
+    Map<String, dynamic> map,
+    String key,
+    String context,
+  ) {
+    final val = map[key];
+    if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
+    if (val is num && val.isFinite && val == val.truncateToDouble()) {
+      return DateTime.fromMillisecondsSinceEpoch(val.toInt());
+    }
+    if (val is String) {
+      final parsed = DateTime.tryParse(val);
+      if (parsed != null) return parsed;
+    }
+    throw FormatException(
+      '$context: "$key" must be epoch milliseconds or an ISO-8601 string',
+    );
+  }
+
+  static Set<int> _parseCompletedDays(dynamic raw) {
+    if (raw == null) return <int>{};
+    final dynamic decoded;
+    if (raw is String) {
+      try {
+        decoded = jsonDecode(raw);
+      } catch (e) {
+        throw FormatException(
+          'UserPlanProgress: malformed JSON in "completed_days": $e',
+        );
+      }
+    } else if (raw is List<dynamic>) {
+      decoded = raw;
+    } else {
+      throw const FormatException(
+        'UserPlanProgress: "completed_days" must be a JSON string or list',
+      );
+    }
+
+    if (decoded is! List<dynamic>) {
+      throw const FormatException(
+        'UserPlanProgress: "completed_days" must decode to a list',
+      );
+    }
+    final result = <int>{};
+    for (final entry in decoded) {
+      if (entry is int) {
+        if (entry < 1) {
+          throw FormatException(
+            'UserPlanProgress: completed day must be >= 1 (got $entry)',
+          );
+        }
+        result.add(entry);
+      } else if (entry is num &&
+          entry.isFinite &&
+          entry == entry.truncateToDouble() &&
+          entry.toInt() >= 1) {
+        result.add(entry.toInt());
+      } else {
+        throw FormatException(
+          'UserPlanProgress: invalid entry in "completed_days": $entry',
+        );
+      }
+    }
+    return result;
   }
 
   static Set<String> _parseCompletedReadings(dynamic raw) {
-    try {
-      final dynamic decoded = raw is String ? jsonDecode(raw) : raw;
-      if (decoded is! List) return <String>{};
-      return decoded
-          .where((e) => e != null)
-          .map((e) => e.toString())
-          .where((s) => s.isNotEmpty)
-          .toSet();
-    } catch (_) {
-      return <String>{};
+    if (raw == null) return <String>{};
+    final dynamic decoded;
+    if (raw is String) {
+      try {
+        decoded = jsonDecode(raw);
+      } catch (e) {
+        throw FormatException(
+          'UserPlanProgress: malformed JSON in "completed_readings": $e',
+        );
+      }
+    } else if (raw is List<dynamic>) {
+      decoded = raw;
+    } else {
+      throw const FormatException(
+        'UserPlanProgress: "completed_readings" must be a JSON string or list',
+      );
     }
+
+    if (decoded is! List<dynamic>) {
+      throw const FormatException(
+        'UserPlanProgress: "completed_readings" must decode to a list',
+      );
+    }
+    final result = <String>{};
+    for (final entry in decoded) {
+      if (entry is! String) {
+        throw FormatException(
+          'UserPlanProgress: invalid entry in "completed_readings": $entry',
+        );
+      }
+      result.add(entry);
+    }
+    return result;
   }
 
   factory UserPlanProgress.fromMap(Map<String, dynamic> map) {
+    const ctx = 'UserPlanProgress';
     final rawPlanId = map['plan_id'];
     if (rawPlanId is! String || rawPlanId.trim().isEmpty) {
-      throw const FormatException('Missing or invalid reading plan plan_id');
+      throw const FormatException(
+        'UserPlanProgress: "plan_id" must be a non-empty string',
+      );
     }
 
-    final rawStartedAt = map['started_at'];
-    final startedAt = rawStartedAt is num
-        ? DateTime.fromMillisecondsSinceEpoch(rawStartedAt.toInt())
-        : DateTime.fromMillisecondsSinceEpoch(0);
+    final rawTrackId = map['track_id'];
+    if (rawTrackId != null && rawTrackId is! String) {
+      throw const FormatException(
+        'UserPlanProgress: "track_id" must be a string',
+      );
+    }
 
-    final rawLastReadAt = map['last_read_at'];
-    final lastReadAt = rawLastReadAt is num
-        ? DateTime.fromMillisecondsSinceEpoch(rawLastReadAt.toInt())
-        : null;
+    final rawPaceId = map['pace_id'];
+    if (rawPaceId != null && rawPaceId is! String) {
+      throw const FormatException(
+        'UserPlanProgress: "pace_id" must be a string',
+      );
+    }
+
+    final int totalDays;
+    if (map['total_days'] == null) {
+      totalDays = 0;
+    } else {
+      totalDays = _parseRequiredInt(map, 'total_days', ctx);
+      if (totalDays < 0) {
+        throw FormatException(
+          'UserPlanProgress: "total_days" must be >= 0 (got $totalDays)',
+        );
+      }
+    }
+
+    final startedAt = _parseRequiredDateTime(map, 'started_at', ctx);
+    final DateTime? lastReadAt = map['last_read_at'] == null
+        ? null
+        : _parseRequiredDateTime(map, 'last_read_at', ctx);
 
     final rawIsActive = map['is_active'];
-    final isActive =
-        rawIsActive == true || (rawIsActive is num && rawIsActive.toInt() == 1);
+    final bool isActive;
+    if (rawIsActive == null) {
+      isActive = false;
+    } else if (rawIsActive is bool) {
+      isActive = rawIsActive;
+    } else if (rawIsActive is int) {
+      isActive = rawIsActive == 1;
+    } else if (rawIsActive is num &&
+        rawIsActive.isFinite &&
+        rawIsActive == rawIsActive.truncateToDouble()) {
+      isActive = rawIsActive.toInt() == 1;
+    } else {
+      throw const FormatException(
+        'UserPlanProgress: "is_active" must be 0, 1, or bool',
+      );
+    }
 
     return UserPlanProgress(
       planId: rawPlanId,
-      trackId: map['track_id'] is String ? map['track_id'] as String : '',
-      paceId: map['pace_id'] is String ? map['pace_id'] as String : '',
-      totalDays: (map['total_days'] is num)
-          ? (map['total_days'] as num).toInt()
-          : 0,
+      trackId: (rawTrackId as String?) ?? '',
+      paceId: (rawPaceId as String?) ?? '',
+      totalDays: totalDays,
       startedAt: startedAt,
       lastReadAt: lastReadAt,
       completedDays: _parseCompletedDays(map['completed_days']),

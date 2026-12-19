@@ -1,3 +1,4 @@
+import 'package:bsb/infrastructure/annotation_backup.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
@@ -270,6 +271,125 @@ class FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
   @override
   Future<void> clearAllPlanProgress() async {
     _readingPlans.clear();
+  }
+
+  @override
+  Future<AnnotationImportResult> restoreBackupTransaction(
+    AnnotationBackup backup, {
+    required AnnotationImportMode mode,
+  }) async {
+    if (mode == AnnotationImportMode.replace) {
+      _highlights.clear();
+      _notes.clear();
+      _playlists.clear();
+      _readingPlans.clear();
+
+      for (final h in backup.highlights) {
+        await insertHighlight(h);
+      }
+      for (final n in backup.notes) {
+        await insertNote(n);
+      }
+      for (final p in backup.playlists) {
+        await savePlaylist(p);
+      }
+      final dedupedPlans = <String, UserPlanProgress>{
+        for (final rp in backup.readingPlans) rp.planId: rp,
+      };
+      final normalized = AnnotationDatabaseHelper.normalizeActivePlans(
+        dedupedPlans.values,
+      );
+      _readingPlans.addAll(normalized);
+
+      return AnnotationImportResult(
+        highlightsImported: backup.highlights.length,
+        notesImported: backup.notes.length,
+        playlistsImported: backup.playlists.length,
+        readingPlansImported: normalized.length,
+        mode: mode,
+      );
+    }
+
+    int highlightsCount = 0;
+    for (final h in backup.highlights) {
+      final existing = await getHighlightById(h.id);
+      if (existing == null || !h.updatedAt.isBefore(existing.updatedAt)) {
+        await insertHighlight(h);
+        highlightsCount++;
+      }
+    }
+
+    int notesCount = 0;
+    for (final n in backup.notes) {
+      final existing = await getNoteById(n.id);
+      if (existing == null || !n.updatedAt.isBefore(existing.updatedAt)) {
+        await insertNote(n);
+        notesCount++;
+      }
+    }
+
+    int playlistsCount = 0;
+    for (final p in backup.playlists) {
+      final existing = await getPlaylistById(p.id);
+      if (existing == null || !p.updatedAt.isBefore(existing.updatedAt)) {
+        await savePlaylist(p);
+        playlistsCount++;
+      }
+    }
+
+    String? existingActivePlanId;
+    for (final p in _readingPlans) {
+      if (p.isActive) {
+        existingActivePlanId = p.planId;
+        break;
+      }
+    }
+    final mergedPlans = <String, UserPlanProgress>{
+      for (final p in _readingPlans) p.planId: p,
+    };
+    int readingPlansCount = 0;
+    for (final rp in backup.readingPlans) {
+      final existing = mergedPlans[rp.planId];
+      if (existing == null) {
+        mergedPlans[rp.planId] = rp;
+        readingPlansCount++;
+      } else {
+        final mergedDays = {...existing.completedDays, ...rp.completedDays};
+        final mergedReadings = {
+          ...existing.completedReadingIds,
+          ...rp.completedReadingIds,
+        };
+        final latestReadAt = (existing.lastReadAt == null)
+            ? rp.lastReadAt
+            : (rp.lastReadAt == null
+                  ? existing.lastReadAt
+                  : (rp.lastReadAt!.isAfter(existing.lastReadAt!)
+                        ? rp.lastReadAt
+                        : existing.lastReadAt));
+        mergedPlans[rp.planId] = existing.copyWith(
+          completedDays: mergedDays,
+          completedReadingIds: mergedReadings,
+          lastReadAt: latestReadAt,
+          isActive: existing.isActive || rp.isActive,
+        );
+        readingPlansCount++;
+      }
+    }
+    final normalized = AnnotationDatabaseHelper.normalizeActivePlans(
+      mergedPlans.values,
+      preferredActivePlanId: existingActivePlanId,
+    );
+    _readingPlans
+      ..clear()
+      ..addAll(normalized);
+
+    return AnnotationImportResult(
+      highlightsImported: highlightsCount,
+      notesImported: notesCount,
+      playlistsImported: playlistsCount,
+      readingPlansImported: readingPlansCount,
+      mode: mode,
+    );
   }
 }
 

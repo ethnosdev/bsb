@@ -163,27 +163,45 @@ void main() {
       },
     );
 
-    test('fromMap survives corrupt JSON in completed fields', () {
-      final progress = UserPlanProgress.fromMap({
-        'plan_id': 'test_plan',
-        'track_id': 'track',
-        'pace_id': 'pace',
-        'total_days': 30,
-        'started_at': 1700000000000,
-        'completed_days': '{bad json',
-        'completed_readings': 'not-a-list',
-        'is_active': 1,
-      });
-
-      expect(progress.completedDays, isEmpty);
-      expect(progress.completedReadingIds, isEmpty);
-      expect(progress.isActive, isTrue);
+    test('fromMap throws FormatException on corrupt JSON or invalid completed_days', () {
+      expect(
+        () => UserPlanProgress.fromMap({
+          'plan_id': 'test_plan',
+          'track_id': 'track',
+          'pace_id': 'pace',
+          'total_days': 30,
+          'started_at': 1700000000000,
+          'completed_days': '{bad json',
+          'completed_readings': '[]',
+          'is_active': 1,
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => UserPlanProgress.fromMap({
+          'plan_id': 'test_plan',
+          'started_at': 1700000000000,
+          'completed_days': '[0]',
+          'completed_readings': '[]',
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => UserPlanProgress.fromMap({
+          'plan_id': 'test_plan',
+          'started_at': 1700000000000,
+          'completed_days': '[]',
+          'completed_readings': 'not-a-list',
+        }),
+        throwsFormatException,
+      );
     });
 
     test('fromMap accepts both JSON String and native List values', () {
       final fromString = UserPlanProgress.fromMap({
         'plan_id': 'plan_str',
-        'completed_days': '[1, 2, "3", 0, -1]',
+        'started_at': 1700000000000,
+        'completed_days': '[1, 2, 3]',
         'completed_readings': '["1_r1", "2_r1"]',
       });
       expect(fromString.completedDays, {1, 2, 3});
@@ -191,6 +209,7 @@ void main() {
 
       final fromList = UserPlanProgress.fromMap({
         'plan_id': 'plan_list',
+        'started_at': 1700000000000,
         'completed_days': [1, 2],
         'completed_readings': ['1_r1'],
       });

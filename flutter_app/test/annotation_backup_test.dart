@@ -195,6 +195,19 @@ void main() {
         () => AnnotationBackup.fromJson('{invalid_json'),
         throwsA(isA<FormatException>()),
       );
+      expect(() => AnnotationBackup.fromJson('{}'), throwsFormatException);
+      expect(
+        () => AnnotationBackup.fromJson(
+          '{"version": 99, "app": "bsb", "highlights": []}',
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => AnnotationBackup.fromJson(
+          '{"version": 3, "app": "bsb", "highlights": "not-a-list"}',
+        ),
+        throwsFormatException,
+      );
     });
 
     test('generates clean Markdown export', () {

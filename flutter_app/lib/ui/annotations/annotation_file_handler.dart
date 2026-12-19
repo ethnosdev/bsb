@@ -32,20 +32,51 @@ class AnnotationFileHandler {
     return null;
   }
 
+  @visibleForTesting
+  static String formatBackupCounts({
+    required int highlights,
+    required int notes,
+    required int playlists,
+    required int readingPlans,
+  }) {
+    String plural(int count, String singular) =>
+        '$count $singular${count == 1 ? '' : 's'}';
+    return '${plural(highlights, 'highlight')}, '
+        '${plural(notes, 'note')}, '
+        '${plural(playlists, 'playlist')}, '
+        'and ${plural(readingPlans, 'reading plan')}';
+  }
+
+  static bool _isBackupEmpty(AnnotationBackup backup) =>
+      backup.highlights.isEmpty &&
+      backup.notes.isEmpty &&
+      backup.playlists.isEmpty &&
+      backup.readingPlans.isEmpty;
+
   Future<void> exportJson(BuildContext context) async {
-    final backup = await _annotationService.createBackup();
+    final AnnotationBackup backup;
+    try {
+      backup = await _annotationService.createBackup();
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(
+          context,
+          'Unable to prepare backup: $e',
+          title: 'Export Failed',
+        );
+      }
+      return;
+    }
 
     if (!context.mounted) return;
 
-    if (backup.highlights.isEmpty &&
-        backup.notes.isEmpty &&
-        backup.playlists.isEmpty) {
+    if (_isBackupEmpty(backup)) {
       final proceed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Export Backup'),
           content: const Text(
-            'You currently have no highlights, notes, or playlists saved. Do you still want to export an empty backup?',
+            'You currently have no highlights, notes, playlists, or reading plans saved. Do you still want to export an empty backup?',
           ),
           actions: [
             TextButton(
@@ -76,17 +107,27 @@ class AnnotationFileHandler {
   }
 
   Future<void> exportMarkdown(BuildContext context) async {
-    final backup = await _annotationService.createBackup();
+    final AnnotationBackup backup;
+    try {
+      backup = await _annotationService.createBackup();
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(
+          context,
+          'Unable to prepare backup: $e',
+          title: 'Export Failed',
+        );
+      }
+      return;
+    }
 
     if (!context.mounted) return;
 
-    if (backup.highlights.isEmpty &&
-        backup.notes.isEmpty &&
-        backup.playlists.isEmpty) {
+    if (_isBackupEmpty(backup)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'No highlights, notes, or playlists to export as Markdown.',
+            'No highlights, notes, playlists, or reading plans to export as Markdown.',
           ),
         ),
       );
@@ -110,42 +151,60 @@ class AnnotationFileHandler {
     required String fileName,
     required String dialogTitle,
   }) async {
-    final isDesktop =
-        Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+    try {
+      final isDesktop =
+          Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
-    if (isDesktop) {
-      final savedUri = await FilePicker.saveFile(
-        dialogTitle: dialogTitle,
-        fileName: fileName,
-        bytes: utf8.encode(content),
-      );
+      if (isDesktop) {
+        final savedUri = await FilePicker.saveFile(
+          dialogTitle: dialogTitle,
+          fileName: fileName,
+          bytes: utf8.encode(content),
+        );
 
-      if (savedUri != null && context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Saved to $fileName')));
+        if (savedUri != null && context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Saved to $fileName')));
+        }
+      } else {
+        // Mobile (iOS, Android)
+        final origin = _getSharePositionOrigin(context);
+        final tempDir = await getTemporaryDirectory();
+        final tempFile = File('${tempDir.path}/$fileName');
+        await tempFile.writeAsString(content);
+
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(tempFile.path)],
+            subject: fileName,
+            sharePositionOrigin: origin,
+          ),
+        );
       }
-    } else {
-      // Mobile (iOS, Android)
-      final origin = _getSharePositionOrigin(context);
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/$fileName');
-      await tempFile.writeAsString(content);
-
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(tempFile.path)],
-          subject: fileName,
-          sharePositionOrigin: origin,
-        ),
-      );
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(
+          context,
+          'Unable to save or share file: $e',
+          title: 'Export Failed',
+        );
+      }
     }
   }
 
   Future<void> importJson(BuildContext context) async {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['json'],
-    );
+    final PlatformFile? file;
+    try {
+      file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(context, 'Unable to open file picker: $e');
+      }
+      return;
+    }
 
     if (file == null) {
       return;
@@ -176,49 +235,84 @@ class AnnotationFileHandler {
     }
 
     if (!context.mounted) return;
+    await restoreFromParsedBackup(context, backup);
+  }
 
-    final existingBackup = await _annotationService.createBackup();
-    final hasExisting =
-        existingBackup.highlights.isNotEmpty ||
-        existingBackup.notes.isNotEmpty ||
-        existingBackup.playlists.isNotEmpty;
+  @visibleForTesting
+  Future<void> restoreFromParsedBackup(
+    BuildContext context,
+    AnnotationBackup backup,
+  ) async {
+    final AnnotationBackup existingBackup;
+    try {
+      existingBackup = await _annotationService.createBackup();
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(context, 'Unable to check existing data: $e');
+      }
+      return;
+    }
+    final hasExisting = !_isBackupEmpty(existingBackup);
 
     if (!context.mounted) return;
 
-    final mode = await _showImportConfirmationDialog(
+    final mode = await showImportConfirmationDialog(
       context: context,
       highlightsCount: backup.highlights.length,
       notesCount: backup.notes.length,
       playlistsCount: backup.playlists.length,
+      readingPlansCount: backup.readingPlans.length,
       hasExisting: hasExisting,
     );
 
     if (mode == null || !context.mounted) return;
 
-    final importResult = await _annotationService.restoreBackup(
-      backup,
-      mode: mode,
-    );
+    final AnnotationImportResult importResult;
+    try {
+      importResult = await _annotationService.restoreBackup(backup, mode: mode);
+    } catch (e) {
+      if (context.mounted) {
+        _showErrorDialog(
+          context,
+          'Failed to restore backup. Your existing data was not changed.\n\nError: $e',
+        );
+      }
+      return;
+    }
 
     if (context.mounted) {
+      final counts = formatBackupCounts(
+        highlights: importResult.highlightsImported,
+        notes: importResult.notesImported,
+        playlists: importResult.playlistsImported,
+        readingPlans: importResult.readingPlansImported,
+      );
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Imported ${importResult.highlightsImported} highlights, ${importResult.notesImported} notes, and ${importResult.playlistsImported} playlists (${mode == AnnotationImportMode.merge ? 'merged' : 'replaced'}).',
+            'Imported $counts (${mode == AnnotationImportMode.merge ? 'merged' : 'replaced'}).',
           ),
         ),
       );
     }
   }
 
-  Future<AnnotationImportMode?> _showImportConfirmationDialog({
+  @visibleForTesting
+  Future<AnnotationImportMode?> showImportConfirmationDialog({
     required BuildContext context,
     required int highlightsCount,
     required int notesCount,
     required int playlistsCount,
+    required int readingPlansCount,
     required bool hasExisting,
   }) async {
     AnnotationImportMode selectedMode = AnnotationImportMode.merge;
+    final summary = formatBackupCounts(
+      highlights: highlightsCount,
+      notes: notesCount,
+      playlists: playlistsCount,
+      readingPlans: readingPlansCount,
+    );
 
     return showDialog<AnnotationImportMode>(
       context: context,
@@ -232,7 +326,7 @@ class AnnotationFileHandler {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Found $highlightsCount highlights, $notesCount notes, and $playlistsCount playlists in the backup file.',
+                    'Found $summary in the backup file.',
                     style: Theme.of(ctx).textTheme.bodyMedium,
                   ),
                   if (hasExisting) ...[
@@ -263,7 +357,7 @@ class AnnotationFileHandler {
                           RadioListTile<AnnotationImportMode>(
                             title: Text('Replace all existing'),
                             subtitle: Text(
-                              'Deletes current highlights & notes and restores from backup.',
+                              'Deletes all current highlights, notes, playlists, and reading plans and restores from backup.',
                             ),
                             value: AnnotationImportMode.replace,
                             contentPadding: EdgeInsets.zero,
@@ -291,11 +385,15 @@ class AnnotationFileHandler {
     );
   }
 
-  void _showErrorDialog(BuildContext context, String message) {
+  void _showErrorDialog(
+    BuildContext context,
+    String message, {
+    String title = 'Import Failed',
+  }) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Import Failed'),
+        title: Text(title),
         content: Text(message),
         actions: [
           TextButton(

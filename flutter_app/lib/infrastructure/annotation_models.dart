@@ -1,3 +1,4 @@
+import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scripture/scripture.dart';
 
@@ -109,21 +110,37 @@ class Highlight {
   }
 
   factory Highlight.fromMap(Map<String, dynamic> map) {
-    final colorStr = map['color'] as String?;
-    final color = HighlightColor.values.firstWhere(
-      (c) => c.name == colorStr,
-      orElse: () => HighlightColor.yellow,
+    const ctx = 'Highlight';
+    final id = _requireNonEmptyString(map, 'id', ctx);
+    final bookId = _requireInt(map, 'book_id', ctx);
+    final chapter = _requireInt(map, 'chapter', ctx);
+    final startWordId = _requireInt(map, 'start_word_id', ctx);
+    final endWordId = _requireInt(map, 'end_word_id', ctx);
+    _validateBookChapterAndWordRange(
+      bookId: bookId,
+      chapter: chapter,
+      startWordId: startWordId,
+      endWordId: endWordId,
+      context: ctx,
     );
+
+    final rawColor = map['color'];
+    if (rawColor != null && rawColor is! String) {
+      throw const FormatException('Highlight: "color" must be a string');
+    }
+    final color = HighlightColor.fromString(rawColor as String?);
+    final text = _optionalString(map, 'text', ctx);
+
     return Highlight(
-      id: map['id'] as String,
-      bookId: (map['book_id'] as num).toInt(),
-      chapter: (map['chapter'] as num).toInt(),
-      startWordId: (map['start_word_id'] as num).toInt(),
-      endWordId: (map['end_word_id'] as num).toInt(),
+      id: id,
+      bookId: bookId,
+      chapter: chapter,
+      startWordId: startWordId,
+      endWordId: endWordId,
       color: color,
-      text: map['text'] as String?,
-      createdAt: _parseDateTime(map['created_at']),
-      updatedAt: _parseDateTime(map['updated_at']),
+      text: text,
+      createdAt: _parseDateTime(map['created_at'], 'created_at', ctx),
+      updatedAt: _parseDateTime(map['updated_at'], 'updated_at', ctx),
     );
   }
 
@@ -198,16 +215,33 @@ class Note {
   }
 
   factory Note.fromMap(Map<String, dynamic> map) {
+    const ctx = 'Note';
+    final id = _requireNonEmptyString(map, 'id', ctx);
+    final bookId = _requireInt(map, 'book_id', ctx);
+    final chapter = _requireInt(map, 'chapter', ctx);
+    final startWordId = _requireInt(map, 'start_word_id', ctx);
+    final endWordId = _requireInt(map, 'end_word_id', ctx);
+    _validateBookChapterAndWordRange(
+      bookId: bookId,
+      chapter: chapter,
+      startWordId: startWordId,
+      endWordId: endWordId,
+      context: ctx,
+    );
+
+    final content = _requireString(map, 'content', ctx);
+    final passageText = _optionalString(map, 'passage_text', ctx);
+
     return Note(
-      id: map['id'] as String,
-      bookId: (map['book_id'] as num).toInt(),
-      chapter: (map['chapter'] as num).toInt(),
-      startWordId: (map['start_word_id'] as num).toInt(),
-      endWordId: (map['end_word_id'] as num).toInt(),
-      content: map['content'] as String,
-      passageText: map['passage_text'] as String?,
-      createdAt: _parseDateTime(map['created_at']),
-      updatedAt: _parseDateTime(map['updated_at']),
+      id: id,
+      bookId: bookId,
+      chapter: chapter,
+      startWordId: startWordId,
+      endWordId: endWordId,
+      content: content,
+      passageText: passageText,
+      createdAt: _parseDateTime(map['created_at'], 'created_at', ctx),
+      updatedAt: _parseDateTime(map['updated_at'], 'updated_at', ctx),
     );
   }
 
@@ -216,11 +250,81 @@ class Note {
   }
 }
 
-DateTime _parseDateTime(dynamic val) {
+int _requireInt(Map<String, dynamic> map, String key, String context) {
+  final val = map[key];
+  if (val is int) return val;
+  if (val is num && val.isFinite && val == val.truncateToDouble()) {
+    return val.toInt();
+  }
+  throw FormatException('$context: "$key" must be an integer');
+}
+
+String _requireNonEmptyString(
+  Map<String, dynamic> map,
+  String key,
+  String context,
+) {
+  final val = map[key];
+  if (val is! String || val.trim().isEmpty) {
+    throw FormatException('$context: "$key" must be a non-empty string');
+  }
+  return val;
+}
+
+String _requireString(Map<String, dynamic> map, String key, String context) {
+  final val = map[key];
+  if (val is! String) {
+    throw FormatException('$context: "$key" must be a string');
+  }
+  return val;
+}
+
+String? _optionalString(Map<String, dynamic> map, String key, String context) {
+  final val = map[key];
+  if (val == null) return null;
+  if (val is! String) {
+    throw FormatException('$context: "$key" must be a string or null');
+  }
+  return val;
+}
+
+void _validateBookChapterAndWordRange({
+  required int bookId,
+  required int chapter,
+  required int startWordId,
+  required int endWordId,
+  required String context,
+}) {
+  final maxChapters = bookIdToChapterCountMap[bookId];
+  if (maxChapters == null) {
+    throw FormatException('$context: invalid book_id $bookId (expected 1..66)');
+  }
+  if (chapter < 1 || chapter > maxChapters) {
+    throw FormatException(
+      '$context: invalid chapter $chapter for book $bookId (expected 1..$maxChapters)',
+    );
+  }
+  if (startWordId < 0 || endWordId < 0) {
+    throw FormatException(
+      '$context: word IDs must be non-negative ($startWordId..$endWordId)',
+    );
+  }
+  if (startWordId > endWordId) {
+    throw FormatException(
+      '$context: start_word_id ($startWordId) must be <= end_word_id ($endWordId)',
+    );
+  }
+}
+
+DateTime _parseDateTime(dynamic val, String key, String context) {
+  if (val == null) return DateTime.now();
   if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
   if (val is String) {
     final parsed = DateTime.tryParse(val);
     if (parsed != null) return parsed;
+    throw FormatException('$context: invalid ISO-8601 date for "$key": $val');
   }
-  return DateTime.now();
+  throw FormatException(
+    '$context: "$key" must be epoch milliseconds (int) or ISO-8601 string',
+  );
 }

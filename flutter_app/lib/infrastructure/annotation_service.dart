@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:bsb/infrastructure/playlist_service.dart';
+import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'annotation_backup.dart';
 import 'annotation_database.dart';
 import 'annotation_models.dart';
@@ -295,114 +297,23 @@ class AnnotationService {
     AnnotationBackup backup, {
     AnnotationImportMode mode = AnnotationImportMode.merge,
   }) async {
-    if (mode == AnnotationImportMode.replace) {
-      await _dbHelper.clearAllHighlights();
-      await _dbHelper.clearAllNotes();
-      await _dbHelper.clearAllPlaylists();
-      await _dbHelper.clearAllPlanProgress();
-      await _dbHelper.batchInsertHighlights(backup.highlights);
-      await _dbHelper.batchInsertNotes(backup.notes);
-      await _dbHelper.batchInsertPlaylists(backup.playlists);
-      await _dbHelper.batchInsertPlanProgress(backup.readingPlans);
-      if (getIt.isRegistered<ReadingPlanService>()) {
-        await getIt<ReadingPlanService>().init();
-      }
-      _notifyChange();
-      return AnnotationImportResult(
-        highlightsImported: backup.highlights.length,
-        notesImported: backup.notes.length,
-        playlistsImported: backup.playlists.length,
-        readingPlansImported: backup.readingPlans.length,
-        mode: mode,
-      );
-    }
-
-    // Merge mode:
-    int highlightsCount = 0;
-    final highlightsToInsert = <Highlight>[];
-    for (final h in backup.highlights) {
-      final existing = await _dbHelper.getHighlightById(h.id);
-      if (existing == null) {
-        highlightsToInsert.add(h);
-        highlightsCount++;
-      } else if (!h.updatedAt.isBefore(existing.updatedAt)) {
-        highlightsToInsert.add(h);
-        highlightsCount++;
-      }
-    }
-    if (highlightsToInsert.isNotEmpty) {
-      await _dbHelper.batchInsertHighlights(highlightsToInsert);
-    }
-
-    int notesCount = 0;
-    final notesToInsert = <Note>[];
-    for (final n in backup.notes) {
-      final existing = await _dbHelper.getNoteById(n.id);
-      if (existing == null) {
-        notesToInsert.add(n);
-        notesCount++;
-      } else if (!n.updatedAt.isBefore(existing.updatedAt)) {
-        notesToInsert.add(n);
-        notesCount++;
-      }
-    }
-    if (notesToInsert.isNotEmpty) {
-      await _dbHelper.batchInsertNotes(notesToInsert);
-    }
-
-    int playlistsCount = 0;
-    for (final p in backup.playlists) {
-      final existing = await _dbHelper.getPlaylistById(p.id);
-      if (existing == null) {
-        await _dbHelper.savePlaylist(p);
-        playlistsCount++;
-      } else if (!p.updatedAt.isBefore(existing.updatedAt)) {
-        await _dbHelper.savePlaylist(p);
-        playlistsCount++;
-      }
-    }
-
-    int readingPlansCount = 0;
-    for (final rp in backup.readingPlans) {
-      final existing = await _dbHelper.getPlanProgress(rp.planId);
-      if (existing == null) {
-        await _dbHelper.savePlanProgress(rp);
-        readingPlansCount++;
-      } else {
-        final mergedDays = {...existing.completedDays, ...rp.completedDays};
-        final mergedReadings = {
-          ...existing.completedReadingIds,
-          ...rp.completedReadingIds,
-        };
-        final latestReadAt = (existing.lastReadAt == null)
-            ? rp.lastReadAt
-            : (rp.lastReadAt == null
-                  ? existing.lastReadAt
-                  : (rp.lastReadAt!.isAfter(existing.lastReadAt!)
-                        ? rp.lastReadAt
-                        : existing.lastReadAt));
-        final merged = existing.copyWith(
-          completedDays: mergedDays,
-          completedReadingIds: mergedReadings,
-          lastReadAt: latestReadAt,
-          isActive: existing.isActive || rp.isActive,
-        );
-        await _dbHelper.savePlanProgress(merged);
-        readingPlansCount++;
-      }
-    }
+    final result = await _dbHelper.restoreBackupTransaction(backup, mode: mode);
 
     if (getIt.isRegistered<ReadingPlanService>()) {
       await getIt<ReadingPlanService>().init();
     }
+    if (getIt.isRegistered<PlaylistService>()) {
+      getIt<PlaylistService>().notifyChanged();
+    }
+    if (getIt.isRegistered<TabManager>()) {
+      final currentPlaylists = await _dbHelper.getAllPlaylists();
+      final titlesById = <String, String>{
+        for (final p in currentPlaylists) p.id: p.title,
+      };
+      getIt<TabManager>().reconcilePlaylistTabs(titlesById);
+    }
 
     _notifyChange();
-    return AnnotationImportResult(
-      highlightsImported: highlightsCount,
-      notesImported: notesCount,
-      playlistsImported: playlistsCount,
-      readingPlansImported: readingPlansCount,
-      mode: mode,
-    );
+    return result;
   }
 }

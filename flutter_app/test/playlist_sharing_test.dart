@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:convert';
+
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/playlists/playlist_share_handler.dart';
@@ -73,6 +77,7 @@ void main() {
 
     test('returns null on invalid input', () {
       expect(PlaylistShareHandler.decodePlaylistFromUrl(''), isNull);
+      expect(PlaylistShareHandler.decodePlaylistFromUrl('{}'), isNull);
       expect(
         PlaylistShareHandler.decodePlaylistFromUrl('not a playlist'),
         isNull,
@@ -83,6 +88,11 @@ void main() {
         ),
         isNull,
       );
+
+      // Zlib bomb (2 MB zeros compresses to ~2 KB)
+      final bomb = zlib.encode(Uint8List(2 * 1024 * 1024));
+      final bombUrl = 'bsb://playlist?data=${base64Url.encode(bomb)}';
+      expect(PlaylistShareHandler.decodePlaylistFromUrl(bombUrl), isNull);
     });
 
     test('decodes playlist from instructional text message', () {
