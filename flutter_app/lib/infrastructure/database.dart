@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:bsb/infrastructure/audio/verse_timings.dart';
 import 'package:bsb/infrastructure/bsb_text_localizer.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/search/hebrew_greek_normalizer.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
 import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:bsb/infrastructure/section_heading.dart';
@@ -37,6 +40,8 @@ class DatabaseHelper {
   bool _isDatabaseOpen = false;
   bool _useBritishSpelling = false;
   bool _searchTableEnsured = false;
+  bool _originalSearchTablesEnsured = false;
+  Future<void>? _originalSearchBuildFuture;
   final Map<int, Map<int, int>> _audioChapterSizesCache = {};
 
   DatabaseHelper({
@@ -76,6 +81,8 @@ class DatabaseHelper {
       await _database.close();
       _isDatabaseOpen = false;
       _searchTableEnsured = false;
+      _originalSearchTablesEnsured = false;
+      _originalSearchBuildFuture = null;
     }
   }
 
@@ -92,6 +99,8 @@ class DatabaseHelper {
     _database = db;
     _isDatabaseOpen = true;
     _searchTableEnsured = false;
+    _originalSearchTablesEnsured = false;
+    _originalSearchBuildFuture = null;
     _chapterWordsCache.clear();
     _audioChapterSizesCache.clear();
   }
@@ -151,6 +160,8 @@ class DatabaseHelper {
 
   Future<void> init() async {
     _searchTableEnsured = false;
+    _originalSearchTablesEnsured = false;
+    _originalSearchBuildFuture = null;
     final databasesPath = await _resolveDatabasesPath();
     final path = join(databasesPath, _databaseName);
     await _deleteStaleTempFile(path);
@@ -782,6 +793,224 @@ class DatabaseHelper {
     log("Verse search table populated with ${verses.length} verses");
   }
 
+  /// Ensures `original_search` and `original_vocab` tables exist and are
+  /// populated. Safe to call concurrently; builds lazily off the UI thread.
+  Future<void> ensureOriginalSearchTablesExist() async {
+    if (_originalSearchTablesEnsured) return;
+    final existing = _originalSearchBuildFuture;
+    if (existing != null) return existing;
+
+    final future = _ensureOriginalSearchTablesInternal();
+    _originalSearchBuildFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_originalSearchBuildFuture, future)) {
+        _originalSearchBuildFuture = null;
+      }
+    }
+  }
+
+  Future<void> _ensureOriginalSearchTablesInternal() async {
+    final db = _database;
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' "
+      "AND name IN ('original_search', 'original_vocab')",
+    );
+    var ready = false;
+    if (tables.length == 2) {
+      final rows = await db.rawQuery('SELECT 1 FROM original_vocab LIMIT 1');
+      ready = rows.isNotEmpty;
+    }
+
+    if (!ready) {
+      log('Creating and populating original_search / original_vocab tables');
+      await _populateOriginalSearchTables(db);
+    }
+
+    if (_isDatabaseOpen && identical(_database, db)) {
+      _originalSearchTablesEnsured = true;
+    }
+  }
+
+  Future<void> _populateOriginalSearchTables(Database db) async {
+    final rows = await db.rawQuery(
+      'SELECT o.${Schema.olColId}, o.${Schema.olColWord}, '
+      'COUNT(i.${Schema.ilColOriginal}) AS freq '
+      'FROM ${Schema.originalLanguageTable} o '
+      'JOIN ${Schema.interlinearTable} i '
+      'ON i.${Schema.ilColOriginal} = o.${Schema.olColId} '
+      'GROUP BY o.${Schema.olColId}',
+    );
+
+    final tuples = <(int, String, int)>[
+      for (final row in rows)
+        (
+          row[Schema.olColId] as int,
+          row[Schema.olColWord] as String,
+          row['freq'] as int,
+        ),
+    ];
+
+    final indexData = await Isolate.run(() => _buildOriginalSearchData(tuples));
+
+    await db.transaction((txn) async {
+      await txn.execute('''
+        CREATE TABLE IF NOT EXISTS original_search (
+          original_id INTEGER NOT NULL,
+          normalized TEXT NOT NULL,
+          PRIMARY KEY (original_id, normalized)
+        ) WITHOUT ROWID
+      ''');
+      await txn.execute('''
+        CREATE TABLE IF NOT EXISTS original_vocab (
+          script INTEGER NOT NULL,
+          normalized TEXT NOT NULL,
+          freq INTEGER NOT NULL,
+          PRIMARY KEY (script, normalized)
+        ) WITHOUT ROWID
+      ''');
+      await txn.execute('DELETE FROM original_search');
+      await txn.execute('DELETE FROM original_vocab');
+
+      final batch = txn.batch();
+      for (final (originalId, normalized) in indexData.searchRows) {
+        batch.rawInsert(
+          'INSERT OR IGNORE INTO original_search (original_id, normalized) VALUES (?, ?)',
+          [originalId, normalized],
+        );
+      }
+      for (final (script, normalized, freq) in indexData.vocabRows) {
+        batch.rawInsert(
+          'INSERT OR REPLACE INTO original_vocab (script, normalized, freq) VALUES (?, ?, ?)',
+          [script, normalized, freq],
+        );
+      }
+      await batch.commit(noResult: true);
+
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_original_search_norm '
+        'ON original_search(normalized)',
+      );
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_original_vocab_script_norm '
+        'ON original_vocab(script, normalized)',
+      );
+    });
+
+    log(
+      'Original search tables populated: '
+      '${indexData.searchRows.length} search rows, '
+      '${indexData.vocabRows.length} vocab entries',
+    );
+  }
+
+  /// Returns up to [limit] normalized Hebrew/Aramaic (`isHebrew: true`) or
+  /// Greek (`isHebrew: false`) vocabulary words starting with [prefix], ordered
+  /// by frequency descending then alphabetically.
+  Future<List<String>> getOriginalWordsStartingWith(
+    String prefix, {
+    required bool isHebrew,
+    int limit = 3,
+  }) async {
+    if (limit <= 0) return const [];
+    final normalized = normalizeHebrewGreekToken(prefix);
+    if (normalized.isEmpty) return const [];
+
+    await ensureOriginalSearchTablesExist();
+
+    final script = isHebrew ? 0 : 1;
+    final (lowerBound, upperBound) = _prefixRangeBounds(normalized);
+
+    final rows = await _database.rawQuery(
+      'SELECT normalized '
+      'FROM original_vocab '
+      'WHERE script = ? AND normalized >= ? AND normalized < ? '
+      'ORDER BY freq DESC, normalized ASC '
+      'LIMIT ?',
+      [script, lowerBound, upperBound, limit],
+    );
+    return [for (final row in rows) row['normalized'] as String];
+  }
+
+  /// Returns UTF-8 B-tree `[lower, upper)` bounds matching all strings starting
+  /// with [normalized].
+  static (String lower, String upper) _prefixRangeBounds(String normalized) {
+    final lastUnit = normalized.codeUnitAt(normalized.length - 1);
+    final upperBound =
+        normalized.substring(0, normalized.length - 1) +
+        String.fromCharCode(lastUnit + 1);
+    return (normalized, upperBound);
+  }
+
+  /// Returns all verse references containing every normalized original-language
+  /// word in [normalizedWords] (AND semantics), ordered canonically.
+  ///
+  /// When [isExact] is `true`, each token matches an exact normalized word.
+  /// When [isExact] is `false`, each token matches any normalized word with
+  /// that prefix using range scans on `idx_original_search_norm`.
+  Future<List<Reference>> searchVersesByOriginalWords(
+    List<String> normalizedWords, {
+    bool isExact = true,
+  }) async {
+    final uniqueWords = normalizedWords
+        .map(normalizeHebrewGreekToken)
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (uniqueWords.isEmpty) return const [];
+
+    await ensureOriginalSearchTablesExist();
+
+    final List<Map<String, Object?>> rows;
+    if (isExact) {
+      final placeholders = List.filled(uniqueWords.length, '?').join(', ');
+      rows = await _database.rawQuery(
+        'SELECT i.${Schema.ilColReference} '
+        'FROM original_search os '
+        'JOIN ${Schema.interlinearTable} i ON i.${Schema.ilColOriginal} = os.original_id '
+        'WHERE os.normalized IN ($placeholders) '
+        'GROUP BY i.${Schema.ilColReference} '
+        'HAVING COUNT(DISTINCT os.normalized) = ? '
+        'ORDER BY i.${Schema.ilColReference} ASC',
+        [...uniqueWords, uniqueWords.length],
+      );
+    } else if (uniqueWords.length == 1) {
+      final (lower, upper) = _prefixRangeBounds(uniqueWords.first);
+      rows = await _database.rawQuery(
+        'SELECT DISTINCT i.${Schema.ilColReference} '
+        'FROM original_search os '
+        'JOIN ${Schema.interlinearTable} i ON i.${Schema.ilColOriginal} = os.original_id '
+        'WHERE os.normalized >= ? AND os.normalized < ? '
+        'ORDER BY i.${Schema.ilColReference} ASC',
+        [lower, upper],
+      );
+    } else {
+      final args = <Object?>[];
+      final subqueries = <String>[];
+      for (final word in uniqueWords) {
+        final (lower, upper) = _prefixRangeBounds(word);
+        args.add(lower);
+        args.add(upper);
+        subqueries.add(
+          'SELECT i.${Schema.ilColReference} '
+          'FROM original_search os '
+          'JOIN ${Schema.interlinearTable} i ON i.${Schema.ilColOriginal} = os.original_id '
+          'WHERE os.normalized >= ? AND os.normalized < ?',
+        );
+      }
+      rows = await _database.rawQuery(
+        '${subqueries.join(' INTERSECT ')} ORDER BY 1 ASC',
+        args,
+      );
+    }
+
+    return [
+      for (final row in rows)
+        Reference.fromVerseId(packedInt: row[Schema.ilColReference] as int),
+    ];
+  }
+
   /// Builds parenthesis-free FTS4 `MATCH` clauses for [query].
   @visibleForTesting
   static List<String> buildFtsCandidateClauses(
@@ -924,4 +1153,29 @@ class DatabaseHelper {
     _audioChapterSizesCache[voiceId] = map;
     return map;
   }
+}
+
+({List<(int, String)> searchRows, List<(int, String, int)> vocabRows})
+_buildOriginalSearchData(List<(int, String, int)> tuples) {
+  final searchRows = <(int, String)>[];
+  final vocabFreq = <(int, String), int>{};
+
+  for (final (originalId, word, freq) in tuples) {
+    final terms = extractOriginalIndexTerms(word);
+    for (final term in terms) {
+      searchRows.add((originalId, term));
+      final script = scriptIdForNormalized(term);
+      if (script != null) {
+        final key = (script, term);
+        vocabFreq[key] = (vocabFreq[key] ?? 0) + freq;
+      }
+    }
+  }
+
+  final vocabRows = [
+    for (final entry in vocabFreq.entries)
+      (entry.key.$1, entry.key.$2, entry.value),
+  ];
+
+  return (searchRows: searchRows, vocabRows: vocabRows);
 }

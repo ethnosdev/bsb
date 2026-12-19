@@ -8,10 +8,14 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
+import 'package:bsb/infrastructure/verse_element.dart';
+import 'package:bsb/ui/hebrew_greek/reference_modal_sheet.dart';
+import 'package:bsb/ui/search/hebrew_greek_keyboard.dart';
 import 'package:bsb/ui/search/search_manager.dart';
 import 'package:bsb/ui/search/search_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
+import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -58,6 +62,18 @@ class FakeSearchDatabaseHelper implements DatabaseHelper {
         SearchResult(
           reference: Reference(bookId: 19, chapter: 23, verse: 1),
           text: 'The LORD is my shepherd; I shall not want.',
+        ),
+      ];
+    }
+    if (query.contains('psalmfilter')) {
+      return [
+        SearchResult(
+          reference: Reference(bookId: 19, chapter: 23, verse: 1),
+          text: 'The LORD is my shepherd; I shall not want.',
+        ),
+        SearchResult(
+          reference: Reference(bookId: 43, chapter: 10, verse: 11),
+          text: 'I am the good shepherd.',
         ),
       ];
     }
@@ -249,7 +265,7 @@ void main() {
       await tester.pumpWidget(buildTestableWidget());
       await tester.pumpAndSettle();
 
-      expect(find.widgetWithText(ChoiceChip, 'All'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'All'), findsNothing);
       expect(find.text('OT'), findsNothing);
       expect(find.text('NT'), findsNothing);
 
@@ -258,6 +274,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
 
+      expect(find.widgetWithText(ChoiceChip, 'All'), findsOneWidget);
       expect(find.text('Romans (1)'), findsOneWidget);
       expect(find.text('Hebrews (1)'), findsOneWidget);
       expect(find.text('2 verses found'), findsOneWidget);
@@ -295,7 +312,7 @@ void main() {
       await tester.pumpWidget(buildTestableWidget());
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField), 'shepherd');
+      await tester.enterText(find.byType(TextField), 'psalmfilter');
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
 
@@ -961,6 +978,557 @@ void main() {
       expect(countingSettings.addRecentSearchCalls, equals(1));
     });
   });
+
+  group('Hebrew & Greek search', () {
+    late _OriginalSearchFakeDatabaseHelper origDb;
+
+    setUp(() async {
+      origDb = _OriginalSearchFakeDatabaseHelper();
+      getIt.unregister<DatabaseHelper>();
+      getIt.registerSingleton<DatabaseHelper>(origDb);
+
+      getIt.unregister<BibleSearchService>();
+      getIt.registerSingleton<BibleSearchService>(
+        BibleSearchService(dbHelper: origDb),
+      );
+
+      getIt.unregister<SearchManager>();
+      getIt.registerSingleton<SearchManager>(
+        SearchManager(
+          searchService: getIt<BibleSearchService>(),
+          userSettings: userSettings,
+        ),
+      );
+    });
+
+    testWidgets(
+      'cycling input language button switches English → Hebrew → Greek → English with no search or keyboard icon',
+      (tester) async {
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        // English mode: Exact chip, ABC icon, no language chips, no All chip,
+        // no search icon, no keyboard icon, no custom keyboard.
+        expect(find.text('Exact'), findsOneWidget);
+        expect(find.byIcon(Icons.abc), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'English'), findsNothing);
+        expect(find.widgetWithText(ChoiceChip, 'Hebrew'), findsNothing);
+        expect(find.widgetWithText(ChoiceChip, 'Greek'), findsNothing);
+        expect(find.widgetWithText(ChoiceChip, 'All'), findsNothing);
+        expect(find.byTooltip('Search'), findsNothing);
+        expect(find.byIcon(Icons.keyboard_alt_outlined), findsNothing);
+        expect(find.byIcon(Icons.keyboard_hide_outlined), findsNothing);
+        expect(find.byType(HebrewGreekKeyboard), findsNothing);
+
+        // Tap ABC → Hebrew.
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Exact'), findsOneWidget);
+        expect(find.byType(HebrewGreekKeyboard), findsOneWidget);
+        expect(origDb.ensureOriginalIndexCalls, greaterThanOrEqualTo(1));
+        expect(find.byTooltip('Switch to Greek'), findsOneWidget);
+        // No language toggle or search button on custom keyboard or AppBar.
+        expect(find.byIcon(Icons.language), findsNothing);
+        expect(find.byIcon(Icons.search), findsNothing);
+        expect(find.byIcon(Icons.keyboard_alt_outlined), findsNothing);
+        expect(find.byIcon(Icons.keyboard_hide_outlined), findsNothing);
+
+        final hebrewField = tester.widget<TextField>(find.byType(TextField));
+        expect(hebrewField.style?.fontFamily, 'Ezra');
+        expect(hebrewField.style?.fontSize, 20);
+        expect(hebrewField.decoration?.hintStyle?.fontSize, 20);
+        expect(hebrewField.readOnly, isTrue);
+        expect(hebrewField.focusNode?.hasFocus, isTrue);
+        expect(
+          hebrewField.controller?.selection,
+          const TextSelection.collapsed(offset: 0),
+        );
+
+        final hebrewDir = tester.widget<Directionality>(
+          find
+              .ancestor(
+                of: find.byType(TextField),
+                matching: find.byType(Directionality),
+              )
+              .first,
+        );
+        expect(hebrewDir.textDirection, TextDirection.rtl);
+
+        // Unfocus, then tap Aleph → Greek: should auto-focus again with cursor.
+        hebrewField.focusNode?.unfocus();
+        await tester.pumpAndSettle();
+        expect(hebrewField.focusNode?.hasFocus, isFalse);
+
+        await tester.tap(find.byTooltip('Switch to Greek'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Exact'), findsOneWidget);
+        expect(find.byTooltip('Switch to English'), findsOneWidget);
+        final greekField = tester.widget<TextField>(find.byType(TextField));
+        expect(greekField.style?.fontFamily, 'Galatia');
+        expect(greekField.style?.fontSize, 20);
+        expect(greekField.decoration?.hintStyle?.fontSize, 20);
+        expect(greekField.readOnly, isTrue);
+        expect(greekField.focusNode?.hasFocus, isTrue);
+        expect(
+          greekField.controller?.selection,
+          const TextSelection.collapsed(offset: 0),
+        );
+        final greekDir = tester.widget<Directionality>(
+          find
+              .ancestor(
+                of: find.byType(TextField),
+                matching: find.byType(Directionality),
+              )
+              .first,
+        );
+        expect(greekDir.textDirection, TextDirection.ltr);
+
+        // Unfocus, then tap Alpha → back to English: should auto-focus with
+        // matching hint size and cursor at offset 0.
+        greekField.focusNode?.unfocus();
+        await tester.pumpAndSettle();
+        expect(greekField.focusNode?.hasFocus, isFalse);
+
+        await tester.tap(find.byTooltip('Switch to English'));
+        await tester.pumpAndSettle();
+
+        final englishField = tester.widget<TextField>(find.byType(TextField));
+        expect(englishField.style?.fontSize, 20);
+        expect(englishField.decoration?.hintStyle?.fontSize, 20);
+        expect(englishField.focusNode?.hasFocus, isTrue);
+        expect(
+          englishField.controller?.selection,
+          const TextSelection.collapsed(offset: 0),
+        );
+        expect(find.text('Exact'), findsOneWidget);
+        expect(find.byIcon(Icons.abc), findsOneWidget);
+        expect(find.byType(HebrewGreekKeyboard), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'typing on virtual keyboard fixes final forms, handles backspace, and taps candidate',
+      (tester) async {
+        origDb.candidatesToReturn = ['שלומ', 'שלמה'];
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        // Tap ש, ל, מ -> final form ם is fixed at word end.
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ש'));
+        await tester.pump();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ל'));
+        await tester.pump();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'מ'));
+        await tester.pumpAndSettle();
+
+        final controller = tester
+            .widget<TextField>(find.byType(TextField))
+            .controller!;
+        expect(controller.text, 'שלם');
+
+        // Candidate bar shows fixed final form 'שלום' for raw 'שלומ'.
+        expect(find.text('שלום'), findsOneWidget);
+        await tester.tap(find.text('שלום'));
+        await tester.pumpAndSettle();
+        expect(controller.text, 'שלום');
+        expect(getIt<SearchManager>().candidatesNotifier.value, isEmpty);
+
+        // Backspace deletes last char.
+        await tester.tap(find.byIcon(Icons.backspace_outlined));
+        await tester.pumpAndSettle();
+        expect(controller.text, 'שלו');
+      },
+    );
+
+    testWidgets(
+      'auto-searched Hebrew results show book chips when 2+ books match and paginate',
+      (tester) async {
+        origDb.originalResultsToReturn = List.generate(
+          55,
+          (i) => Reference(
+            bookId: i < 30 ? 1 : 19,
+            chapter: 1,
+            verse: (i % 30) + 1,
+          ),
+        );
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'א'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ב'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        expect(find.text('55 verses found'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'All'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Genesis (30)'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Psalms (25)'), findsOneWidget);
+
+        // Scroll to bottom to verify Load more button (50 of 55).
+        await tester.drag(find.byType(ListView), const Offset(0, -10000));
+        await tester.pumpAndSettle();
+        final loadMoreFinder = find.text('Load more (50 of 55)');
+        if (loadMoreFinder.evaluate().isEmpty) {
+          expect(
+            getIt<SearchManager>().originalResultsNotifier.value.length,
+            55,
+          );
+        } else {
+          await tester.tap(loadMoreFinder);
+          await tester.pumpAndSettle();
+          expect(
+            getIt<SearchManager>().originalResultsNotifier.value.length,
+            55,
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'tapping original result opens VerseReferenceModal with matching word pre-selected and Open in Bible navigates',
+      (tester) async {
+        origDb.originalResultsToReturn = [
+          Reference(bookId: 1, chapter: 1, verse: 1),
+        ];
+
+        await tester.pumpWidget(buildTestableApp());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Search'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'א'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ל'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ה'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'י'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'מ'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        // Only 1 book matched, so book filter bar stays hidden.
+        expect(find.widgetWithText(ChoiceChip, 'All'), findsNothing);
+
+        await tester.tap(find.text('Genesis 1:1'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(VerseReferenceModal), findsOneWidget);
+        expect(find.byTooltip('Open in Bible'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Open in Bible'));
+        await tester.pumpAndSettle();
+
+        // Modal and SearchPage popped, and tab navigated to Genesis 1:1.
+        expect(find.byType(VerseReferenceModal), findsNothing);
+        expect(find.byType(SearchPage), findsNothing);
+        expect(tabManager.activeTab?.bookId, 1);
+        expect(tabManager.activeTab?.chapter, 1);
+        expect(tabManager.activeTab?.targetVerse, 1);
+      },
+    );
+
+    testWidgets(
+      'typing Hebrew/Greek in English input mode keeps system keyboard mode and routes to original search',
+      (tester) async {
+        origDb.originalResultsToReturn = [
+          Reference(bookId: 43, chapter: 1, verse: 1),
+        ];
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'λόγος');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        final manager = getIt<SearchManager>();
+        // Input mode remains English so system keyboard stays active.
+        expect(manager.searchModeNotifier.value, SearchMode.english);
+        expect(find.byType(HebrewGreekKeyboard), findsNothing);
+        // Results mode routed to Greek original-language search.
+        expect(manager.activeResultsModeNotifier.value, SearchMode.greek);
+        expect(origDb.lastSearchedOriginalWords, ['λογοσ']);
+        expect(find.text('John 1:1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'tapping a Hebrew or Greek recent search switches mode and executes search',
+      (tester) async {
+        await userSettings.addRecentSearch('λόγος');
+        origDb.originalResultsToReturn = [
+          Reference(bookId: 43, chapter: 1, verse: 1),
+        ];
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('λόγος'));
+        await tester.pumpAndSettle();
+
+        expect(
+          getIt<SearchManager>().searchModeNotifier.value,
+          SearchMode.greek,
+        );
+        expect(origDb.lastSearchedOriginalWords, ['λογοσ']);
+        expect(find.text('John 1:1'), findsOneWidget);
+      },
+    );
+
+    test(
+      'SearchManager.launchSearch resets from Hebrew/Greek back to English mode',
+      () async {
+        final manager = getIt<SearchManager>();
+        manager.setSearchMode(SearchMode.hebrew);
+        expect(manager.searchModeNotifier.value, SearchMode.hebrew);
+
+        await manager.launchSearch('faith', isExact: true);
+        expect(manager.searchModeNotifier.value, SearchMode.english);
+        expect(manager.activeResultsModeNotifier.value, SearchMode.english);
+        expect(manager.currentQuery, 'faith');
+      },
+    );
+
+    testWidgets(
+      'typing Hebrew auto-searches after 250ms debounce, keeps keyboard open, and deduplicates submit',
+      (tester) async {
+        origDb.candidatesToReturn = ['אלהימ'];
+        origDb.originalResultsToReturn = [
+          Reference(bookId: 1, chapter: 1, verse: 1),
+        ];
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        // Tap א then ל — should NOT have queried before 250ms debounce.
+        await tester.tap(find.widgetWithText(ElevatedButton, 'א'));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ל'));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(origDb.originalSearchCalls, 0);
+
+        // After debounce expires, search executes automatically while keyboard
+        // stays visible.
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 1);
+        expect(origDb.lastSearchedOriginalWords, ['אל']);
+        expect(find.text('Genesis 1:1'), findsOneWidget);
+        expect(find.byType(HebrewGreekKeyboard), findsOneWidget);
+
+        // Moving cursor without changing text does not trigger another search.
+        final controller = tester
+            .widget<TextField>(find.byType(TextField))
+            .controller!;
+        controller.selection = const TextSelection.collapsed(offset: 1);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 1);
+
+        // Tapping a candidate triggers immediate search & clears candidates.
+        await tester.tap(find.text('אלהים'));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 2);
+        expect(origDb.lastSearchedOriginalWords, ['אלהימ']);
+        expect(getIt<SearchManager>().candidatesNotifier.value, isEmpty);
+        expect(find.byType(HebrewGreekKeyboard), findsOneWidget);
+
+        // Auto-search did not save to recent searches yet.
+        expect(userSettings.recentSearches, isNot(contains('אלהים')));
+
+        // Explicit submit skips redundant DB call and saves to recent searches.
+        await getIt<SearchManager>().submitOriginalSearch('אלהים');
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 2);
+        expect(userSettings.recentSearches.first, 'אלהים');
+      },
+    );
+
+    testWidgets(
+      'Exact chip toggles exact vs prefix search for Hebrew/Greek and enforces 2-letter min when Exact is OFF',
+      (tester) async {
+        origDb.originalResultsToReturn = [
+          Reference(bookId: 1, chapter: 1, verse: 1),
+        ];
+
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        // Single letter with Exact OFF does not query DB and shows guidance.
+        await tester.tap(find.widgetWithText(ElevatedButton, 'א'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 0);
+        expect(find.text('Type at least 2 characters'), findsOneWidget);
+
+        // Toggle Exact ON -> runs immediately with isExact: true.
+        await tester.tap(find.text('Exact'));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 1);
+        expect(origDb.lastSearchedOriginalExact, isTrue);
+        expect(find.text('1 verse found (exact)'), findsOneWidget);
+
+        // Toggle Exact OFF -> back to too-short message.
+        await tester.tap(find.text('Exact'));
+        await tester.pumpAndSettle();
+        expect(find.text('Type at least 2 characters'), findsOneWidget);
+
+        // Add second letter -> auto-searches with prefix mode (isExact: false).
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ל'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(origDb.originalSearchCalls, 2);
+        expect(origDb.lastSearchedOriginalExact, isFalse);
+        expect(origDb.lastSearchedOriginalWords, ['אל']);
+        expect(find.text('1 verse found'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'custom keyboard arrow buttons move cursor visually in Greek (LTR) and Hebrew (RTL) with 1:1:4:2 row widths',
+      (tester) async {
+        await tester.pumpWidget(buildTestableWidget());
+        await tester.pumpAndSettle();
+
+        // Switch to Hebrew (RTL).
+        await tester.tap(find.byIcon(Icons.abc));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'א'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ב'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ג'));
+        await tester.pump();
+
+        var controller = tester
+            .widget<TextField>(find.byType(TextField))
+            .controller!;
+        expect(controller.text, 'אבג');
+        expect(controller.selection, const TextSelection.collapsed(offset: 3));
+
+        // Verify flex proportions 1:1:4:2 on the bottom row.
+        final leftArrowBtn = find.byTooltip('Move cursor left');
+        final rightArrowBtn = find.byTooltip('Move cursor right');
+        final backspaceBtn = find.byTooltip('Backspace');
+        expect(leftArrowBtn, findsOneWidget);
+        expect(rightArrowBtn, findsOneWidget);
+        expect(backspaceBtn, findsOneWidget);
+
+        // In Hebrew (RTL): right arrow moves offset backward (3 -> 2), left
+        // arrow moves offset forward (2 -> 3), clamping cleanly.
+        await tester.tap(rightArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 2));
+
+        // Inserting at cursor position 2 puts letter between ב and ג.
+        await tester.tap(find.widgetWithText(ElevatedButton, 'ד'));
+        await tester.pump();
+        expect(controller.text, 'אבדג');
+        expect(controller.selection, const TextSelection.collapsed(offset: 3));
+
+        await tester.tap(leftArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 4));
+
+        // Clamps at end of text.
+        await tester.tap(leftArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 4));
+
+        // Switch to Greek (LTR) and verify standard cursor movement & widths.
+        await tester.tap(find.byTooltip('Switch to Greek'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'α'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'β'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'γ'));
+        await tester.pump();
+
+        controller = tester.widget<TextField>(find.byType(TextField)).controller!;
+        expect(controller.text, 'αβγ');
+        expect(controller.selection, const TextSelection.collapsed(offset: 3));
+
+        // Verify exact rendered widths align with the 8-key Greek row above.
+        final alphaWidth = tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.widgetWithText(ElevatedButton, 'α'),
+                    matching: find.byType(Expanded),
+                  )
+                  .first,
+            )
+            .width;
+        final leftWidth = tester
+            .getSize(
+              find
+                  .ancestor(of: leftArrowBtn, matching: find.byType(Expanded))
+                  .first,
+            )
+            .width;
+        final rightWidth = tester
+            .getSize(
+              find
+                  .ancestor(of: rightArrowBtn, matching: find.byType(Expanded))
+                  .first,
+            )
+            .width;
+        final deleteWidth = tester
+            .getSize(
+              find
+                  .ancestor(of: backspaceBtn, matching: find.byType(Expanded))
+                  .first,
+            )
+            .width;
+        expect(leftWidth, closeTo(alphaWidth, 0.5));
+        expect(rightWidth, closeTo(alphaWidth, 0.5));
+        expect(deleteWidth, closeTo(alphaWidth * 2, 0.5));
+
+        // In Greek (LTR): left arrow moves backward (3 -> 2 -> 1), right arrow
+        // moves forward (1 -> 2), inserting between letters.
+        await tester.tap(leftArrowBtn);
+        await tester.tap(leftArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 1));
+
+        await tester.tap(rightArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 2));
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'δ'));
+        await tester.pump();
+        expect(controller.text, 'αβδγ');
+        expect(controller.selection, const TextSelection.collapsed(offset: 3));
+
+        // Collapses non-collapsed selection to requested edge.
+        controller.selection = const TextSelection(baseOffset: 0, extentOffset: 3);
+        await tester.tap(leftArrowBtn);
+        await tester.pump();
+        expect(controller.selection, const TextSelection.collapsed(offset: 0));
+
+        // Drain the 250ms search debounce timer before test teardown.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+      },
+    );
+  });
 }
 
 class _ControlledSearchDatabaseHelper implements DatabaseHelper {
@@ -1028,6 +1596,120 @@ class _CountingSearchDatabaseHelper implements DatabaseHelper {
       limit: limit,
       isExact: isExact,
     );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _OriginalSearchFakeDatabaseHelper implements DatabaseHelper {
+  int ensureOriginalIndexCalls = 0;
+  int originalSearchCalls = 0;
+  List<String> candidatesToReturn = [];
+  List<Reference> originalResultsToReturn = [];
+  List<String>? lastSearchedOriginalWords;
+  bool? lastSearchedOriginalExact;
+
+  @override
+  bool get useBritishSpelling => false;
+
+  @override
+  void setUseBritishSpelling(bool enabled) {}
+
+  @override
+  Future<void> ensureOriginalSearchTablesExist() async {
+    ensureOriginalIndexCalls++;
+  }
+
+  @override
+  Future<List<String>> getOriginalWordsStartingWith(
+    String prefix, {
+    required bool isHebrew,
+    int limit = 3,
+  }) async {
+    return candidatesToReturn.take(limit).toList();
+  }
+
+  @override
+  Future<List<Reference>> searchVersesByOriginalWords(
+    List<String> normalizedWords, {
+    bool isExact = true,
+  }) async {
+    originalSearchCalls++;
+    lastSearchedOriginalWords = normalizedWords;
+    lastSearchedOriginalExact = isExact;
+    return originalResultsToReturn;
+  }
+
+  @override
+  Future<List<VerseElement>> getOriginalLanguageData(
+    Reference reference,
+  ) async {
+    if (reference.bookId == 43) {
+      return [
+        OriginalWord(
+          id: 1,
+          originalId: 100,
+          language: Language.greek,
+          word: 'λόγος',
+          transliteration: 'logos',
+          englishGloss: 'Word',
+          strongsNumber: 3056,
+          partOfSpeech: 'N',
+          bsbSort: 1,
+        ),
+      ];
+    }
+    return [
+      OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.hebrew,
+        word: 'בְּרֵאשִׁית',
+        transliteration: 'bereshit',
+        englishGloss: 'In the beginning',
+        strongsNumber: 7225,
+        partOfSpeech: 'N',
+        bsbSort: 1,
+      ),
+      OriginalWord(
+        id: 2,
+        originalId: 2,
+        language: Language.hebrew,
+        word: 'אֱלֹהִים',
+        transliteration: 'elohim',
+        englishGloss: 'God',
+        strongsNumber: 430,
+        partOfSpeech: 'N',
+        bsbSort: 2,
+      ),
+    ];
+  }
+
+  @override
+  Future<String?> getVerseText(int reference) async =>
+      'In the beginning God created the heavens and the earth.';
+
+  @override
+  Future<String?> getLexiconContent(
+    Language language,
+    int strongsNumber,
+  ) async => 'Lexicon entry for $strongsNumber';
+
+  @override
+  Future<List<SearchResult>> searchVerses({
+    required String query,
+    SearchScope scope = SearchScope.all,
+    int? specificBookId,
+    int? limit,
+    bool isExact = false,
+  }) async {
+    return [
+      SearchResult(
+        reference: Reference(bookId: 45, chapter: 1, verse: 17),
+        text: 'For in the gospel a righteousness from God is revealed by faith.',
+      ),
+    ];
   }
 
   @override

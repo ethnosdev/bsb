@@ -1,5 +1,21 @@
+import 'package:database_builder/database_builder.dart';
+
 import '../reference.dart';
 import 'search_query_parser.dart';
+
+enum SearchMode {
+  english,
+  hebrew,
+  greek;
+
+  bool get isOriginal => this != SearchMode.english;
+  bool get isRtl => this == SearchMode.hebrew;
+  Language? get language => switch (this) {
+    SearchMode.english => null,
+    SearchMode.hebrew => Language.hebrew,
+    SearchMode.greek => Language.greek,
+  };
+}
 
 enum SearchScope { all, ot, nt, book }
 

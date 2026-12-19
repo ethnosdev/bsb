@@ -35,6 +35,11 @@ void main() {
           isFalse,
           reason: '$bdbId has raw HTML tag or **** artifact: ${badTagRegex.stringMatch(md)}',
         );
+        expect(
+          md == '---' || md.endsWith('\n---'),
+          isFalse,
+          reason: '$bdbId ends with a trailing horizontal rule (---)',
+        );
 
         for (final m in refLinkRegex.allMatches(md)) {
           final packed = int.parse(m.group(1)!);

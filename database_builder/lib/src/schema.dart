@@ -1,7 +1,7 @@
 class Schema {
   /// Schema & content version stamped into `PRAGMA user_version` and checked
   /// by `flutter_app`'s `DatabaseHelper`.
-  static const int databaseVersion = 39;
+  static const int databaseVersion = 40;
 
   /// Non-verse paragraph formats excluded from verse search, section heading
   /// target resolution, and plain verse text extraction.

@@ -4,6 +4,7 @@ import 'package:bsb/core/font_scale.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/english_display_words.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/search/hebrew_greek_normalizer.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/ui/hebrew_greek/passage_cards.dart';
@@ -250,6 +251,9 @@ Future<void> showVerseReferenceModal({
   int? initialStrongs,
   int? initialOriginalId,
   String? initialExactWord,
+  Set<String>? initialNormalizedWords,
+  bool initialMatchPrefix = false,
+  VoidCallback? onOpenInReader,
   DatabaseHelper? dbHelper,
 }) {
   final db = dbHelper ?? getIt<DatabaseHelper>();
@@ -266,6 +270,9 @@ Future<void> showVerseReferenceModal({
       initialStrongs: initialStrongs,
       initialOriginalId: initialOriginalId,
       initialExactWord: initialExactWord,
+      initialNormalizedWords: initialNormalizedWords,
+      initialMatchPrefix: initialMatchPrefix,
+      onOpenInReader: onOpenInReader,
       dbHelper: db,
     ),
   );
@@ -334,6 +341,9 @@ class VerseReferenceModal extends StatefulWidget {
     this.initialStrongs,
     this.initialOriginalId,
     this.initialExactWord,
+    this.initialNormalizedWords,
+    this.initialMatchPrefix = false,
+    this.onOpenInReader,
     this.dbHelper,
   });
 
@@ -341,6 +351,9 @@ class VerseReferenceModal extends StatefulWidget {
   final int? initialStrongs;
   final int? initialOriginalId;
   final String? initialExactWord;
+  final Set<String>? initialNormalizedWords;
+  final bool initialMatchPrefix;
+  final VoidCallback? onOpenInReader;
   final DatabaseHelper? dbHelper;
 
   @override
@@ -389,6 +402,18 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
       initialWord = originalWords
           .where((w) => w.strongsNumber == widget.initialStrongs)
           .firstOrNull;
+    }
+    if (initialWord == null &&
+        widget.initialNormalizedWords != null &&
+        widget.initialNormalizedWords!.isNotEmpty) {
+      initialWord = originalWords.where((w) {
+        final terms = extractOriginalIndexTerms(w.word);
+        return widget.initialMatchPrefix
+            ? terms.any(
+                (term) => widget.initialNormalizedWords!.any(term.startsWith),
+              )
+            : terms.any(widget.initialNormalizedWords!.contains);
+      }).firstOrNull;
     }
     final englishWords = buildEnglishDisplayWords(originalWords);
     initialWord ??= englishWords.firstOrNull ?? originalWords.firstOrNull;
@@ -502,6 +527,15 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
                       ),
                     ),
                   ),
+                  if (widget.onOpenInReader != null)
+                    IconButton(
+                      icon: const Icon(Icons.menu_book_outlined),
+                      tooltip: 'Open in Bible',
+                      onPressed: () {
+                        Navigator.pop(context);
+                        widget.onOpenInReader!.call();
+                      },
+                    ),
                   IconButton(
                     icon: const Icon(Icons.close),
                     tooltip: 'Close',

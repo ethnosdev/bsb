@@ -285,10 +285,15 @@ class BdbParser {
         .replaceAll('&quot;', '"')
         .replaceAll('&#39;', "'");
 
-    // 15. Whitespace cleanup
+    // 15. Whitespace cleanup and strip trailing horizontal rules (`---`)
+    // left by BDB's end-of-entry `<hr>` tags.
     text = text.replaceAll(RegExp(r'[ \t]+'), ' ');
     text = text.replaceAll(RegExp(r' *\n *'), '\n');
     text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n');
-    return text.trim();
+    text = text.trim();
+    while (text == '---' || text.endsWith('\n---')) {
+      text = text.substring(0, text.length - 3).trimRight();
+    }
+    return text;
   }
 }

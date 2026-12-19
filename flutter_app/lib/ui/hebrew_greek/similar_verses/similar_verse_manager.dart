@@ -1,24 +1,19 @@
 import 'dart:collection';
 
-import 'package:bsb/core/font_family.dart';
 import 'package:bsb/infrastructure/database.dart';
-import 'package:bsb/infrastructure/english_display_words.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
+import 'package:bsb/ui/hebrew_greek/verse_highlight_formatter.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+export 'package:bsb/ui/hebrew_greek/verse_highlight_formatter.dart'
+    show VerseDisplayContent;
+
 enum WordSearchMode { exactForm, strongs }
-
-class VerseDisplayContent {
-  final TextSpan english;
-  final TextSpan original;
-
-  const VerseDisplayContent({required this.english, required this.original});
-}
 
 class SimilarVerseManager {
   SimilarVerseManager({DatabaseHelper? dbHelper})
@@ -253,94 +248,13 @@ class SimilarVerseManager {
     Color highlightColor,
   ) async {
     final data = await _dbHelper.getOriginalLanguageData(reference);
-    return VerseDisplayContent(
-      english: _formatEnglish(data, mode, highlightColor),
-      original: _formatOriginal(data, mode, highlightColor),
+    final isExact = mode == WordSearchMode.exactForm;
+    return formatHighlightedVerse(
+      data: data,
+      isMatch: (w) => isExact
+          ? w.originalId == word.originalId
+          : (hasStrongs && w.strongsNumber == word.strongsNumber),
+      highlightColor: highlightColor,
     );
-  }
-
-  TextSpan _formatEnglish(
-    List<VerseElement> data,
-    WordSearchMode mode,
-    Color highlightColor,
-  ) {
-    final spans = <TextSpan>[];
-    final isExact = mode == WordSearchMode.exactForm;
-    final allOriginalWords = data.whereType<OriginalWord>().toList();
-    final wordById = <int, OriginalWord>{
-      for (final w in allOriginalWords) w.id: w,
-    };
-    final englishWords = buildEnglishDisplayWords(allOriginalWords);
-
-    for (int i = 0; i < englishWords.length; i++) {
-      final element = englishWords[i];
-      final bool isMatch;
-      if (isExact) {
-        isMatch =
-            element.originalId == word.originalId ||
-            element.clusterWordIds.any(
-              (cid) => wordById[cid]?.originalId == word.originalId,
-            );
-      } else {
-        isMatch =
-            hasStrongs &&
-            (element.strongsNumber == word.strongsNumber ||
-                element.clusterWordIds.any(
-                  (cid) => wordById[cid]?.strongsNumber == word.strongsNumber,
-                ));
-      }
-
-      final color = isMatch ? highlightColor : null;
-      final bold = isMatch ? FontWeight.bold : null;
-      final punct = element.punctuation ?? '';
-      final hasTrailingSpace =
-          punct.endsWith(' ') || (i == englishWords.length - 1);
-      final trailingSpace = hasTrailingSpace ? '' : ' ';
-
-      spans.add(
-        TextSpan(
-          text: '${element.englishGloss}$punct$trailingSpace',
-          style: TextStyle(color: color, fontWeight: bold),
-        ),
-      );
-    }
-    return TextSpan(children: spans);
-  }
-
-  TextSpan _formatOriginal(
-    List<VerseElement> data,
-    WordSearchMode mode,
-    Color highlightColor,
-  ) {
-    final spans = <TextSpan>[];
-    final isExact = mode == WordSearchMode.exactForm;
-
-    for (int i = 0; i < data.length; i++) {
-      final element = data[i];
-      if (element is OriginalWord) {
-        final fontFamily = fontFamilyForLanguage(element.language);
-        final bool isMatch = isExact
-            ? (element.originalId == word.originalId)
-            : (hasStrongs && element.strongsNumber == word.strongsNumber);
-
-        final color = isMatch ? highlightColor : null;
-        final bold = isMatch ? FontWeight.bold : null;
-        final trailingSpace = (i < data.length - 1) ? ' ' : '';
-
-        spans.add(
-          TextSpan(
-            text: '${element.word}$trailingSpace',
-            style: TextStyle(
-              fontFamily: fontFamily,
-              color: color,
-              fontWeight: bold,
-            ),
-          ),
-        );
-      } else if (element is Punctuation) {
-        spans.add(TextSpan(text: element.punctuation));
-      }
-    }
-    return TextSpan(children: spans);
   }
 }
