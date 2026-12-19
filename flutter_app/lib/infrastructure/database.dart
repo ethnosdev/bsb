@@ -422,7 +422,6 @@ class DatabaseHelper {
       'ORDER BY i.${Schema.ilColId}',
       [reference.packedVerse],
     );
-    final htmlTagRegex = RegExp(r'<[^>]+>');
     final words = result.map((row) {
       final text = row[Schema.ilColOriginal] as String;
       final language = Language.fromInt(row[Schema.ilColLanguage] as int);
@@ -432,14 +431,14 @@ class DatabaseHelper {
           ? transliterateHebrew(text)
           : '';
       final rawPunctuation = row[Schema.ilColPunctuation] as String?;
-      final punctuation = rawPunctuation?.replaceAll(htmlTagRegex, '');
+      final punctuation = rawPunctuation?.replaceAll(_htmlTagRegex, '');
       final bsbSort = (row[Schema.ilColBsbSort] as int?) ?? 0;
       final tokenId = (row['token_id'] as int?) ?? 0;
       final originalId = (row['original_id'] as int?) ?? 0;
       final rawEnglish = row[Schema.ilColEnglish] as String;
       final cleanedGloss = rawEnglish
-          .replaceAll(htmlTagRegex, ' ')
-          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceAll(_htmlTagRegex, ' ')
+          .replaceAll(_multiWhitespaceRegex, ' ')
           .trim();
       final englishGloss = _useBritishSpelling
           ? BsbTextLocalizer.localize(reference.packedVerse, cleanedGloss)
@@ -464,6 +463,8 @@ class DatabaseHelper {
   }
 
   static final RegExp _hebrewCharsRegex = RegExp(r'[\u0590-\u05FF]');
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]+>');
+  static final RegExp _multiWhitespaceRegex = RegExp(r'\s+');
 
   static String _escapeLike(String input) => input
       .replaceAll(r'\', r'\\')

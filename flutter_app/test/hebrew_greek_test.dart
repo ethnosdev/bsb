@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:bsb/infrastructure/database.dart';
+import 'package:bsb/infrastructure/english_display_words.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/infrastructure/word_cluster.dart';
+import 'package:bsb/ui/hebrew_greek/hebrew_greek_manager.dart';
 import 'package:bsb/ui/hebrew_greek/hebrew_greek_screen.dart';
 import 'package:bsb/ui/hebrew_greek/passage_cards.dart';
 import 'package:bsb/ui/hebrew_greek/reference_modal_sheet.dart';
 import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verse_manager.dart';
 import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verses_page.dart';
 import 'package:bsb/ui/hebrew_greek/verse_page_manager.dart';
+import 'package:bsb/ui/hebrew_greek/widgets/lexicon_markdown_view.dart';
+import 'package:bsb/ui/hebrew_greek/widgets/word_details_card.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
@@ -867,7 +873,7 @@ void main() {
 
         // Verify VerseReferenceModal is displayed with lexicon and highlighted words
         expect(find.byType(VerseReferenceModal), findsOneWidget);
-        expect(find.text('Abbott-Smith Lexicon'), findsOneWidget);
+        expect(find.text('Abbott-Smith Greek Lexicon'), findsOneWidget);
         expect(find.textContaining('in, on, at'), findsWidgets);
 
         // Verify the word is highlighted in English and Greek in the modal
@@ -1635,6 +1641,638 @@ void main() {
       },
     );
   });
+
+  group('W5: punctuation carry-over, OSIS refs, strongs guard, races, LRU & cards', () {
+    test('AUD-46: buildEnglishDisplayWords carries punctuation across skipped tokens', () {
+      final raw = [
+        OriginalWord(
+          id: 1,
+          originalId: 10,
+          language: Language.hebrew,
+          word: 'מִתַּחַת',
+          transliteration: 'mit·ta·ḥaṯ',
+          englishGloss: 'above',
+          strongsNumber: 8478,
+          partOfSpeech: 'Prep',
+          bsbSort: 10,
+          clusterWordIds: {1, 2},
+        ),
+        OriginalWord(
+          id: 2,
+          originalId: 11,
+          language: Language.hebrew,
+          word: '־',
+          transliteration: '',
+          englishGloss: '-',
+          strongsNumber: -1,
+          partOfSpeech: '',
+          punctuation: '.',
+          bsbSort: 11,
+        ),
+      ];
+      final built = buildEnglishDisplayWords(raw);
+      expect(built, hasLength(1));
+      expect(built.single.id, equals(1));
+      expect(built.single.clusterWordIds, equals({1, 2}));
+      expect(built.single.punctuation, equals('.'));
+
+      // Multiple consecutive skipped tokens ending in period (Gen 1:11 pattern)
+      final multiSkipped = [
+        OriginalWord(
+          id: 1,
+          originalId: 20,
+          language: Language.hebrew,
+          word: 'לְמִינוֹ',
+          transliteration: 'lə·mî·nōw',
+          englishGloss: 'according to its kind',
+          strongsNumber: 4327,
+          partOfSpeech: 'N-ms',
+          bsbSort: 1,
+        ),
+        OriginalWord(
+          id: 2,
+          originalId: 21,
+          language: Language.hebrew,
+          word: 'x',
+          transliteration: '',
+          englishGloss: '-',
+          strongsNumber: -1,
+          partOfSpeech: '',
+          bsbSort: 2,
+        ),
+        OriginalWord(
+          id: 3,
+          originalId: 22,
+          language: Language.hebrew,
+          word: 'y',
+          transliteration: '',
+          englishGloss: '-',
+          strongsNumber: -1,
+          partOfSpeech: '',
+          punctuation: '.',
+          bsbSort: 3,
+        ),
+      ];
+      final builtMulti = buildEnglishDisplayWords(multiSkipped);
+      expect(builtMulti, hasLength(1));
+      expect(
+        '${builtMulti.single.englishGloss}${builtMulti.single.punctuation}',
+        equals('according to its kind.'),
+      );
+
+      // Leading skipped token with punctuation must not throw
+      final leadingSkipped = [
+        OriginalWord(
+          id: 1,
+          originalId: 30,
+          language: Language.hebrew,
+          word: 'x',
+          transliteration: '',
+          englishGloss: '-',
+          strongsNumber: -1,
+          partOfSpeech: '',
+          punctuation: '.',
+          bsbSort: 1,
+        ),
+        OriginalWord(
+          id: 2,
+          originalId: 31,
+          language: Language.hebrew,
+          word: 'y',
+          transliteration: 'y',
+          englishGloss: 'word',
+          strongsNumber: 1,
+          partOfSpeech: 'N',
+          bsbSort: 2,
+        ),
+      ];
+      expect(buildEnglishDisplayWords(leadingSkipped).single.englishGloss, 'word');
+    });
+
+    test('AUD-21: resolveReferenceString parses ranges, colons, LXX, glued, Emph, and chapter-only refs', () {
+      final corRange = resolveReferenceString('1Cor.1.19-1Cor.1.20');
+      expect(corRange?.bookId, equals(46));
+      expect(corRange?.chapter, equals(1));
+      expect(corRange?.verse, equals(19));
+      expect(corRange?.endVerse, equals(20));
+
+      final mattRange = resolveReferenceString('Matt.26.26-28');
+      expect(mattRange?.bookId, equals(40));
+      expect(mattRange?.chapter, equals(26));
+      expect(mattRange?.verse, equals(26));
+      expect(mattRange?.endVerse, equals(28));
+
+      expect(resolveReferenceString('1Cor.10:2')?.packedVerse, equals(46010002));
+      expect(resolveReferenceString('LXX:Ps.30.4')?.packedVerse, equals(19030004));
+      expect(resolveReferenceString('Mark14.39')?.packedVerse, equals(41014039));
+      expect(resolveReferenceString('1Cor15.29')?.packedVerse, equals(46015029));
+      expect(resolveReferenceString('Emph.3.16')?.packedVerse, equals(49003016));
+      expect(resolveReferenceString('Gen.16')?.packedVerse, equals(1016001));
+
+      expect(resolveReferenceString('Sir.42.14'), isNull);
+      expect(resolveReferenceString('2Macc.7.20'), isNull);
+      expect(resolveReferenceString('67014005'), isNull);
+    });
+
+    testWidgets('AUD-21: unresolvable ref: shows SnackBar and lex: returns Future', (
+      tester,
+    ) async {
+      fakeDb.lemmaLexicons['אֵל'] = '**אֵל** *God*';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      showReferenceModal(
+                        context: context,
+                        href: 'ref:Sir.42.14',
+                        dbHelper: fakeDb,
+                      );
+                    },
+                    child: const Text('Open Apocrypha'),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      await showReferenceModal(
+                        context: context,
+                        href: 'lex:אֵל',
+                        defaultLanguage: Language.hebrew,
+                        dbHelper: fakeDb,
+                      );
+                    },
+                    child: const Text('Open Lex'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Apocrypha'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reference not included in BSB'), findsOneWidget);
+
+      await tester.tap(find.text('Open Lex'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LexiconEntryModal), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.byType(LexiconEntryModal), findsNothing);
+    });
+
+    test('AUD-22: untagged strongs <= 0 skips Strong\'s queries in VersePageManager and SimilarVerseManager', () async {
+      final spyDb = _SpyHebrewGreekDb();
+      getIt.unregister<DatabaseHelper>();
+      getIt.registerSingleton<DatabaseHelper>(spyDb);
+
+      final untagged = OriginalWord(
+        id: 1,
+        originalId: 500,
+        language: Language.hebrew,
+        word: 'ב֖וֹ',
+        transliteration: 'ḇōw',
+        englishGloss: 'in it',
+        strongsNumber: -1,
+        partOfSpeech: 'Prep',
+        bsbSort: 1,
+      );
+
+      final vpm = VersePageManager(Language.hebrew);
+      await vpm.selectWord(untagged);
+      expect(spyDb.lexiconCalls, equals(0));
+      expect(spyDb.strongCountCalls, equals(0));
+      expect(vpm.lexiconContent, isNull);
+      expect(vpm.strongsCount, equals(0));
+      vpm.dispose();
+
+      final svm = SimilarVerseManager(dbHelper: spyDb);
+      await svm.init(untagged, initialMode: WordSearchMode.strongs);
+      expect(svm.searchModeNotifier.value, equals(WordSearchMode.exactForm));
+      await svm.switchMode(WordSearchMode.strongs);
+      expect(svm.searchModeNotifier.value, equals(WordSearchMode.exactForm));
+      expect(spyDb.strongCountCalls, equals(0));
+      expect(spyDb.strongVerseCalls, equals(0));
+      svm.dispose();
+    });
+
+    testWidgets('AUD-22: SimilarVersesPage hides Lexical Form for untagged token', (
+      tester,
+    ) async {
+      final untagged = OriginalWord(
+        id: 1,
+        originalId: 500,
+        language: Language.hebrew,
+        word: 'ב֖וֹ',
+        transliteration: 'ḇōw',
+        englishGloss: 'in it',
+        strongsNumber: -1,
+        partOfSpeech: 'Prep',
+        bsbSort: 1,
+      );
+      fakeDb.exactMatches.add(Reference(bookId: 1, chapter: 1, verse: 11));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarVersesPage(word: untagged, dbHelper: fakeDb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lexical Form'), findsNothing);
+      expect(find.textContaining('Lexical Form'), findsNothing);
+      expect(find.text('Exact Form (1)'), findsOneWidget);
+    });
+
+    test('AUD-27: VersePageManager guards stale async selectWord and post-dispose completions', () async {
+      final slowA = Completer<String?>();
+      final fastB = Completer<String?>();
+      final raceDb = _RaceHebrewGreekDb(
+        lexiconHandler: (lang, strongs) =>
+            strongs == 1 ? slowA.future : fastB.future,
+      );
+      getIt.unregister<DatabaseHelper>();
+      getIt.registerSingleton<DatabaseHelper>(raceDb);
+
+      final wordA = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.greek,
+        word: 'A',
+        transliteration: 'A',
+        englishGloss: 'A',
+        strongsNumber: 1,
+        partOfSpeech: 'N',
+      );
+      final wordB = OriginalWord(
+        id: 2,
+        originalId: 2,
+        language: Language.greek,
+        word: 'B',
+        transliteration: 'B',
+        englishGloss: 'B',
+        strongsNumber: 2,
+        partOfSpeech: 'N',
+      );
+
+      final vpm = VersePageManager(Language.greek);
+      final fA = vpm.selectWord(wordA);
+      final fB = vpm.selectWord(wordB);
+      fastB.complete('LEX_B');
+      await fB;
+      expect(vpm.lexiconContent, equals('LEX_B'));
+
+      slowA.complete('STALE_A');
+      await fA;
+      expect(vpm.lexiconContent, equals('LEX_B'));
+      expect(vpm.selectedWord?.id, equals(2));
+
+      // Post-dispose completion must not throw
+      final afterDispose = Completer<String?>();
+      raceDb.lexiconHandler = (_, _) => afterDispose.future;
+      final fC = vpm.selectWord(wordA);
+      vpm.dispose();
+      afterDispose.complete('LATE');
+      await fC;
+    });
+
+    test('AUD-27: SimilarVerseManager guards stale switchMode and post-dispose', () async {
+      final slowStrongs = Completer<List<Reference>>();
+      final fastExact = Completer<List<Reference>>();
+      final raceDb = _RaceHebrewGreekDb(
+        strongVersesHandler: (_, _) => slowStrongs.future,
+        exactVersesHandler: (_) => fastExact.future,
+      );
+      final w = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.greek,
+        word: 'λόγος',
+        transliteration: 'logos',
+        englishGloss: 'word',
+        strongsNumber: 3056,
+        partOfSpeech: 'N',
+      );
+
+      final svm = SimilarVerseManager(dbHelper: raceDb);
+      final initFuture = svm.init(w, initialMode: WordSearchMode.strongs);
+      await Future<void>.delayed(Duration.zero);
+      final switchFuture = svm.switchMode(WordSearchMode.exactForm);
+
+      final exactRef = Reference(bookId: 43, chapter: 1, verse: 1);
+      fastExact.complete([exactRef]);
+      await switchFuture;
+      expect(svm.similarVersesNotifier.value, equals([exactRef]));
+
+      slowStrongs.complete([Reference(bookId: 1, chapter: 1, verse: 1)]);
+      await initFuture;
+      expect(svm.similarVersesNotifier.value, equals([exactRef]));
+
+      final pendingAfterDispose = Completer<List<Reference>>();
+      raceDb.exactVersesHandler = (_) => pendingAfterDispose.future;
+      final fLate = svm.switchMode(WordSearchMode.exactForm);
+      svm.dispose();
+      pendingAfterDispose.complete([]);
+      await fLate;
+    });
+
+    testWidgets('AUD-27: HebrewGreekManager dispose guards pending init and post-frame callback', (
+      tester,
+    ) async {
+      final countCompleter = Completer<int>();
+      final raceDb = _RaceHebrewGreekDb(
+        verseCountHandler: (_, _) => countCompleter.future,
+      );
+      getIt.unregister<DatabaseHelper>();
+      getIt.registerSingleton<DatabaseHelper>(raceDb);
+
+      final mgr = HebrewGreekManager();
+      final initFuture = mgr.init(1, 1, 1);
+      mgr.updateTitle(bookId: 1, chapter: 1, verse: 2);
+      mgr.dispose();
+
+      countCompleter.complete(31);
+      await initFuture;
+      await tester.pump();
+    });
+
+    test('AUD-48: SimilarVerseManager coalesces in-flight futures and bounds LRU cache at 200', () async {
+      final gate = Completer<List<VerseElement>>();
+      int calls = 0;
+      final cacheDb = _RaceHebrewGreekDb(
+        originalDataHandler: (ref) {
+          calls++;
+          if (ref.packedVerse == 1001001) return gate.future;
+          return Future.value([]);
+        },
+      );
+      final w = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.hebrew,
+        word: 'אֵל',
+        transliteration: '’êl',
+        englishGloss: 'God',
+        strongsNumber: 410,
+        partOfSpeech: 'N',
+      );
+      final svm = SimilarVerseManager(dbHelper: cacheDb);
+      await svm.init(w, initialMode: WordSearchMode.exactForm);
+
+      final ref1 = Reference(bookId: 1, chapter: 1, verse: 1);
+      final f1 = svm.getVerseContent(ref1, Colors.blue);
+      final f2 = svm.getVerseContent(ref1, Colors.blue);
+      expect(identical(f1, f2), isTrue);
+      expect(calls, equals(1));
+      gate.complete([]);
+      await f1;
+
+      for (int i = 1; i <= 220; i++) {
+        await svm.getVerseContent(
+          Reference(bookId: 19, chapter: (i % 150) + 1, verse: (i ~/ 150) + 1),
+          Colors.blue,
+        );
+      }
+      expect(svm.cacheLength, lessThanOrEqualTo(SimilarVerseManager.maxCacheEntries));
+      svm.dispose();
+    });
+
+    testWidgets('AUD-48: SimilarVersesPage shows error + Retry and recovers', (
+      tester,
+    ) async {
+      bool shouldThrow = true;
+      final errDb = _RaceHebrewGreekDb(
+        exactVersesHandler: (_) async => [
+          Reference(bookId: 1, chapter: 1, verse: 1),
+        ],
+        originalDataHandler: (_) async {
+          if (shouldThrow) throw StateError('Simulated failure');
+          return [
+            OriginalWord(
+              id: 1,
+              originalId: 1,
+              language: Language.hebrew,
+              word: 'אֱלֹהִים',
+              transliteration: '’ĕ·lō·hîm',
+              englishGloss: 'God',
+              strongsNumber: 430,
+              partOfSpeech: 'N',
+              bsbSort: 1,
+            ),
+          ];
+        },
+      );
+      final w = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.hebrew,
+        word: 'אֱלֹהִים',
+        transliteration: '’ĕ·lō·hîm',
+        englishGloss: 'God',
+        strongsNumber: 430,
+        partOfSpeech: 'N',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarVersesPage(word: w, dbHelper: errDb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load verse.'), findsOneWidget);
+      shouldThrow = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Could not load verse.'), findsNothing);
+      expect(find.textContaining('God'), findsWidgets);
+    });
+
+    testWidgets('AUD-48: SimilarVersesPage filters by book chips and paginates by 50', (
+      tester,
+    ) async {
+      final refs = <Reference>[
+        for (int i = 1; i <= 30; i++) Reference(bookId: 1, chapter: 1, verse: i),
+        for (int i = 1; i <= 30; i++) Reference(bookId: 1, chapter: 2, verse: i),
+        for (int i = 1; i <= 20; i++) Reference(bookId: 2, chapter: 1, verse: i),
+        for (int i = 1; i <= 20; i++) Reference(bookId: 2, chapter: 2, verse: i),
+        for (int i = 1; i <= 20; i++) Reference(bookId: 19, chapter: 1, verse: i),
+      ];
+      fakeDb.exactMatches.addAll(refs);
+      final w = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.hebrew,
+        word: 'אֱלֹהִים',
+        transliteration: '’ĕ·lō·hîm',
+        englishGloss: 'God',
+        strongsNumber: 430,
+        partOfSpeech: 'N',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SimilarVersesPage(word: w, dbHelper: fakeDb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('All (120)'), findsOneWidget);
+      expect(find.text('Genesis (60)'), findsOneWidget);
+      expect(find.text('Exodus (40)'), findsOneWidget);
+      expect(find.text('Psalms (20)'), findsOneWidget);
+
+      int listItemCount() =>
+          tester
+              .widget<ListView>(find.byType(ListView))
+              .childrenDelegate
+              .estimatedChildCount!;
+
+      expect(listItemCount(), equals(51)); // 50 verses + Load more footer
+
+      // Tapping Exodus (40) filters list to 40 Exodus verses with no Load more footer
+      await tester.tap(find.text('Exodus (40)'));
+      await tester.pumpAndSettle();
+      expect(listItemCount(), equals(40));
+      expect(find.textContaining('Load more'), findsNothing);
+
+      // Tapping All (120) restores 50-item first page + footer
+      await tester.tap(find.text('All (120)'));
+      await tester.pumpAndSettle();
+      expect(listItemCount(), equals(51));
+
+      // Scrolling to the bottom triggers auto-pagination via _onScroll
+      final listView = tester.widget<ListView>(find.byType(ListView));
+      listView.controller!.jumpTo(listView.controller!.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(listItemCount(), equals(101)); // 100 verses + Load more footer
+
+      // Jump directly to bottom again to verify footer text and tap Load more -> 120
+      listView.controller!.jumpTo(listView.controller!.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(listItemCount(), equals(120));
+    });
+
+    testWidgets('AUD-53: WordDetailsCard & LexiconMarkdownView render consistently in compact and full modes', (
+      tester,
+    ) async {
+      final w = OriginalWord(
+        id: 1,
+        originalId: 1,
+        language: Language.greek,
+        word: 'λόγος',
+        transliteration: 'logos',
+        englishGloss: 'word',
+        strongsNumber: 3056,
+        partOfSpeech: 'N-NMS',
+      );
+      const md = '• **1.** a word, speech';
+      const base = 16.0;
+
+      for (final compact in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: WordDetailsCard(
+                  word: w,
+                  baseTextSize: base,
+                  isLoadingLexicon: false,
+                  lexiconContent: md,
+                  compact: compact,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SelectableText), findsWidgets);
+        expect(find.text('N-NMS'), findsOneWidget);
+        expect(find.text('G3056'), findsOneWidget);
+        expect(find.text('Abbott-Smith Greek Lexicon'), findsOneWidget);
+        final view = tester.widget<LexiconMarkdownView>(
+          find.byType(LexiconMarkdownView),
+        );
+        expect(view.baseTextSize, equals(base));
+      }
+    });
+  });
+}
+
+class _SpyHebrewGreekDb extends FakeHebrewGreekDatabaseHelper {
+  int lexiconCalls = 0;
+  int strongCountCalls = 0;
+  int strongVerseCalls = 0;
+
+  @override
+  Future<String?> getLexiconContent(Language language, int strongsNumber) async {
+    lexiconCalls++;
+    return super.getLexiconContent(language, strongsNumber);
+  }
+
+  @override
+  Future<int> getStrongNumberCount(Language language, int strongsNumber) async {
+    strongCountCalls++;
+    return super.getStrongNumberCount(language, strongsNumber);
+  }
+
+  @override
+  Future<List<Reference>> getVersesWithStrongNumber(
+    Language language,
+    int strongsNumber,
+  ) async {
+    strongVerseCalls++;
+    return super.getVersesWithStrongNumber(language, strongsNumber);
+  }
+}
+
+class _RaceHebrewGreekDb extends FakeHebrewGreekDatabaseHelper {
+  _RaceHebrewGreekDb({
+    this.lexiconHandler,
+    this.strongVersesHandler,
+    this.exactVersesHandler,
+    this.verseCountHandler,
+    this.originalDataHandler,
+  });
+
+  Future<String?> Function(Language, int)? lexiconHandler;
+  Future<List<Reference>> Function(Language, int)? strongVersesHandler;
+  Future<List<Reference>> Function(int)? exactVersesHandler;
+  Future<int> Function(int, int)? verseCountHandler;
+  Future<List<VerseElement>> Function(Reference)? originalDataHandler;
+
+  @override
+  Future<String?> getLexiconContent(Language language, int strongsNumber) =>
+      lexiconHandler?.call(language, strongsNumber) ??
+      super.getLexiconContent(language, strongsNumber);
+
+  @override
+  Future<List<Reference>> getVersesWithStrongNumber(
+    Language language,
+    int strongsNumber,
+  ) =>
+      strongVersesHandler?.call(language, strongsNumber) ??
+      super.getVersesWithStrongNumber(language, strongsNumber);
+
+  @override
+  Future<List<Reference>> getVersesWithExactWord(int originalId) =>
+      exactVersesHandler?.call(originalId) ??
+      super.getVersesWithExactWord(originalId);
+
+  @override
+  Future<int> getVerseCount(int bookId, int chapter) =>
+      verseCountHandler?.call(bookId, chapter) ??
+      super.getVerseCount(bookId, chapter);
+
+  @override
+  Future<List<VerseElement>> getOriginalLanguageData(Reference reference) =>
+      originalDataHandler?.call(reference) ??
+      super.getOriginalLanguageData(reference);
 }
 
 class _MultiVerseFakeHebrewGreekDb extends FakeHebrewGreekDatabaseHelper {

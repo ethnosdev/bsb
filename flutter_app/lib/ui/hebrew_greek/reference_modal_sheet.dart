@@ -2,16 +2,15 @@ import 'package:bsb/app_state.dart';
 import 'package:bsb/core/font_family.dart';
 import 'package:bsb/core/font_scale.dart';
 import 'package:bsb/infrastructure/database.dart';
+import 'package:bsb/infrastructure/english_display_words.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/ui/hebrew_greek/passage_cards.dart';
-import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verse_manager.dart';
-import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verses_page.dart';
-import 'package:bsb/ui/shared/markdown_style.dart';
+import 'package:bsb/ui/hebrew_greek/widgets/lexicon_markdown_view.dart';
+import 'package:bsb/ui/hebrew_greek/widgets/word_details_card.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const Map<String, int> _osisBookToIdMap = {
@@ -65,17 +64,16 @@ const Map<String, int> _osisBookToIdMap = {
   'Mat': 40,
   'Mark': 41,
   'Mar': 41,
-  'Mark14': 41,
   'Luke': 42,
   'John': 43,
   'Acts': 44,
   'Act': 44,
   'Rom': 45,
   '1Cor': 46,
-  '1Cor15': 46,
   '2Cor': 47,
   'Gal': 48,
   'Eph': 49,
+  'Emph': 49,
   'Phil': 50,
   'Phi': 50,
   'Col': 51,
@@ -99,10 +97,72 @@ const Map<String, int> _osisBookToIdMap = {
   'REv': 66,
 };
 
+final RegExp _packedRangeRegex = RegExp(r'^(\d+)-(\d+)$');
+final RegExp _osisFullRegex = RegExp(r'^([1-3]?[A-Za-z]+)\.(\d+)[.:](\d+)$');
+final RegExp _osisGluedRegex = RegExp(r'^([1-3]?[A-Za-z]+)(\d+)[.:](\d+)$');
+final RegExp _osisChapterOnlyRegex = RegExp(r'^([1-3]?[A-Za-z]+)\.(\d+)$');
+final RegExp _digitsOnlyRegex = RegExp(r'^\d+$');
+
+({int bookId, int chapter, int verse})? _parseOsisEndpoint(
+  String raw, {
+  int? defaultBookId,
+  int? defaultChapter,
+}) {
+  final part = raw.trim();
+  if (part.isEmpty) return null;
+
+  int? bookId;
+  int? chapter;
+  int? verse;
+
+  final full = _osisFullRegex.firstMatch(part);
+  if (full != null) {
+    bookId = _osisBookToIdMap[full.group(1)!];
+    chapter = int.tryParse(full.group(2)!);
+    verse = int.tryParse(full.group(3)!);
+  } else {
+    final glued = _osisGluedRegex.firstMatch(part);
+    if (glued != null) {
+      bookId = _osisBookToIdMap[glued.group(1)!];
+      chapter = int.tryParse(glued.group(2)!);
+      verse = int.tryParse(glued.group(3)!);
+    } else {
+      final chOnly = _osisChapterOnlyRegex.firstMatch(part);
+      if (chOnly != null) {
+        bookId = _osisBookToIdMap[chOnly.group(1)!];
+        chapter = int.tryParse(chOnly.group(2)!);
+        verse = 1;
+      } else if (defaultBookId != null &&
+          defaultChapter != null &&
+          _digitsOnlyRegex.hasMatch(part)) {
+        bookId = defaultBookId;
+        chapter = defaultChapter;
+        verse = int.tryParse(part);
+      }
+    }
+  }
+
+  if (bookId == null || chapter == null || verse == null) return null;
+  final maxChapter = bookIdToChapterCountMap[bookId];
+  if (maxChapter == null || chapter < 1 || chapter > maxChapter || verse < 1) {
+    return null;
+  }
+  return (bookId: bookId, chapter: chapter, verse: verse);
+}
+
 Reference? resolveReferenceString(String refStr) {
-  final clean = refStr.trim();
+  var clean = refStr.trim();
+  if (clean.isEmpty) return null;
+
+  // 1. Single packed integer (e.g. "18008012")
   final packed = int.tryParse(clean);
   if (packed != null) {
+    final bookId = packed ~/ 1000000;
+    final chapter = (packed % 1000000) ~/ 1000;
+    final maxChapter = bookIdToChapterCountMap[bookId];
+    if (maxChapter == null || chapter < 1 || chapter > maxChapter) {
+      return null;
+    }
     try {
       return Reference.fromVerseId(packedInt: packed);
     } catch (_) {
@@ -110,22 +170,77 @@ Reference? resolveReferenceString(String refStr) {
     }
   }
 
-  final parsed = Reference.tryParse(clean);
-  if (parsed != null) return parsed;
-
-  final parts = clean.split('.');
-  if (parts.length >= 3) {
-    final bookId = _osisBookToIdMap[parts[0]];
-    final ch = int.tryParse(parts[1]);
-    final vs = int.tryParse(parts[2]);
-    if (bookId != null && ch != null && vs != null) {
+  // 2. Packed range (e.g. "46001019-46001020")
+  final packedRange = _packedRangeRegex.firstMatch(clean);
+  if (packedRange != null) {
+    final start = int.tryParse(packedRange.group(1)!);
+    final end = int.tryParse(packedRange.group(2)!);
+    if (start != null && end != null && start <= end) {
       try {
-        return Reference(bookId: bookId, chapter: ch, verse: vs);
+        return Reference.fromVerseId(packedInt: start, packedIntEnd: end);
       } catch (_) {
         return null;
       }
     }
   }
+
+  // 3. Human-readable canonical string (e.g. "Genesis 1:1")
+  final parsed = Reference.tryParse(clean);
+  if (parsed != null) return parsed;
+
+  // 4. OSIS formats: strip optional "LXX:" prefix, handle ranges, colons,
+  //    glued book+chapter ("Mark14.39"), and chapter-only ("Gen.16").
+  if (clean.startsWith('LXX:')) {
+    clean = clean.substring(4).trim();
+  }
+
+  final dashIdx = clean.indexOf('-');
+  if (dashIdx > 0) {
+    final start = _parseOsisEndpoint(clean.substring(0, dashIdx));
+    if (start == null) return null;
+    final end = _parseOsisEndpoint(
+      clean.substring(dashIdx + 1),
+      defaultBookId: start.bookId,
+      defaultChapter: start.chapter,
+    );
+    try {
+      if (end != null &&
+          end.bookId == start.bookId &&
+          (end.chapter > start.chapter ||
+              (end.chapter == start.chapter && end.verse >= start.verse))) {
+        return Reference(
+          bookId: start.bookId,
+          chapter: start.chapter,
+          verse: start.verse,
+          endChapter: end.chapter == start.chapter ? null : end.chapter,
+          endVerse: end.chapter == start.chapter && end.verse == start.verse
+              ? null
+              : end.verse,
+        );
+      }
+      return Reference(
+        bookId: start.bookId,
+        chapter: start.chapter,
+        verse: start.verse,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  final single = _parseOsisEndpoint(clean);
+  if (single != null) {
+    try {
+      return Reference(
+        bookId: single.bookId,
+        chapter: single.chapter,
+        verse: single.verse,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   return null;
 }
 
@@ -166,8 +281,8 @@ Future<void> showReferenceModal({
   final db = dbHelper ?? getIt<DatabaseHelper>();
 
   if (href.startsWith('http://') || href.startsWith('https://')) {
-    final uri = Uri.parse(href);
-    if (await canLaunchUrl(uri)) {
+    final uri = Uri.tryParse(href);
+    if (uri != null && await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
     return;
@@ -184,11 +299,18 @@ Future<void> showReferenceModal({
         dbHelper: db,
       );
     }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Reference not included in BSB'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+    return;
   }
 
   if (href.startsWith('lex:')) {
     final lemma = href.substring(4);
-    showModalBottomSheet(
+    return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -234,6 +356,7 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
   OriginalWord? _selectedWord;
   String? _lexiconContent;
   bool _loadingLexicon = false;
+  int _lexiconRequestId = 0;
 
   @override
   void initState() {
@@ -267,8 +390,7 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
           .where((w) => w.strongsNumber == widget.initialStrongs)
           .firstOrNull;
     }
-    final englishWords = originalWords.where((w) => w.hasEnglishChip).toList()
-      ..sort((a, b) => a.bsbSort.compareTo(b.bsbSort));
+    final englishWords = buildEnglishDisplayWords(originalWords);
     initialWord ??= englishWords.firstOrNull ?? originalWords.firstOrNull;
 
     if (mounted) {
@@ -285,6 +407,17 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
   }
 
   Future<void> _loadLexicon(OriginalWord word) async {
+    final requestId = ++_lexiconRequestId;
+    if (word.strongsNumber <= 0) {
+      if (mounted) {
+        setState(() {
+          _lexiconContent = null;
+          _loadingLexicon = false;
+        });
+      }
+      return;
+    }
+
     setState(() {
       _loadingLexicon = true;
     });
@@ -294,12 +427,16 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
       word.strongsNumber,
     );
 
-    if (mounted) {
-      setState(() {
-        _lexiconContent = content;
-        _loadingLexicon = false;
-      });
+    if (!mounted ||
+        requestId != _lexiconRequestId ||
+        _selectedWord?.id != word.id) {
+      return;
     }
+
+    setState(() {
+      _lexiconContent = content;
+      _loadingLexicon = false;
+    });
   }
 
   void _onWordSelected(OriginalWord word) {
@@ -314,12 +451,11 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final originalWords = _interlinear.whereType<OriginalWord>().toList();
-    final englishWords = originalWords.where((w) => w.hasEnglishChip).toList()
-      ..sort((a, b) => a.bsbSort.compareTo(b.bsbSort));
-    final Language language = originalWords.isNotEmpty
-        ? originalWords.first.language
-        : (widget.reference.bookId <= 39 ? Language.hebrew : Language.greek);
-    final fontFamily = fontFamilyForLanguage(language);
+    final englishWords = buildEnglishDisplayWords(originalWords);
+    final derived = deriveVerseDisplayLanguage(
+      originalWords,
+      widget.reference.bookId <= 39 ? Language.hebrew : Language.greek,
+    );
     final baseTextSize = getIt.isRegistered<AppState>()
         ? getIt<AppState>().textSizeNotifier.value
         : FontScale.defaultBaseSize;
@@ -392,7 +528,8 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
                         ),
                         const SizedBox(height: 12),
                         OriginalPassageCard(
-                          language: language,
+                          language: derived.language,
+                          languageLabel: derived.label,
                           words: originalWords,
                           selectedWord: _selectedWord,
                           onWordSelected: _onWordSelected,
@@ -400,224 +537,16 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
                         ),
                         const SizedBox(height: 16),
 
-                        // Lexicon Section for Selected Word
-                        if (_selectedWord != null) ...[
-                          Card(
-                            elevation: 0,
-                            color: theme.colorScheme.surfaceContainerHighest
-                                .withAlpha(50),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(
-                                color: theme.colorScheme.outlineVariant
-                                    .withAlpha(80),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Center(
-                                    child: Text(
-                                      _selectedWord!.word,
-                                      style: TextStyle(
-                                        fontFamily: fontFamily,
-                                        fontSize: FontScale.sheetHeadword(
-                                          baseTextSize,
-                                        ),
-                                        fontWeight: FontWeight.bold,
-                                        color: theme.colorScheme.primary,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_selectedWord!.transliteration.isNotEmpty)
-                                    Center(
-                                      child: Text(
-                                        _selectedWord!.transliteration,
-                                        style: theme.textTheme.titleMedium
-                                            ?.copyWith(
-                                              color: theme
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ),
-                                  const SizedBox(height: 6),
-                                  Center(
-                                    child: Text(
-                                      _selectedWord!.isVvv &&
-                                              _selectedWord!
-                                                      .partOfTranslation !=
-                                                  null
-                                          ? 'Translated as part of "${_selectedWord!.partOfTranslation}"'
-                                          : (_selectedWord!.isUntranslated
-                                                ? '(not translated)'
-                                                : _selectedWord!.englishGloss),
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                            fontStyle:
-                                                (_selectedWord!
-                                                        .isUntranslated ||
-                                                    _selectedWord!.isVvv)
-                                                ? FontStyle.italic
-                                                : FontStyle.normal,
-                                          ),
-                                    ),
-                                  ),
-                                  if (_selectedWord!.strongsNumber > 0) ...[
-                                    const SizedBox(height: 8),
-                                    Center(
-                                      child: Chip(
-                                        label: Text(
-                                          '${_selectedWord!.language == Language.greek ? "G" : "H"}${_selectedWord!.strongsNumber}',
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 12),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    spacing: 8,
-                                    children: [
-                                      ActionChip(
-                                        avatar: const Icon(
-                                          Icons.format_list_numbered,
-                                          size: 18,
-                                        ),
-                                        label: const Text('Occurrences'),
-                                        onPressed: () {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) =>
-                                                  SimilarVersesPage(
-                                                    word: _selectedWord!,
-                                                    initialMode: WordSearchMode
-                                                        .exactForm,
-                                                    dbHelper: _db,
-                                                  ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                      if (_selectedWord!.strongsNumber > 0)
-                                        ActionChip(
-                                          avatar: const Icon(
-                                            Icons.open_in_browser,
-                                            size: 18,
-                                          ),
-                                          label: const Text('Bible Hub'),
-                                          onPressed: () {
-                                            final lang =
-                                                _selectedWord!.language ==
-                                                    Language.greek
-                                                ? 'greek'
-                                                : 'hebrew';
-                                            final url =
-                                                'https://biblehub.com/$lang/${_selectedWord!.strongsNumber}.htm';
-                                            showReferenceModal(
-                                              context: context,
-                                              href: url,
-                                              dbHelper: _db,
-                                            );
-                                          },
-                                        ),
-                                    ],
-                                  ),
-                                  const Divider(height: 24),
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        Icons.menu_book,
-                                        size: 18,
-                                        color: theme.colorScheme.primary,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        _selectedWord!.language ==
-                                                Language.greek
-                                            ? 'Abbott-Smith Lexicon'
-                                            : 'Brown-Driver-Briggs Lexicon',
-                                        style: theme.textTheme.titleSmall
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                              color: theme.colorScheme.primary,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  if (_loadingLexicon)
-                                    const Center(
-                                      child: Padding(
-                                        padding: EdgeInsets.all(16.0),
-                                        child: CircularProgressIndicator(),
-                                      ),
-                                    )
-                                  else if (_lexiconContent != null &&
-                                      _lexiconContent!.isNotEmpty)
-                                    MarkdownBody(
-                                      data: _lexiconContent!,
-                                      selectable: true,
-                                      styleSheet:
-                                          markdownStyleSheetFromTheme(
-                                            theme,
-                                          ).copyWith(
-                                            a: TextStyle(
-                                              color: theme.colorScheme.primary,
-                                              decoration:
-                                                  TextDecoration.underline,
-                                              decorationColor:
-                                                  theme.colorScheme.primary,
-                                            ),
-                                            h3: theme.textTheme.titleMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      theme.colorScheme.primary,
-                                                ),
-                                            p: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                                  fontSize:
-                                                      FontScale.lexiconBody(
-                                                        baseTextSize,
-                                                      ),
-                                                  height: 1.5,
-                                                ),
-                                          ),
-                                      onTapLink: (text, href, title) {
-                                        if (href != null) {
-                                          showReferenceModal(
-                                            context: context,
-                                            href: href,
-                                            defaultLanguage:
-                                                _selectedWord!.language,
-                                            targetStrongs:
-                                                _selectedWord!.strongsNumber,
-                                            dbHelper: _db,
-                                          );
-                                        }
-                                      },
-                                    )
-                                  else
-                                    Text(
-                                      'No lexicon entry available for this word.',
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontStyle: FontStyle.italic,
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                    ),
-                                ],
-                              ),
-                            ),
+                        // Word Details & Lexicon Section
+                        if (_selectedWord != null)
+                          WordDetailsCard(
+                            word: _selectedWord!,
+                            baseTextSize: baseTextSize,
+                            isLoadingLexicon: _loadingLexicon,
+                            lexiconContent: _lexiconContent,
+                            dbHelper: _db,
+                            compact: true,
                           ),
-                        ],
                       ],
                     ),
             ),
@@ -737,37 +666,11 @@ class _LexiconEntryModalState extends State<LexiconEntryModal> {
                       padding: const EdgeInsets.all(16.0),
                       children: [
                         if (_content != null && _content!.isNotEmpty)
-                          MarkdownBody(
-                            data: _content!,
-                            selectable: true,
-                            styleSheet: markdownStyleSheetFromTheme(theme)
-                                .copyWith(
-                                  a: TextStyle(
-                                    color: theme.colorScheme.primary,
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: theme.colorScheme.primary,
-                                  ),
-                                  h3: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                  p: theme.textTheme.bodyMedium?.copyWith(
-                                    fontSize: FontScale.lexiconBody(
-                                      baseTextSize,
-                                    ),
-                                    height: 1.5,
-                                  ),
-                                ),
-                            onTapLink: (text, href, title) {
-                              if (href != null) {
-                                showReferenceModal(
-                                  context: context,
-                                  href: href,
-                                  defaultLanguage: widget.language,
-                                  dbHelper: _db,
-                                );
-                              }
-                            },
+                          LexiconMarkdownView(
+                            content: _content!,
+                            baseTextSize: baseTextSize,
+                            defaultLanguage: widget.language,
+                            dbHelper: _db,
                           )
                         else
                           Padding(

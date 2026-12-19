@@ -1,4 +1,5 @@
 import 'package:bsb/infrastructure/database.dart';
+import 'package:bsb/infrastructure/english_display_words.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
@@ -22,8 +23,30 @@ class VersePageManager extends ChangeNotifier {
   bool isLoading = true;
   bool isLoadingLexicon = false;
 
+  bool _isDisposed = false;
+  int _loadRequestId = 0;
+  int _selectRequestId = 0;
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+
+  void _safeNotify() {
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+  }
+
+  Language get displayLanguage =>
+      deriveVerseDisplayLanguage(originalWords, language).language;
+
+  String get displayLanguageLabel =>
+      deriveVerseDisplayLanguage(originalWords, language).label;
+
   TextDirection get originalTextDirection =>
-      language.isLTR ? TextDirection.ltr : TextDirection.rtl;
+      displayLanguage.isLTR ? TextDirection.ltr : TextDirection.rtl;
 
   static final RegExp _tokenRegex = RegExp(
     r"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*",
@@ -91,7 +114,9 @@ class VersePageManager extends ChangeNotifier {
         if (norm == normalizedTarget) return true;
         final parts = e.$2.split('-');
         final targetParts = target.split('-');
-        return parts.any((p) => _stripPossessiveAndSplit(p) == normalizedTarget) ||
+        return parts.any(
+              (p) => _stripPossessiveAndSplit(p) == normalizedTarget,
+            ) ||
             targetParts.any((p) => _stripPossessiveAndSplit(p) == norm);
       }),
     );
@@ -105,15 +130,17 @@ class VersePageManager extends ChangeNotifier {
     String? initialWordText,
     int? initialWordIndex,
   }) async {
+    final requestId = ++_loadRequestId;
     isLoading = true;
-    notifyListeners();
+    _safeNotify();
 
     final reference = Reference(bookId: bookId, chapter: chapter, verse: verse);
     final data = await _dbHelper.getOriginalLanguageData(reference);
 
+    if (_isDisposed || requestId != _loadRequestId) return;
+
     originalWords = data.whereType<OriginalWord>().toList();
-    englishWords = originalWords.where((w) => w.hasEnglishChip).toList()
-      ..sort((a, b) => a.bsbSort.compareTo(b.bsbSort));
+    englishWords = buildEnglishDisplayWords(originalWords);
 
     isLoading = false;
 
@@ -133,24 +160,24 @@ class VersePageManager extends ChangeNotifier {
           : originalWords.first;
       await selectWord(initialWord);
     } else {
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   Future<void> selectWord(OriginalWord word) async {
+    final requestId = ++_selectRequestId;
     selectedWord = word;
     isLoadingLexicon = true;
-    notifyListeners();
+    _safeNotify();
 
-    final contentFuture = _dbHelper.getLexiconContent(
-      language,
-      word.strongsNumber,
-    );
+    final hasStrongs = word.strongsNumber > 0;
+    final contentFuture = hasStrongs
+        ? _dbHelper.getLexiconContent(word.language, word.strongsNumber)
+        : Future<String?>.value(null);
     final exactFuture = _dbHelper.getExactWordCount(word.originalId);
-    final strongsFuture = _dbHelper.getStrongNumberCount(
-      language,
-      word.strongsNumber,
-    );
+    final strongsFuture = hasStrongs
+        ? _dbHelper.getStrongNumberCount(word.language, word.strongsNumber)
+        : Future<int>.value(0);
 
     final results = await Future.wait([
       contentFuture,
@@ -158,11 +185,13 @@ class VersePageManager extends ChangeNotifier {
       strongsFuture,
     ]);
 
+    if (_isDisposed || requestId != _selectRequestId) return;
+
     lexiconContent = results[0] as String?;
     exactCount = results[1] as int;
     strongsCount = results[2] as int;
     isLoadingLexicon = false;
 
-    notifyListeners();
+    _safeNotify();
   }
 }

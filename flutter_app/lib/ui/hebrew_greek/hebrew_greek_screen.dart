@@ -1,21 +1,14 @@
 import 'package:bsb/app_state.dart';
-import 'package:bsb/core/font_family.dart';
 import 'package:bsb/core/font_scale.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
-import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/ui/hebrew_greek/hebrew_greek_manager.dart';
 import 'package:bsb/ui/hebrew_greek/passage_cards.dart';
-import 'package:bsb/ui/hebrew_greek/reference_modal_sheet.dart';
-import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verse_manager.dart';
-import 'package:bsb/ui/hebrew_greek/similar_verses/similar_verses_page.dart';
 import 'package:bsb/ui/hebrew_greek/verse_page_manager.dart';
-import 'package:bsb/ui/shared/markdown_style.dart';
+import 'package:bsb/ui/hebrew_greek/widgets/word_details_card.dart';
 import 'package:bsb/ui/shared/snappy_scroll_physics.dart';
 import 'package:bsb/ui/shared/zoom_wrapper.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class HebrewGreekScreen extends StatefulWidget {
   const HebrewGreekScreen({
@@ -69,6 +62,7 @@ class _HebrewGreekScreenState extends State<HebrewGreekScreen> {
   @override
   void dispose() {
     _pageController.dispose();
+    manager.dispose();
     super.dispose();
   }
 
@@ -181,261 +175,67 @@ class _VersePageViewState extends State<_VersePageView> {
     super.dispose();
   }
 
-  Future<void> _launch(String webpage) async {
-    final url = Uri.parse(webpage);
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final appState = getIt.isRegistered<AppState>() ? getIt<AppState>() : null;
-    final textSizeNotifier =
-        appState?.textSizeNotifier ??
-        ValueNotifier<double>(FontScale.defaultBaseSize);
+    if (appState == null) {
+      return _buildBody(context, FontScale.defaultBaseSize);
+    }
 
     return ValueListenableBuilder<double>(
-      valueListenable: textSizeNotifier,
-      builder: (context, baseTextSize, _) {
-        return ListenableBuilder(
-          listenable: verseManager,
-          builder: (context, child) {
-            if (verseManager.isLoading) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            return SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16.0,
-                  vertical: 12.0,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    EnglishPassageCard(
-                      words: verseManager.englishWords,
-                      selectedWord: verseManager.selectedWord,
-                      onWordSelected: verseManager.selectWord,
-                      baseTextSize: baseTextSize,
-                    ),
-                    const SizedBox(height: 12),
-                    OriginalPassageCard(
-                      language: widget.language,
-                      words: verseManager.originalWords,
-                      selectedWord: verseManager.selectedWord,
-                      onWordSelected: verseManager.selectWord,
-                      baseTextSize: baseTextSize,
-                    ),
-                    const SizedBox(height: 16),
-                    if (verseManager.selectedWord != null)
-                      _buildWordDetailsCard(
-                        theme,
-                        verseManager.selectedWord!,
-                        baseTextSize,
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      valueListenable: appState.textSizeNotifier,
+      builder: (context, baseTextSize, _) =>
+          _buildBody(context, baseTextSize),
     );
   }
 
-  Widget _buildWordDetailsCard(
-    ThemeData theme,
-    OriginalWord word,
-    double baseTextSize,
-  ) {
-    final fontFamily = fontFamilyForLanguage(word.language);
-    final lexiconTitle = word.language == Language.greek
-        ? 'Abbott-Smith Greek Lexicon'
-        : 'Brown-Driver-Briggs Lexicon';
+  Widget _buildBody(BuildContext context, double baseTextSize) {
+    return ListenableBuilder(
+      listenable: verseManager,
+      builder: (context, child) {
+        if (verseManager.isLoading) {
+          return const Center(child: CircularProgressIndicator());
+        }
 
-    return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withAlpha(120),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Headword row
-            Center(
-              child: SelectableText(
-                word.word,
-                style: TextStyle(
-                  fontFamily: fontFamily,
-                  fontSize: FontScale.heroWord(baseTextSize),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+        return SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 12.0,
             ),
-            if (word.transliteration.isNotEmpty)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2.0),
-                  child: Text(
-                    word.transliteration,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Center(
-              child: Text(
-                word.isVvv && word.partOfTranslation != null
-                    ? 'Translated as part of "${word.partOfTranslation}"'
-                    : (word.isUntranslated
-                          ? '(not translated in English text)'
-                          : word.englishGloss),
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  fontStyle: (word.isUntranslated || word.isVvv)
-                      ? FontStyle.italic
-                      : FontStyle.normal,
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Center(
-              child: Text(
-                word.partOfSpeech,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontStyle: FontStyle.italic,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Action Buttons Row: Occurrences, Bible Hub
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 8,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ActionChip(
-                  avatar: const Icon(Icons.format_list_numbered, size: 18),
-                  label: const Text('Occurrences'),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => SimilarVersesPage(
-                          word: word,
-                          initialMode: WordSearchMode.exactForm,
-                          initialExactCount: verseManager.exactCount,
-                          initialStrongsCount: verseManager.strongsCount,
-                        ),
-                      ),
-                    );
-                  },
+                EnglishPassageCard(
+                  words: verseManager.englishWords,
+                  selectedWord: verseManager.selectedWord,
+                  onWordSelected: verseManager.selectWord,
+                  baseTextSize: baseTextSize,
                 ),
-                if (word.strongsNumber > 0)
-                  ActionChip(
-                    avatar: const Icon(Icons.open_in_browser, size: 18),
-                    label: const Text('Bible Hub'),
-                    onPressed: () {
-                      final lang = word.language == Language.greek
-                          ? 'greek'
-                          : 'hebrew';
-                      _launch(
-                        'https://biblehub.com/$lang/${word.strongsNumber}.htm',
-                      );
-                    },
+                const SizedBox(height: 12),
+                OriginalPassageCard(
+                  language: verseManager.displayLanguage,
+                  languageLabel: verseManager.displayLanguageLabel,
+                  words: verseManager.originalWords,
+                  selectedWord: verseManager.selectedWord,
+                  onWordSelected: verseManager.selectWord,
+                  baseTextSize: baseTextSize,
+                ),
+                const SizedBox(height: 16),
+                if (verseManager.selectedWord != null)
+                  WordDetailsCard(
+                    word: verseManager.selectedWord!,
+                    baseTextSize: baseTextSize,
+                    isLoadingLexicon: verseManager.isLoadingLexicon,
+                    lexiconContent: verseManager.lexiconContent,
+                    exactCount: verseManager.exactCount,
+                    strongsCount: verseManager.strongsCount,
                   ),
               ],
             ),
-            const Divider(height: 32),
-
-            // Lexicon Header
-            Row(
-              children: [
-                Icon(
-                  Icons.menu_book,
-                  size: 20,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  lexiconTitle,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Lexicon Markdown Body
-            if (verseManager.isLoadingLexicon)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24.0),
-                  child: CircularProgressIndicator(),
-                ),
-              )
-            else if (verseManager.lexiconContent != null &&
-                verseManager.lexiconContent!.isNotEmpty)
-              MarkdownBody(
-                data: verseManager.lexiconContent!,
-                selectable: true,
-                styleSheet: markdownStyleSheetFromTheme(theme).copyWith(
-                  a: TextStyle(
-                    color: theme.colorScheme.primary,
-                    decoration: TextDecoration.underline,
-                    decorationColor: theme.colorScheme.primary,
-                  ),
-                  h3: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.primary,
-                  ),
-                  p: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: FontScale.lexiconBody(baseTextSize),
-                    height: 1.5,
-                  ),
-                  listBullet: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: FontScale.lexiconBody(baseTextSize),
-                  ),
-                ),
-                onTapLink: (text, href, title) {
-                  if (href != null) {
-                    showReferenceModal(
-                      context: context,
-                      href: href,
-                      defaultLanguage: word.language,
-                      targetStrongs: word.strongsNumber,
-                    );
-                  }
-                },
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
-                child: Text(
-                  'No lexicon entry available for this word.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontStyle: FontStyle.italic,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

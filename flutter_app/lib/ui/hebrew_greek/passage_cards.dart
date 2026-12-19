@@ -156,6 +156,7 @@ class OriginalPassageCard extends StatelessWidget {
   const OriginalPassageCard({
     super.key,
     required this.language,
+    this.languageLabel,
     required this.words,
     required this.selectedWord,
     required this.onWordSelected,
@@ -164,6 +165,7 @@ class OriginalPassageCard extends StatelessWidget {
   });
 
   final Language language;
+  final String? languageLabel;
   final List<OriginalWord> words;
   final OriginalWord? selectedWord;
   final ValueChanged<OriginalWord> onWordSelected;
@@ -175,7 +177,6 @@ class OriginalPassageCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isRtl = language == Language.hebrew || language == Language.aramaic;
     final direction = isRtl ? TextDirection.rtl : TextDirection.ltr;
-    final fontFamily = fontFamilyForLanguage(language);
     final base =
         baseTextSize ??
         (getIt.isRegistered<AppState>()
@@ -198,7 +199,7 @@ class OriginalPassageCard extends StatelessWidget {
               : CrossAxisAlignment.start,
           children: [
             Text(
-              language.displayName,
+              languageLabel ?? language.displayName,
               style: theme.textTheme.labelMedium?.copyWith(
                 color: theme.colorScheme.primary,
                 fontWeight: FontWeight.bold,
@@ -218,9 +219,11 @@ class OriginalPassageCard extends StatelessWidget {
                   text: word.word,
                   isSelected: isSelected,
                   onTap: () => onWordSelected(word),
-                  fontFamily: fontFamily,
+                  fontFamily: fontFamilyForLanguage(word.language),
                   fontSize: chipFontSize,
-                  textDirection: direction,
+                  textDirection: word.language.isLTR
+                      ? TextDirection.ltr
+                      : TextDirection.rtl,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 5,
                     vertical: 2,
