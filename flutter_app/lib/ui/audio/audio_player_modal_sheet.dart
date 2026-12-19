@@ -741,7 +741,7 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                           valueListenable: manager.voiceNotifier,
                           builder: (context, voice, _) {
                             final activeVoice = voice ?? AudioVoice.female;
-                            return OutlinedButton.icon(
+                            return OutlinedButton(
                               key: const ValueKey('audio_voice_chip'),
                               style: OutlinedButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
@@ -750,10 +750,6 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                 ),
                                 visualDensity: VisualDensity.compact,
                               ),
-                              icon: const Icon(
-                                Icons.record_voice_over_outlined,
-                                size: 16,
-                              ),
                               onPressed: () => showVoicePickerSheet(
                                 context,
                                 currentVoice: voice,
@@ -761,7 +757,7 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                 onSelected: (selected) =>
                                     manager.setVoice(selected),
                               ),
-                              label: Text(activeVoice.label),
+                              child: Text(activeVoice.label),
                             );
                           },
                         ),
