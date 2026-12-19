@@ -53,11 +53,22 @@ class AudioPlaybackManager {
   final ValueNotifier<double> expandedPlayerHeightNotifier =
       ValueNotifier<double>(0.0);
 
+  final BehaviorSubject<PositionData> _positionDataSubject =
+      BehaviorSubject<PositionData>.seeded(
+        const PositionData(Duration.zero, Duration.zero, Duration.zero),
+      );
+  final ValueNotifier<bool> hasPreviousVerseNotifier = ValueNotifier<bool>(
+    false,
+  );
+  final ValueNotifier<bool> hasNextVerseNotifier = ValueNotifier<bool>(false);
+
   StreamSubscription<MediaItem?>? _mediaItemSub;
   StreamSubscription<Duration>? _positionSaveSub;
   StreamSubscription<int?>? _verseSub;
   StreamSubscription<VersePauseState>? _versePauseSub;
   StreamSubscription<ChapterDownloadProgress?>? _downloadProgressSub;
+  StreamSubscription<PositionData>? _positionDataSub;
+  StreamSubscription<PlaybackState>? _playbackStateSub;
 
   int? _lastNotifiedBookId;
   int? _lastNotifiedChapter;
@@ -133,6 +144,7 @@ class AudioPlaybackManager {
       repeatBehaviorNotifier.value = repeat;
       activeRangeNotifier.value = range;
       lockedVerseNotifier.value = lockedVerse;
+      _syncVerseNavigationFlags();
     };
     audioHandler.onSpeedChanged = (speed) {
       if ((speedNotifier.value - speed).abs() > 0.001) {
@@ -146,6 +158,7 @@ class AudioPlaybackManager {
         _saveCurrentState();
       }
       _clearPlayerUiState();
+      _syncVerseNavigationFlags();
     };
     audioHandler.onAutoAdvanceError = (error) {
       final msg = formatAudioError(error);
@@ -174,10 +187,12 @@ class AudioPlaybackManager {
       _lastNotifiedBookId = bookId;
       _lastNotifiedChapter = chapter;
       onChapterChanged?.call(bookId, chapter);
+      _syncVerseNavigationFlags();
     });
 
     _verseSub = audioHandler.currentVerseStream.listen((verse) {
       currentVerseNotifier.value = verse;
+      _syncVerseNavigationFlags();
     });
 
     _versePauseSub = audioHandler.versePauseStateStream.listen((pauseState) {
@@ -190,11 +205,41 @@ class AudioPlaybackManager {
       downloadProgressNotifier.value = progress;
     });
 
+    _positionDataSub =
+        Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
+          audioHandler.player.positionStream,
+          audioHandler.player.bufferedPositionStream,
+          audioHandler.player.durationStream,
+          (position, buffered, duration) =>
+              PositionData(position, buffered, duration ?? Duration.zero),
+        ).listen((data) {
+          if (!_positionDataSubject.isClosed) {
+            _positionDataSubject.add(data);
+          }
+          _syncVerseNavigationFlags(data.position);
+        });
+
+    _playbackStateSub = audioHandler.playbackState.listen((_) {
+      _syncVerseNavigationFlags();
+    });
+
     _positionSaveSub = audioHandler.player.positionStream
         .throttleTime(const Duration(seconds: 5))
         .listen((pos) {
           _saveCurrentState(pos);
         });
+  }
+
+  void _syncVerseNavigationFlags([Duration? position]) {
+    final pos = position ?? audioHandler.player.position;
+    final hasPrev = audioHandler.hasPreviousVerse(pos);
+    final hasNext = audioHandler.hasNextVerse(pos);
+    if (hasPreviousVerseNotifier.value != hasPrev) {
+      hasPreviousVerseNotifier.value = hasPrev;
+    }
+    if (hasNextVerseNotifier.value != hasNext) {
+      hasNextVerseNotifier.value = hasNext;
+    }
   }
 
   void _saveCurrentState([Duration? pos]) {
@@ -204,7 +249,13 @@ class AudioPlaybackManager {
     final chap = audioHandler.currentChapter;
     if (settings != null && bookId != null && chap != null) {
       final currentPos = pos ?? audioHandler.player.position;
-      settings.saveLastAudioState(bookId, chap, currentPos.inMilliseconds);
+      settings.saveLastAudioState(
+        bookId,
+        chap,
+        currentPos.inMilliseconds,
+        voice: audioHandler.voice,
+        verse: currentVerseNotifier.value,
+      );
     }
   }
 
@@ -255,22 +306,25 @@ class AudioPlaybackManager {
     }
   }
 
-  /// Persists [voice] and, when [reloadIfLoaded] is true and audio is already
-  /// loaded, reloads the current chapter at the current verse in [voice].
+  /// Persists [voice] and, when [reloadIfLoaded] is true and a chapter is
+  /// active, reloads the current chapter at the current verse in [voice].
   Future<void> setVoice(
     AudioVoice voice, {
     bool reloadIfLoaded = true,
+    bool? autoPlayOverride,
   }) async {
     if (voiceNotifier.value == voice) return;
 
-    final shouldReload =
-        reloadIfLoaded &&
-        audioHandler.hasLoadedSource &&
+    final hasActiveChapter =
         audioHandler.currentBookId != null &&
         audioHandler.currentChapter != null;
+    final shouldReload = reloadIfLoaded && hasActiveChapter;
     final targetVerse = currentVerseNotifier.value;
     final wasPlaying =
-        audioHandler.player.playing || audioHandler.isInVersePause;
+        audioHandler.player.playing ||
+        audioHandler.isInVersePause ||
+        (audioHandler.isDownloadingChapter && audioHandler.pendingAutoPlay);
+    final effectiveAutoPlay = autoPlayOverride ?? wasPlaying;
 
     voiceNotifier.value = voice;
     audioHandler.setVoice(voice);
@@ -282,7 +336,7 @@ class AudioPlaybackManager {
       await audioHandler.reloadCurrentChapterForVoice(
         voice,
         targetVerse: targetVerse,
-        autoPlay: wasPlaying,
+        autoPlay: effectiveAutoPlay,
       );
     } catch (e) {
       _handlePlaybackError(e);
@@ -293,14 +347,8 @@ class AudioPlaybackManager {
 
   Stream<MediaItem?> get mediaItemStream => audioHandler.mediaItem;
 
-  Stream<PositionData> get positionDataStream =>
-      Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
-        audioHandler.player.positionStream,
-        audioHandler.player.bufferedPositionStream,
-        audioHandler.player.durationStream,
-        (position, buffered, duration) =>
-            PositionData(position, buffered, duration ?? Duration.zero),
-      );
+  late final ValueStream<PositionData> positionDataStream =
+      _positionDataSubject.stream;
 
   /// Formats the display reference for the mini player and expanded sheet
   /// (e.g. "John 10:14", or "John 10" during the chapter announcement).
@@ -368,13 +416,28 @@ class AudioPlaybackManager {
 
       // Check if resuming saved position on the same chapter
       final settings = _effectiveSettings;
+      final activeVoice = voiceNotifier.value ?? audioHandler.voice;
       Duration? resumePos;
       if (settings != null &&
           settings.lastAudioBookId == bookId &&
           settings.lastAudioChapter == chapter) {
-        final ms = settings.lastAudioPositionMs ?? 0;
-        if (ms > 3000) {
-          resumePos = Duration(milliseconds: ms);
+        final savedVoice = settings.lastAudioVoice;
+        if (savedVoice == null || savedVoice == activeVoice) {
+          final ms = settings.lastAudioPositionMs ?? 0;
+          if (ms > 3000) {
+            resumePos = Duration(milliseconds: ms);
+          }
+        } else {
+          final savedVerse = settings.lastAudioVerse;
+          if (savedVerse != null && savedVerse > 1) {
+            await audioHandler.playFromVerse(
+              bookId,
+              chapter,
+              savedVerse,
+              skipAnnouncement: true,
+            );
+            return;
+          }
         }
       }
 
@@ -665,11 +728,20 @@ class AudioPlaybackManager {
   void dispose() {
     _downloadService?.onBeforeDelete = null;
     audioHandler.onAutoAdvanceError = null;
+    audioHandler.onModeChanged = null;
+    audioHandler.onSpeedChanged = null;
+    audioHandler.onPaused = null;
+    audioHandler.onStopped = null;
     _mediaItemSub?.cancel();
     _positionSaveSub?.cancel();
     _verseSub?.cancel();
     _versePauseSub?.cancel();
     _downloadProgressSub?.cancel();
+    _positionDataSub?.cancel();
+    _playbackStateSub?.cancel();
+    _positionDataSubject.close();
+    hasPreviousVerseNotifier.dispose();
+    hasNextVerseNotifier.dispose();
     isPlayerVisible.dispose();
     playbackErrorNotifier.dispose();
     downloadProgressNotifier.dispose();

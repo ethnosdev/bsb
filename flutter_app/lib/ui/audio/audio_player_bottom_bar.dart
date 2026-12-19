@@ -140,18 +140,13 @@ class AudioPlayerBottomBar extends StatelessWidget {
                       ),
 
                       // Previous Verse, Play/Pause, Next Verse
-                      StreamBuilder<PositionData>(
-                        stream: manager.positionDataStream,
-                        builder: (context, posSnapshot) {
-                          final pos =
-                              posSnapshot.data?.position ?? Duration.zero;
-                          final hasPrevVerse = manager.hasPreviousVerse(pos);
-                          final hasNextVerse = manager.hasNextVerse(pos);
-
-                          return Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ValueListenableBuilder<bool>(
+                            valueListenable: manager.hasPreviousVerseNotifier,
+                            builder: (context, hasPrevVerse, _) {
+                              return IconButton(
                                 icon: const Icon(Icons.fast_rewind),
                                 tooltip: 'Previous Verse',
                                 iconSize: 22,
@@ -159,85 +154,87 @@ class AudioPlayerBottomBar extends StatelessWidget {
                                 onPressed: hasPrevVerse
                                     ? manager.skipToPreviousVerse
                                     : null,
-                              ),
+                              );
+                            },
+                          ),
 
-                              // Play / Pause / Buffering / Downloading
-                              SizedBox(
-                                width: 40,
-                                height: 40,
-                                child: ValueListenableBuilder<
-                                  ChapterDownloadProgress?
-                                >(
-                                  valueListenable:
-                                      manager.downloadProgressNotifier,
-                                  builder: (context, downloadProgress, _) {
-                                    if (downloadProgress != null) {
-                                      return Center(
-                                        child: AudioDownloadProgressIndicator(
-                                          progress: downloadProgress.progress,
-                                          indicatorSize: 30,
-                                          strokeWidth: 2.5,
-                                          fontSize: 9,
-                                          color: colorScheme.primary,
+                          // Play / Pause / Buffering / Downloading
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: ValueListenableBuilder<
+                              ChapterDownloadProgress?
+                            >(
+                              valueListenable: manager.downloadProgressNotifier,
+                              builder: (context, downloadProgress, _) {
+                                if (downloadProgress != null) {
+                                  return Center(
+                                    child: AudioDownloadProgressIndicator(
+                                      progress: downloadProgress.progress,
+                                      indicatorSize: 30,
+                                      strokeWidth: 2.5,
+                                      fontSize: 9,
+                                      color: colorScheme.primary,
+                                    ),
+                                  );
+                                }
+
+                                return StreamBuilder<PlaybackState>(
+                                  stream: manager.playbackStateStream,
+                                  builder: (context, stateSnapshot) {
+                                    final state = stateSnapshot.data;
+                                    final playing = state?.playing ?? false;
+                                    final processingState =
+                                        state?.processingState ??
+                                        AudioProcessingState.idle;
+
+                                    if (processingState ==
+                                            AudioProcessingState.loading ||
+                                        processingState ==
+                                            AudioProcessingState.buffering) {
+                                      return const Center(
+                                        child: SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
                                         ),
                                       );
                                     }
 
-                                    return StreamBuilder<PlaybackState>(
-                                      stream: manager.playbackStateStream,
-                                      builder: (context, stateSnapshot) {
-                                        final state = stateSnapshot.data;
-                                        final playing = state?.playing ?? false;
-                                        final processingState =
-                                            state?.processingState ??
-                                            AudioProcessingState.idle;
-
-                                        if (processingState ==
-                                                AudioProcessingState.loading ||
-                                            processingState ==
-                                                AudioProcessingState
-                                                    .buffering) {
-                                          return const Center(
-                                            child: SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            ),
-                                          );
-                                        }
-
-                                        return IconButton(
-                                          padding: EdgeInsets.zero,
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 40,
-                                                height: 40,
-                                              ),
-                                          style: IconButton.styleFrom(
-                                            tapTargetSize: MaterialTapTargetSize
-                                                .shrinkWrap,
-                                          ),
-                                          icon: Icon(
-                                            playing
-                                                ? Icons.pause
-                                                : Icons.play_arrow,
-                                          ),
-                                          tooltip: playing ? 'Pause' : 'Play',
-                                          iconSize: 26,
-                                          visualDensity: VisualDensity.compact,
-                                          onPressed: playing
-                                              ? manager.pause
-                                              : manager.play,
-                                        );
-                                      },
+                                    return IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints.tightFor(
+                                        width: 40,
+                                        height: 40,
+                                      ),
+                                      style: IconButton.styleFrom(
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: Icon(
+                                        playing
+                                            ? Icons.pause
+                                            : Icons.play_arrow,
+                                      ),
+                                      tooltip: playing ? 'Pause' : 'Play',
+                                      iconSize: 26,
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: playing
+                                          ? manager.pause
+                                          : manager.play,
                                     );
                                   },
-                                ),
-                              ),
+                                );
+                              },
+                            ),
+                          ),
 
-                              IconButton(
+                          ValueListenableBuilder<bool>(
+                            valueListenable: manager.hasNextVerseNotifier,
+                            builder: (context, hasNextVerse, _) {
+                              return IconButton(
                                 icon: const Icon(Icons.fast_forward),
                                 tooltip: 'Next Verse',
                                 iconSize: 22,
@@ -245,10 +242,10 @@ class AudioPlayerBottomBar extends StatelessWidget {
                                 onPressed: hasNextVerse
                                     ? manager.skipToNextVerse
                                     : null,
-                              ),
-                            ],
-                          );
-                        },
+                              );
+                            },
+                          ),
+                        ],
                       ),
 
                       // Close Button

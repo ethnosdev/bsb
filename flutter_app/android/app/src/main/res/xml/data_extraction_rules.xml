@@ -2,8 +2,16 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="audio/" />
+        <exclude domain="database" path="database.db" />
+        <exclude domain="database" path="database.db-journal" />
+        <exclude domain="database" path="database.db-wal" />
+        <exclude domain="database" path="database.db-shm" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="audio/" />
+        <exclude domain="database" path="database.db" />
+        <exclude domain="database" path="database.db-journal" />
+        <exclude domain="database" path="database.db-wal" />
+        <exclude domain="database" path="database.db-shm" />
     </device-transfer>
 </data-extraction-rules>

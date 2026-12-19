@@ -4,6 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'annotation_service_test.dart';
 
+class _ThrowingPlanDbHelper extends FakeAnnotationDbHelper {
+  @override
+  Future<UserPlanProgress?> getActivePlanProgress() async {
+    throw StateError('corrupt reading plan row');
+  }
+}
+
 void main() {
   group('ReadingPlanService', () {
     late FakeAnnotationDbHelper fakeDb;
@@ -155,5 +162,70 @@ void main() {
         expect(dbRecord, isNull);
       },
     );
+
+    test('fromMap survives corrupt JSON in completed fields', () {
+      final progress = UserPlanProgress.fromMap({
+        'plan_id': 'test_plan',
+        'track_id': 'track',
+        'pace_id': 'pace',
+        'total_days': 30,
+        'started_at': 1700000000000,
+        'completed_days': '{bad json',
+        'completed_readings': 'not-a-list',
+        'is_active': 1,
+      });
+
+      expect(progress.completedDays, isEmpty);
+      expect(progress.completedReadingIds, isEmpty);
+      expect(progress.isActive, isTrue);
+    });
+
+    test('fromMap accepts both JSON String and native List values', () {
+      final fromString = UserPlanProgress.fromMap({
+        'plan_id': 'plan_str',
+        'completed_days': '[1, 2, "3", 0, -1]',
+        'completed_readings': '["1_r1", "2_r1"]',
+      });
+      expect(fromString.completedDays, {1, 2, 3});
+      expect(fromString.completedReadingIds, {'1_r1', '2_r1'});
+
+      final fromList = UserPlanProgress.fromMap({
+        'plan_id': 'plan_list',
+        'completed_days': [1, 2],
+        'completed_readings': ['1_r1'],
+      });
+      expect(fromList.completedDays, {1, 2});
+      expect(fromList.completedReadingIds, {'1_r1'});
+    });
+
+    test('fromMap throws FormatException when plan_id is missing or blank', () {
+      expect(
+        () => UserPlanProgress.fromMap({'total_days': 10}),
+        throwsFormatException,
+      );
+      expect(
+        () => UserPlanProgress.fromMap({'plan_id': '   '}),
+        throwsFormatException,
+      );
+    });
+
+    test('init catches DB exceptions and resets activeProgressNotifier to null', () async {
+      final throwingService = ReadingPlanService(
+        dbHelper: _ThrowingPlanDbHelper(),
+      );
+      throwingService.activeProgressNotifier.value = UserPlanProgress(
+        planId: 'old',
+        trackId: 't',
+        paceId: 'p',
+        totalDays: 10,
+        startedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        completedDays: {},
+        completedReadingIds: {},
+        isActive: true,
+      );
+
+      await throwingService.init();
+      expect(throwingService.activeProgressNotifier.value, isNull);
+    });
   });
 }

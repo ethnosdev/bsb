@@ -25,6 +25,20 @@ class BibleTab {
   bool get isPlaylist => playlistId != null;
   bool get isChapter => !isPlaylist;
 
+  bool get isValid {
+    if (id.trim().isEmpty) return false;
+    if (isPlaylist) {
+      return playlistId != null && playlistId!.trim().isNotEmpty;
+    }
+    final b = bookId;
+    final c = chapter;
+    if (b == null || c == null) return false;
+    if (b < 1 || b > 66) return false;
+    final maxChapters = bookIdToChapterCountMap[b];
+    if (maxChapters == null) return false;
+    return c >= 1 && c <= maxChapters;
+  }
+
   String get label {
     if (isPlaylist) {
       return playlistTitle ?? 'Playlist';
@@ -77,8 +91,9 @@ class BibleTab {
   }
 
   factory BibleTab.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'] as String?;
     return BibleTab(
-      id: json['id'] as String?,
+      id: (rawId != null && rawId.trim().isNotEmpty) ? rawId : null,
       bookId: json['bookId'] as int?,
       chapter: json['chapter'] as int?,
       sectionHeading: json['sectionHeading'] as String?,

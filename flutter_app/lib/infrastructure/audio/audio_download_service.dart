@@ -6,7 +6,6 @@ import 'dart:isolate';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_url_resolver.dart';
 import 'package:bsb/infrastructure/audio/ogg_opus_to_caf.dart';
-import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -40,14 +39,12 @@ class AudioDownloadService {
   final AudioUrlResolver _urlResolver;
   final Future<Directory> Function() _rootDirectoryProvider;
   final bool _isApplePlatform;
-  final UserSettings? _userSettings;
   final HttpClient Function()? _httpClientFactory;
 
   AudioDownloadService({
     AudioUrlResolver? urlResolver,
     Future<Directory> Function()? rootDirectoryProvider,
     bool? isApplePlatform,
-    this._userSettings,
     @visibleForTesting this._httpClientFactory,
   }) : _urlResolver = urlResolver ?? const AudioUrlResolver(),
        _rootDirectoryProvider =
@@ -277,31 +274,43 @@ class AudioDownloadService {
       );
     }
 
-    if (!isBackgroundPreDownload &&
-        _userSettings != null &&
-        !_userSettings.hasSeenAudioDownloadNotice) {
-      await _userSettings.setHasSeenAudioDownloadNotice(true);
-    }
-
     final existingFile = await getLocalFile(voice, bookId, chapter);
     if (existingFile != null) {
       return existingFile;
     }
 
     final key = (voice, bookId, chapter);
-    if (cancelToken?.isCancelled ?? false) {
-      _inFlight[key]?.maybeAbortIfNoInteractiveCallers();
-      throw const AudioDownloadException(
-        AudioDownloadErrorKind.cancelled,
-        'Download cancelled',
-      );
-    }
+    late final _InFlightDownload entry;
+    while (true) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const AudioDownloadException(
+          AudioDownloadErrorKind.cancelled,
+          'Download cancelled',
+        );
+      }
 
-    var entry = _inFlight[key];
-    if (entry == null) {
-      entry = _InFlightDownload(voice: voice, bookId: bookId, chapter: chapter);
-      _inFlight[key] = entry;
-      entry.start(() => _performDownload(voice, bookId, chapter, entry!));
+      final existing = _inFlight[key];
+      if (existing != null && existing.isAborted) {
+        await existing.doneFuture.catchError((_) => File(''));
+        final completedFile = await getLocalFile(voice, bookId, chapter);
+        if (completedFile != null) return completedFile;
+        continue;
+      }
+
+      if (existing != null) {
+        entry = existing;
+        break;
+      }
+
+      final fresh = _InFlightDownload(
+        voice: voice,
+        bookId: bookId,
+        chapter: chapter,
+      );
+      _inFlight[key] = fresh;
+      fresh.start(() => _performDownload(voice, bookId, chapter, fresh));
+      entry = fresh;
+      break;
     }
 
     if (onProgress != null) {
@@ -318,9 +327,9 @@ class AudioDownloadService {
       if (detached) return;
       detached = true;
       if (cancelToken != null) {
-        entry!.interactiveTokens.remove(cancelToken);
+        entry.interactiveTokens.remove(cancelToken);
       }
-      entry!.maybeAbortIfNoInteractiveCallers();
+      entry.maybeAbortIfNoInteractiveCallers();
       if (!callerCompleter.isCompleted) {
         callerCompleter.completeError(
           const AudioDownloadException(
@@ -405,10 +414,6 @@ class AudioDownloadService {
     final chapterCount = bookIdToChapterCountMap[bookId];
     if (chapterCount == null) {
       throw ArgumentError('Invalid bookId: $bookId');
-    }
-
-    if (_userSettings != null && !_userSettings.hasSeenAudioDownloadNotice) {
-      await _userSettings.setHasSeenAudioDownloadNotice(true);
     }
 
     final remaining = <int>[];
@@ -607,11 +612,40 @@ class AudioDownloadService {
 
     HttpClientRequest? request;
     IOSink? sink;
+    Future<void>? sinkDone;
+    Object? sinkWriteError;
     StreamSubscription<List<int>>? subscription;
     Timer? stallTimer;
+    Completer<void>? streamCompleter;
+    final abortCompleter = Completer<Never>();
+    abortCompleter.future.ignore();
+
+    void triggerAbort() {
+      stallTimer?.cancel();
+      if (!abortCompleter.isCompleted) {
+        abortCompleter.completeError(
+          const AudioDownloadException(
+            AudioDownloadErrorKind.cancelled,
+            'Download cancelled',
+          ),
+        );
+      }
+      if (streamCompleter != null && !streamCompleter.isCompleted) {
+        streamCompleter.completeError(
+          const AudioDownloadException(
+            AudioDownloadErrorKind.cancelled,
+            'Download cancelled',
+          ),
+        );
+      }
+      subscription?.cancel();
+      request?.abort();
+    }
 
     try {
+      entry.onAbort = triggerAbort;
       if (entry.isAborted) {
+        triggerAbort();
         throw const AudioDownloadException(
           AudioDownloadErrorKind.cancelled,
           'Download cancelled',
@@ -619,7 +653,18 @@ class AudioDownloadService {
       }
 
       final client = _getOrCreateHttpClient();
-      request = await client.getUrl(uri);
+      final reqFuture = client.getUrl(uri);
+      reqFuture.then((r) {
+        if (entry.isAborted) {
+          try {
+            r.abort();
+          } catch (_) {}
+        }
+      }, onError: (_) {});
+      request = await Future.any<HttpClientRequest>([
+        reqFuture,
+        abortCompleter.future,
+      ]);
       request.followRedirects = false;
 
       if (entry.isAborted) {
@@ -630,7 +675,12 @@ class AudioDownloadService {
         );
       }
 
-      final response = await request.close().timeout(_readTimeout);
+      final respFuture = request.close().timeout(_readTimeout);
+      respFuture.ignore();
+      final response = await Future.any<HttpClientResponse>([
+        respFuture,
+        abortCompleter.future,
+      ]);
 
       if (entry.isAborted) {
         request.abort();
@@ -680,14 +730,23 @@ class AudioDownloadService {
         await _safeDeleteFile(opusPartFile);
       }
 
+      streamCompleter = Completer<void>();
       sink = opusPartFile.openWrite();
+      sinkDone = sink.done.catchError((Object error, StackTrace st) {
+        sinkWriteError = error;
+        stallTimer?.cancel();
+        subscription?.cancel();
+        request?.abort();
+        if (!streamCompleter!.isCompleted) {
+          streamCompleter.completeError(error, st);
+        }
+      });
       var bytesWritten = 0;
-      final streamCompleter = Completer<void>();
 
       void resetStallTimer() {
         stallTimer?.cancel();
         stallTimer = Timer(_readTimeout, () {
-          if (!streamCompleter.isCompleted) {
+          if (!streamCompleter!.isCompleted) {
             subscription?.cancel();
             request?.abort();
             streamCompleter.completeError(
@@ -697,22 +756,8 @@ class AudioDownloadService {
         });
       }
 
-      entry.onAbort = () {
-        stallTimer?.cancel();
-        subscription?.cancel();
-        request?.abort();
-        if (!streamCompleter.isCompleted) {
-          streamCompleter.completeError(
-            const AudioDownloadException(
-              AudioDownloadErrorKind.cancelled,
-              'Download cancelled',
-            ),
-          );
-        }
-      };
-
       if (entry.isAborted) {
-        entry.onAbort!();
+        triggerAbort();
       } else {
         resetStallTimer();
         subscription = response.listen(
@@ -724,7 +769,7 @@ class AudioDownloadService {
               stallTimer?.cancel();
               subscription?.cancel();
               request?.abort();
-              if (!streamCompleter.isCompleted) {
+              if (!streamCompleter!.isCompleted) {
                 streamCompleter.completeError(
                   const AudioDownloadException(
                     AudioDownloadErrorKind.corruptResponse,
@@ -740,7 +785,7 @@ class AudioDownloadService {
               stallTimer?.cancel();
               subscription?.cancel();
               request?.abort();
-              if (!streamCompleter.isCompleted) {
+              if (!streamCompleter!.isCompleted) {
                 streamCompleter.completeError(e, st);
               }
               return;
@@ -753,13 +798,13 @@ class AudioDownloadService {
           },
           onError: (Object error, StackTrace st) {
             stallTimer?.cancel();
-            if (!streamCompleter.isCompleted) {
+            if (!streamCompleter!.isCompleted) {
               streamCompleter.completeError(error, st);
             }
           },
           onDone: () {
             stallTimer?.cancel();
-            if (!streamCompleter.isCompleted) {
+            if (!streamCompleter!.isCompleted) {
               streamCompleter.complete();
             }
           },
@@ -769,9 +814,16 @@ class AudioDownloadService {
 
       await streamCompleter.future;
 
+      if (sinkWriteError != null) {
+        throw sinkWriteError!;
+      }
       await sink.flush();
       await sink.close();
+      await sinkDone;
       sink = null;
+      if (sinkWriteError != null) {
+        throw sinkWriteError!;
+      }
 
       if (bytesWritten <= 0) {
         throw const AudioDownloadException(
@@ -829,15 +881,29 @@ class AudioDownloadService {
         try {
           await sink.close();
         } catch (_) {}
+        if (sinkDone != null) {
+          try {
+            await sinkDone;
+          } catch (_) {}
+        }
       }
       await _safeDeleteFile(opusPartFile);
       await _safeDeleteFile(cafPartFile);
+      if (entry.isAborted) {
+        throw const AudioDownloadException(
+          AudioDownloadErrorKind.cancelled,
+          'Download cancelled',
+        );
+      }
       throw _mapDownloadError(e);
     } finally {
       stallTimer?.cancel();
       await subscription?.cancel();
       entry.onAbort = null;
-      _inFlight.remove((voice, bookId, chapter));
+      final key = (voice, bookId, chapter);
+      if (identical(_inFlight[key], entry)) {
+        _inFlight.remove(key);
+      }
     }
   }
 

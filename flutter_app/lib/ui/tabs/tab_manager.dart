@@ -13,6 +13,10 @@ class TabManager extends ChangeNotifier {
   String? _activeTabId;
   final List<String> _history = [];
   bool _isAddingTab = false;
+  Future<void> _saveQueue = Future<void>.value();
+
+  @visibleForTesting
+  Future<void> flushPendingSaves() => _saveQueue;
 
   List<BibleTab> get tabs => List.unmodifiable(_tabs);
 
@@ -36,13 +40,26 @@ class TabManager extends ChangeNotifier {
   int get tabCount => _tabs.length;
 
   Future<void> init() async {
+    _tabs.clear();
+    _history.clear();
+    var droppedInvalid = false;
+
     final savedJsonList = _userSettings.savedTabsJson;
     if (savedJsonList != null && savedJsonList.isNotEmpty) {
       final seen = <String>{};
       for (final jsonStr in savedJsonList) {
         try {
-          final map = jsonDecode(jsonStr) as Map<String, dynamic>;
-          final tab = BibleTab.fromJson(map);
+          final decoded = jsonDecode(jsonStr);
+          if (decoded is! Map<String, dynamic>) {
+            droppedInvalid = true;
+            continue;
+          }
+          final tab = BibleTab.fromJson(decoded);
+          if (!tab.isValid) {
+            debugPrint('Dropping invalid saved tab: $jsonStr');
+            droppedInvalid = true;
+            continue;
+          }
           final key = tab.isPlaylist
               ? 'playlist_${tab.playlistId}'
               : '${tab.bookId}_${tab.chapter}';
@@ -51,6 +68,7 @@ class TabManager extends ChangeNotifier {
           }
         } catch (e) {
           debugPrint('Error parsing saved tab: $e');
+          droppedInvalid = true;
         }
       }
     }
@@ -66,6 +84,9 @@ class TabManager extends ChangeNotifier {
 
     if (_activeTabId != null) {
       _history.add(_activeTabId!);
+    }
+    if (droppedInvalid) {
+      await _saveToPrefs();
     }
     notifyListeners();
   }
@@ -131,6 +152,8 @@ class TabManager extends ChangeNotifier {
     String? sectionHeading,
     int? targetVerse,
   }) {
+    _isAddingTab = false;
+
     // If the exact chapter is already open, just select it.
     final existingIndex = _tabs.indexWhere(
       (t) => t.bookId == bookId && t.chapter == chapter,
@@ -357,21 +380,37 @@ class TabManager extends ChangeNotifier {
     _history.add(tabId);
   }
 
-  Future<void> _saveToPrefs() async {
-    // Deduplicate when saving across runs
-    final seen = <String>{};
-    final uniqueTabsJson = <String>[];
+  Future<void> _saveToPrefs() {
+    final keyToIndex = <String, int>{};
+    final uniqueTabs = <BibleTab>[];
 
     for (final tab in _tabs) {
       final key = tab.isPlaylist
           ? 'playlist_${tab.playlistId}'
           : '${tab.bookId}_${tab.chapter}';
-      if (seen.add(key)) {
-        uniqueTabsJson.add(jsonEncode(tab.toJson()));
+      final existingIdx = keyToIndex[key];
+      if (existingIdx == null) {
+        keyToIndex[key] = uniqueTabs.length;
+        uniqueTabs.add(tab);
+      } else if (tab.id == _activeTabId) {
+        // Keep the active tab (preserving its ID and target metadata) over an
+        // inactive duplicate pointing to the same chapter/playlist.
+        uniqueTabs[existingIdx] = tab;
       }
     }
 
-    await _userSettings.setSavedTabsJson(uniqueTabsJson);
-    await _userSettings.setSavedActiveTabId(_activeTabId);
+    final snapshotJson = uniqueTabs
+        .map((tab) => jsonEncode(tab.toJson()))
+        .toList();
+    final snapshotActiveId =
+        (_activeTabId != null && uniqueTabs.any((t) => t.id == _activeTabId))
+        ? _activeTabId
+        : (uniqueTabs.isNotEmpty ? uniqueTabs.first.id : null);
+
+    _saveQueue = _saveQueue.catchError((_) {}).then((_) async {
+      await _userSettings.setSavedTabsJson(snapshotJson);
+      await _userSettings.setSavedActiveTabId(snapshotActiveId);
+    });
+    return _saveQueue;
   }
 }

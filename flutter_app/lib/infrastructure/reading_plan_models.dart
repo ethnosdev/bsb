@@ -253,35 +253,72 @@ class UserPlanProgress {
     'is_active': isActive ? 1 : 0,
   };
 
-  factory UserPlanProgress.fromMap(Map<String, dynamic> map) {
-    final completedDaysList = (map['completed_days'] is String)
-        ? (jsonDecode(map['completed_days'] as String) as List<dynamic>)
-              .map((e) => (e as num).toInt())
-              .toSet()
-        : <int>{};
+  static Set<int> _parseCompletedDays(dynamic raw) {
+    try {
+      final dynamic decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! List) return <int>{};
+      final result = <int>{};
+      for (final item in decoded) {
+        if (item is num) {
+          final day = item.toInt();
+          if (day >= 1) result.add(day);
+        } else if (item is String) {
+          final day = int.tryParse(item);
+          if (day != null && day >= 1) result.add(day);
+        }
+      }
+      return result;
+    } catch (_) {
+      return <int>{};
+    }
+  }
 
-    final completedReadingsList = (map['completed_readings'] is String)
-        ? (jsonDecode(map['completed_readings'] as String) as List<dynamic>)
-              .map((e) => e.toString())
-              .toSet()
-        : <String>{};
+  static Set<String> _parseCompletedReadings(dynamic raw) {
+    try {
+      final dynamic decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! List) return <String>{};
+      return decoded
+          .where((e) => e != null)
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  factory UserPlanProgress.fromMap(Map<String, dynamic> map) {
+    final rawPlanId = map['plan_id'];
+    if (rawPlanId is! String || rawPlanId.trim().isEmpty) {
+      throw const FormatException('Missing or invalid reading plan plan_id');
+    }
+
+    final rawStartedAt = map['started_at'];
+    final startedAt = rawStartedAt is num
+        ? DateTime.fromMillisecondsSinceEpoch(rawStartedAt.toInt())
+        : DateTime.fromMillisecondsSinceEpoch(0);
+
+    final rawLastReadAt = map['last_read_at'];
+    final lastReadAt = rawLastReadAt is num
+        ? DateTime.fromMillisecondsSinceEpoch(rawLastReadAt.toInt())
+        : null;
+
+    final rawIsActive = map['is_active'];
+    final isActive =
+        rawIsActive == true || (rawIsActive is num && rawIsActive.toInt() == 1);
 
     return UserPlanProgress(
-      planId: map['plan_id'] as String,
-      trackId: map['track_id'] as String? ?? '',
-      paceId: map['pace_id'] as String? ?? '',
-      totalDays: (map['total_days'] as num?)?.toInt() ?? 0,
-      startedAt: DateTime.fromMillisecondsSinceEpoch(
-        (map['started_at'] as num).toInt(),
-      ),
-      lastReadAt: map['last_read_at'] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
-              (map['last_read_at'] as num).toInt(),
-            )
-          : null,
-      completedDays: completedDaysList,
-      completedReadingIds: completedReadingsList,
-      isActive: (map['is_active'] as num?)?.toInt() == 1,
+      planId: rawPlanId,
+      trackId: map['track_id'] is String ? map['track_id'] as String : '',
+      paceId: map['pace_id'] is String ? map['pace_id'] as String : '',
+      totalDays: (map['total_days'] is num)
+          ? (map['total_days'] as num).toInt()
+          : 0,
+      startedAt: startedAt,
+      lastReadAt: lastReadAt,
+      completedDays: _parseCompletedDays(map['completed_days']),
+      completedReadingIds: _parseCompletedReadings(map['completed_readings']),
+      isActive: isActive,
     );
   }
 }

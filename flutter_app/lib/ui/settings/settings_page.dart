@@ -438,33 +438,47 @@ class _SettingsPageState extends State<SettingsPage> {
                         final manager = getIt.isRegistered<AudioPlaybackManager>()
                             ? getIt<AudioPlaybackManager>()
                             : null;
-                        final currentVoice =
-                            manager?.voiceNotifier.value ??
-                            getIt<UserSettings>().audioVoice;
-                        return ListTile(
-                          key: const ValueKey('settings_audio_voice_tile'),
-                          leading: const Icon(Icons.record_voice_over_outlined),
-                          title: const Text('Audio Voice'),
-                          subtitle: Text(
-                            currentVoice?.label ?? 'Not selected',
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => showVoicePickerSheet(
-                            context,
-                            currentVoice: currentVoice,
-                            manager: manager,
-                            onSelected: (selected) async {
-                              if (manager != null) {
-                                await manager.setVoice(selected);
-                              } else {
-                                await getIt<UserSettings>().setAudioVoice(
-                                  selected,
-                                );
-                              }
-                              if (mounted) setState(() {});
-                            },
-                          ),
-                        );
+
+                        Widget buildVoiceTile(AudioVoice? currentVoice) {
+                          return ListTile(
+                            key: const ValueKey('settings_audio_voice_tile'),
+                            leading: const Icon(
+                              Icons.record_voice_over_outlined,
+                            ),
+                            title: const Text('Audio Voice'),
+                            subtitle: Text(
+                              currentVoice?.label ?? 'Not selected',
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => showVoicePickerSheet(
+                              context,
+                              currentVoice: currentVoice,
+                              manager: manager,
+                              onSelected: (selected, shouldAutoPlay) async {
+                                if (manager != null) {
+                                  await manager.setVoice(
+                                    selected,
+                                    autoPlayOverride: shouldAutoPlay,
+                                  );
+                                } else {
+                                  await getIt<UserSettings>().setAudioVoice(
+                                    selected,
+                                  );
+                                  if (mounted) setState(() {});
+                                }
+                              },
+                            ),
+                          );
+                        }
+
+                        if (manager != null) {
+                          return ValueListenableBuilder<AudioVoice?>(
+                            valueListenable: manager.voiceNotifier,
+                            builder: (context, currentVoice, _) =>
+                                buildVoiceTile(currentVoice),
+                          );
+                        }
+                        return buildVoiceTile(getIt<UserSettings>().audioVoice);
                       },
                     ),
                   ValueListenableBuilder<AudioStorageSnapshot>(

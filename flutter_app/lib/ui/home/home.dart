@@ -64,7 +64,7 @@ class _HomePageState extends State<HomePage> {
       playlistShareHandler: _playlistShareHandler,
       tabManager: _tabManager,
     );
-    _deepLinkHandler!.init(context);
+    unawaited(_deepLinkHandler!.init(context));
   }
 
   void _onTabManagerChanged() {

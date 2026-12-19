@@ -1,8 +1,49 @@
 import 'package:bsb/infrastructure/audio/audio_models.dart';
+import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/audio/audio_voice_preview_player.dart';
+import 'package:bsb/infrastructure/audio/bsb_audio_handler.dart';
 import 'package:bsb/ui/audio/audio_voice_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _FakePlayer extends Fake implements AudioPlayer {
+  @override
+  bool playing;
+
+  _FakePlayer({this.playing = false});
+}
+
+class _FakeHandler extends Fake implements BsbAudioHandler {
+  @override
+  final AudioPlayer player;
+
+  @override
+  bool isInVersePause = false;
+
+  @override
+  bool isDownloadingChapter = false;
+
+  @override
+  bool pendingAutoPlay = false;
+
+  _FakeHandler({required this.player});
+}
+
+class _FakeManager extends Fake implements AudioPlaybackManager {
+  @override
+  final BsbAudioHandler audioHandler;
+
+  bool pauseCalled = false;
+
+  _FakeManager({required this.audioHandler});
+
+  @override
+  Future<void> pause() async {
+    pauseCalled = true;
+    (audioHandler.player as _FakePlayer).playing = false;
+  }
+}
 
 class _FakePreviewPlayer extends AudioVoicePreviewPlayer {
   final List<AudioVoice> toggledVoices = [];
@@ -128,7 +169,7 @@ void main() {
                   context,
                   currentVoice: AudioVoice.female,
                   previewPlayer: preview,
-                  onSelected: (v) => picked = v,
+                  onSelected: (v, _) => picked = v,
                 ),
                 child: const Text('Open'),
               ),
@@ -150,5 +191,110 @@ void main() {
       expect(picked, AudioVoice.male);
       expect(preview.stopCalls, greaterThanOrEqualTo(1));
     });
+
+    testWidgets(
+      'closing first-play dialog with owned previewPlayer does not throw use-after-dispose',
+      (tester) async {
+        AudioVoice? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    result = await showFirstPlayVoiceDialog(context);
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('voice_cancel_button')));
+        await tester.pumpAndSettle();
+
+        expect(result, isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'closing voice picker sheet with owned previewPlayer does not throw use-after-dispose',
+      (tester) async {
+        AudioVoice? picked;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showVoicePickerSheet(
+                    context,
+                    currentVoice: AudioVoice.female,
+                    onSelected: (v, _) => picked = v,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('voice_option_amliam')));
+        await tester.pumpAndSettle();
+
+        expect(picked, AudioVoice.male);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CUJ 3: previewing inside sheet pauses audio yet onSelected receives shouldAutoPlay = true',
+      (tester) async {
+        final fakePlayer = _FakePlayer(playing: true);
+        final fakeHandler = _FakeHandler(player: fakePlayer);
+        final fakeManager = _FakeManager(audioHandler: fakeHandler);
+        final preview = _FakePreviewPlayer();
+        (AudioVoice, bool)? selection;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showVoicePickerSheet(
+                    context,
+                    currentVoice: AudioVoice.female,
+                    manager: fakeManager,
+                    previewPlayer: preview,
+                    onSelected: (v, shouldAutoPlay) {
+                      selection = (v, shouldAutoPlay);
+                    },
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        // Simulate preview pausing main playback before user selects Male
+        await tester.tap(find.byKey(const ValueKey('voice_preview_amliam')));
+        await fakeManager.pause();
+        expect(fakePlayer.playing, isFalse);
+
+        await tester.tap(find.byKey(const ValueKey('voice_option_amliam')));
+        await tester.pumpAndSettle();
+
+        expect(selection, (AudioVoice.male, true));
+      },
+    );
   });
 }

@@ -12,6 +12,7 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeAudioDownloadService extends AudioDownloadService {
@@ -808,7 +809,7 @@ void main() {
       expect(mockPlayer.isPlaying, isTrue);
       expect(audioHandler.isInVersePause, isFalse);
 
-      // Simulate MP3 frame alignment landing 15ms before boundary right after resume -> no second pause
+      // Simulate Opus/CAF frame alignment landing 15ms before boundary right after resume -> no second pause
       mockPlayer.emitPosition(const Duration(milliseconds: 12935));
       mockPlayer.emitPosition(const Duration(milliseconds: 12960));
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -1256,7 +1257,7 @@ void main() {
           return ch1TokenHold.future;
         }
         fakeDownloadService.downloadedChapters.add((bookId, chapter));
-        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.opus'));
       };
 
       await manager.playOrToggleChapter(43, 10);
@@ -1326,7 +1327,7 @@ void main() {
           return downloadCompleter.future;
         }
         fakeDownloadService.downloadedChapters.add((bookId, chapter));
-        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.opus'));
       };
 
       // Enable pause-between-verses and trigger cross-chapter verse pause at end of John 10.
@@ -1462,7 +1463,7 @@ void main() {
           return ch11Completer.future;
         }
         fakeDownloadService.downloadedChapters.add((bookId, chapter));
-        return Future.value(File('/tmp/fake_${bookId}_$chapter.mp3'));
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.opus'));
       };
 
       await manager.playOrToggleChapter(43, 10);
@@ -1483,7 +1484,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
 
-      ch11Completer.complete(File('/tmp/fake_43_11.mp3'));
+      ch11Completer.complete(File('/tmp/fake_43_11.opus'));
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       expect(fakeDownloadService.downloadCalls, [(43, 11)]);
@@ -1668,5 +1669,399 @@ void main() {
       expect(manager.currentVerseNotifier.value, 2);
       expect(mockPlayer.currentPosition, const Duration(milliseconds: 12950));
     });
+
+    test('superseded download clears isDownloadingChapter and play downloads new chapter', () async {
+      final dl = FakeAudioDownloadService(preSeedJohn10And11: false);
+      final ch10Started = Completer<void>();
+      final ch10Completer = Completer<File>();
+      dl.onDownloadChapter = (bookId, chapter, cancelToken, onProgress) {
+        if (bookId == 43 && chapter == 10) {
+          if (!ch10Started.isCompleted) ch10Started.complete();
+          cancelToken?.addListener(() {
+            if (!ch10Completer.isCompleted) {
+              ch10Completer.completeError(
+                const AudioDownloadException(
+                  AudioDownloadErrorKind.cancelled,
+                  'cancelled',
+                ),
+              );
+            }
+          });
+          return ch10Completer.future;
+        }
+        return Future.value(File('/tmp/fake_${bookId}_$chapter.opus'));
+      };
+      final localPlayer = MockAudioPlayer();
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: dl,
+        timingsLoader: (voiceId, bookId, chapter) async {
+          if (bookId == 43 && chapter == 10) return john10Timings;
+          if (bookId == 43 && chapter == 11) return john11Timings;
+          return ChapterTimings.empty(bookId, chapter);
+        },
+      );
+      final localManager = AudioPlaybackManager(
+        audioHandler: localHandler,
+        userSettings: userSettings,
+        downloadService: dl,
+      );
+      addTearDown(() async {
+        localManager.dispose();
+        await localHandler.dispose();
+        dl.dispose();
+      });
+
+      // Start uncached chapter 10 download
+      final ch10Future = localManager.playOrToggleChapter(43, 10);
+      await ch10Started.future;
+      expect(localHandler.isDownloadingChapter, isTrue);
+
+      // Pause then swipe to uncached chapter 11 (deferred-paused)
+      await localManager.pause();
+      await localManager.navigateTabToChapter(43, 11);
+      await ch10Future;
+
+      expect(localHandler.isDownloadingChapter, isFalse);
+      expect(localManager.downloadProgressNotifier.value, isNull);
+
+      // Calling play() downloads and starts chapter 11 (not wedged!)
+      await localManager.play();
+      expect(localHandler.currentChapter, 11);
+      expect(localPlayer.isPlaying, isTrue);
+    });
+
+    test('pause and OS interruptions during active download load chapter paused', () async {
+      final dl = FakeAudioDownloadService(preSeedJohn10And11: false);
+      final interruptionController =
+          StreamController<AudioInterruptionEvent>.broadcast();
+      final noisyController = StreamController<void>.broadcast();
+      Completer<void>? currentStarted;
+      Completer<File>? currentCompleter;
+      dl.onDownloadChapter = (bookId, chapter, cancelToken, onProgress) {
+        currentCompleter = Completer<File>();
+        if (currentStarted != null && !currentStarted.isCompleted) {
+          currentStarted.complete();
+        }
+        return currentCompleter!.future;
+      };
+      final localPlayer = MockAudioPlayer();
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: dl,
+        interruptionEvents: interruptionController.stream,
+        becomingNoisyEvents: noisyController.stream,
+        timingsLoader: (voiceId, bookId, chapter) async => john10Timings,
+      );
+      addTearDown(() async {
+        await localHandler.dispose();
+        await interruptionController.close();
+        await noisyController.close();
+        dl.dispose();
+      });
+
+      // Case 1: pause() during active download
+      currentStarted = Completer<void>();
+      final f1 = localHandler.playChapter(43, 10);
+      await currentStarted.future;
+      expect(localHandler.isDownloadingChapter, isTrue);
+      await localHandler.pause();
+      currentCompleter!.complete(File('/tmp/fake_43_10.opus'));
+      await f1;
+      expect(localPlayer.isPlaying, isFalse);
+
+      // Case 2: OS interruption during active download
+      currentStarted = Completer<void>();
+      final f2 = localHandler.playChapter(43, 10);
+      await currentStarted.future;
+      interruptionController.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.pause),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(localHandler.pendingAutoPlay, isFalse);
+      currentCompleter!.complete(File('/tmp/fake_43_10.opus'));
+      await f2;
+      expect(localPlayer.isPlaying, isFalse);
+
+      // Case 3: becomingNoisy during active download
+      currentStarted = Completer<void>();
+      final f3 = localHandler.playChapter(43, 10);
+      await currentStarted.future;
+      noisyController.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(localHandler.pendingAutoPlay, isFalse);
+      currentCompleter!.complete(File('/tmp/fake_43_10.opus'));
+      await f3;
+      expect(localPlayer.isPlaying, isFalse);
+    });
+
+    test('CUJ 3 voice switch resumes playback and paused-uncached switch avoids download', () async {
+      final maleDownloaded = <(int, int)>{};
+      final femaleDownloaded = <(int, int)>{(43, 10)};
+      final dl = FakeAudioDownloadService(preSeedJohn10And11: false);
+      final localPlayer = MockAudioPlayer();
+      final customDl = _VoiceScopedFakeDownloadService(
+        byVoice: {
+          AudioVoice.female: femaleDownloaded,
+          AudioVoice.male: maleDownloaded,
+        },
+      );
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: customDl,
+        timingsLoader: (voiceId, bookId, chapter) async {
+          if (voiceId == AudioVoice.male.dbId) {
+            return const ChapterTimings(
+              bookId: 43,
+              chapter: 10,
+              verses: [
+                VerseTiming(
+                  verse: 1,
+                  start: Duration(milliseconds: 2000),
+                  end: Duration(milliseconds: 6000),
+                ),
+                VerseTiming(
+                  verse: 2,
+                  start: Duration(milliseconds: 6000),
+                  end: Duration(milliseconds: 10000),
+                ),
+                VerseTiming(
+                  verse: 3,
+                  start: Duration(milliseconds: 14000),
+                  end: Duration(milliseconds: 20000),
+                ),
+              ],
+            );
+          }
+          return john10Timings;
+        },
+      );
+      final localManager = AudioPlaybackManager(
+        audioHandler: localHandler,
+        userSettings: userSettings,
+        downloadService: customDl,
+      );
+      addTearDown(() async {
+        localManager.dispose();
+        await localHandler.dispose();
+        dl.dispose();
+        customDl.dispose();
+      });
+
+      // Play Female John 10 -> pause (simulating preview) -> setVoice(male, autoPlayOverride: true)
+      await localManager.playOrToggleChapter(43, 10);
+      await localManager.skipToNextVerse(); // v1
+      await localManager.pause();
+      expect(localPlayer.isPlaying, isFalse);
+
+      await localManager.setVoice(AudioVoice.male, autoPlayOverride: true);
+      expect(localHandler.voice, AudioVoice.male);
+      expect(localPlayer.isPlaying, isTrue);
+      expect(localPlayer.currentPosition, const Duration(milliseconds: 2000));
+
+      // Paused-uncached swipe then switch back to uncached voice -> no download!
+      await localManager.pause();
+      femaleDownloaded.clear();
+      customDl.downloadCalls.clear();
+      await localManager.navigateTabToChapter(43, 11);
+      expect(customDl.downloadCalls, isEmpty);
+
+      await localManager.setVoice(AudioVoice.female);
+      expect(localHandler.voice, AudioVoice.female);
+      expect(customDl.downloadCalls, isEmpty);
+      expect(localHandler.mediaItem.value?.artist, contains('Female'));
+    });
+
+    test('voice-scoped cold resume maps verse across voices', () async {
+      final dl = FakeAudioDownloadService();
+      final localPlayer = MockAudioPlayer();
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: dl,
+        timingsLoader: (voiceId, bookId, chapter) async {
+          if (voiceId == AudioVoice.male.dbId) {
+            return const ChapterTimings(
+              bookId: 43,
+              chapter: 10,
+              verses: [
+                VerseTiming(
+                  verse: 1,
+                  start: Duration(milliseconds: 3000),
+                  end: Duration(milliseconds: 8000),
+                ),
+                VerseTiming(
+                  verse: 2,
+                  start: Duration(milliseconds: 8000),
+                  end: Duration(milliseconds: 14000),
+                ),
+                VerseTiming(
+                  verse: 3,
+                  start: Duration(milliseconds: 14000),
+                  end: Duration(milliseconds: 21000),
+                ),
+              ],
+            );
+          }
+          return john10Timings;
+        },
+      );
+      final localManager = AudioPlaybackManager(
+        audioHandler: localHandler,
+        userSettings: userSettings,
+        downloadService: dl,
+      );
+      addTearDown(() async {
+        localManager.dispose();
+        await localHandler.dispose();
+        dl.dispose();
+      });
+
+      await userSettings.saveLastAudioState(
+        43,
+        10,
+        20000,
+        voice: AudioVoice.female,
+        verse: 3,
+      );
+      await localManager.setVoice(AudioVoice.male, reloadIfLoaded: false);
+      await localManager.playOrToggleChapter(43, 10);
+
+      expect(localPlayer.currentPosition, const Duration(milliseconds: 14000));
+    });
+
+    test('lock-screen play and skipToNext offline errors report once without duplicate', () async {
+      final dl = FakeAudioDownloadService(preSeedJohn10And11: false);
+      dl.onDownloadChapter = (bookId, chapter, cancelToken, onProgress) async {
+        throw const AudioDownloadException(
+          AudioDownloadErrorKind.offline,
+          'offline',
+        );
+      };
+      final localPlayer = MockAudioPlayer();
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: dl,
+        timingsLoader: (voiceId, bookId, chapter) async {
+          if (bookId == 43 && chapter == 10) return john10Timings;
+          if (bookId == 43 && chapter == 11) return john11Timings;
+          return ChapterTimings.empty(bookId, chapter);
+        },
+      );
+      final localManager = AudioPlaybackManager(
+        audioHandler: localHandler,
+        userSettings: userSettings,
+        downloadService: dl,
+      );
+      addTearDown(() async {
+        localManager.dispose();
+        await localHandler.dispose();
+        dl.dispose();
+      });
+
+      var errorEvents = 0;
+      localManager.playbackErrorNotifier.addListener(() {
+        if (localManager.playbackErrorNotifier.value != null) errorEvents++;
+      });
+
+      // Deferred-paused uncached chapter -> manager.play() triggers handler.play()
+      localManager.isPlayerVisible.value = true;
+      await localManager.navigateTabToChapter(43, 10);
+      await localManager.play();
+      expect(errorEvents, 1);
+
+      // Cross-chapter range skipToNext offline
+      errorEvents = 0;
+      dl.downloadedChapters.add((43, 10));
+      localManager.playbackErrorNotifier.value = null;
+      await localManager.playSelection(
+        Reference(bookId: 43, chapter: 10, verse: 3, endChapter: 11, endVerse: 1),
+      );
+      await localHandler.skipToNext();
+      expect(errorEvents, 1);
+      expect(localHandler.hasLoadedSource, isFalse);
+    });
+
+    test('positionDataStream is shared ValueStream, prev/next notify on change, dispose clears callbacks', () async {
+      final localPlayer = MockAudioPlayer();
+      final localDl = FakeAudioDownloadService();
+      final localHandler = BsbAudioHandler(
+        player: localPlayer,
+        silencePlayer: MockAudioPlayer(),
+        downloadService: localDl,
+        timingsLoader: (voiceId, bookId, chapter) async => john10Timings,
+      );
+      final localManager = AudioPlaybackManager(
+        audioHandler: localHandler,
+        userSettings: userSettings,
+        downloadService: localDl,
+      );
+      addTearDown(() async {
+        await localHandler.dispose();
+        localDl.dispose();
+      });
+
+      final streamA = localManager.positionDataStream;
+      final streamB = localManager.positionDataStream;
+      expect(streamA, isA<ValueStream<PositionData>>());
+      expect(identical(streamA, streamB), isTrue);
+
+      var prevChanges = 0;
+      var nextChanges = 0;
+      localManager.hasPreviousVerseNotifier.addListener(() => prevChanges++);
+      localManager.hasNextVerseNotifier.addListener(() => nextChanges++);
+
+      await localManager.playOrToggleChapter(43, 10);
+      localPlayer.emitPosition(const Duration(milliseconds: 5000));
+      localPlayer.emitPosition(const Duration(milliseconds: 6000));
+      localPlayer.emitPosition(const Duration(milliseconds: 7000));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(prevChanges, 1);
+      expect(nextChanges, 1);
+
+      localManager.dispose();
+      expect(localHandler.onAutoAdvanceError, isNull);
+      expect(localHandler.onModeChanged, isNull);
+      expect(localHandler.onSpeedChanged, isNull);
+      expect(localHandler.onPaused, isNull);
+      expect(localHandler.onStopped, isNull);
+    });
   });
+}
+
+class _VoiceScopedFakeDownloadService extends AudioDownloadService {
+  final Map<AudioVoice, Set<(int, int)>> byVoice;
+  final List<(AudioVoice, int, int)> downloadCalls = [];
+
+  _VoiceScopedFakeDownloadService({required this.byVoice})
+    : super(isApplePlatform: false);
+
+  @override
+  Future<bool> isDownloaded(AudioVoice voice, int bookId, int chapter) async =>
+      byVoice[voice]?.contains((bookId, chapter)) ?? false;
+
+  @override
+  Future<File?> getLocalFile(AudioVoice voice, int bookId, int chapter) async {
+    if (!(byVoice[voice]?.contains((bookId, chapter)) ?? false)) return null;
+    return File('/tmp/fake_${voice.id}_${bookId}_$chapter.opus');
+  }
+
+  @override
+  Future<File> downloadChapter(
+    AudioVoice voice,
+    int bookId,
+    int chapter, {
+    AudioCancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+    bool isBackgroundPreDownload = false,
+  }) async {
+    downloadCalls.add((voice, bookId, chapter));
+    byVoice.putIfAbsent(voice, () => <(int, int)>{}).add((bookId, chapter));
+    return File('/tmp/fake_${voice.id}_${bookId}_$chapter.opus');
+  }
 }

@@ -468,5 +468,57 @@ void main() {
         throwsA(isA<OggOpusFormatException>()),
       );
     });
+
+    test('rejects zero valid frames after pre_skip and non-zero output_gain', () {
+      // granulePosition <= preSkip -> validFrames == 0
+      final zeroValid = _buildOggOpus(
+        preSkip: 312,
+        granulePosition: 312,
+        audioPackets: [_fakeOpusPacket()],
+      );
+      expect(
+        () => remuxOggOpusToCaf(zeroValid),
+        throwsA(isA<OggOpusFormatException>()),
+      );
+
+      // Non-zero outputGain (e.g. 256 = +1 dB in Q7.8)
+      final head = _opusHead(outputGain: 256);
+      final tags = _opusTags();
+      final nonZeroGain = BytesBuilder(copy: false)
+        ..add(
+          _buildOggPage(
+            headerType: 0x02,
+            granulePosition: 0,
+            serial: 9,
+            sequence: 0,
+            lacing: _lacingForPacket(head.length),
+            body: head,
+          ),
+        )
+        ..add(
+          _buildOggPage(
+            headerType: 0x00,
+            granulePosition: 0,
+            serial: 9,
+            sequence: 1,
+            lacing: _lacingForPacket(tags.length),
+            body: tags,
+          ),
+        )
+        ..add(
+          _buildOggPage(
+            headerType: 0x04,
+            granulePosition: 960,
+            serial: 9,
+            sequence: 2,
+            lacing: [40],
+            body: _fakeOpusPacket(),
+          ),
+        );
+      expect(
+        () => remuxOggOpusToCaf(nonZeroGain.takeBytes()),
+        throwsA(isA<OggOpusFormatException>()),
+      );
+    });
   });
 }

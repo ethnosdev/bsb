@@ -110,6 +110,8 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   int? get currentChapter => _currentChapter;
   ChapterTimings? get currentTimings => _currentTimings;
   bool get hasLoadedSource => _hasLoadedSource;
+  bool get isDownloadingChapter => _isDownloadingChapter;
+  bool get pendingAutoPlay => _pendingAutoPlay;
   int? get currentVerse => _currentVerseSubject.value;
   int? get lockedVerse => _lockedVerse;
   ValueStream<int?> get currentVerseStream => _currentVerseSubject.stream;
@@ -448,14 +450,18 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   void _handleAudioInterruption(AudioInterruptionEvent event) {
     if (event.begin &&
         event.type != AudioInterruptionType.duck &&
-        (_isInVersePause || _isHoldingSessionForDownload)) {
+        (_isInVersePause ||
+            _isHoldingSessionForDownload ||
+            _isDownloadingChapter)) {
       _isHoldingSessionForDownload = false;
       unawaited(pause());
     }
   }
 
   void _handleBecomingNoisy() {
-    if (_isInVersePause || _isHoldingSessionForDownload) {
+    if (_isInVersePause ||
+        _isHoldingSessionForDownload ||
+        _isDownloadingChapter) {
       _isHoldingSessionForDownload = false;
       unawaited(pause());
     }
@@ -612,8 +618,8 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     final previousExpected = _expectedActiveVerse;
     final currentTiming = verse != null ? timings?.timingFor(verse) : null;
 
-    // Ignore backward position jitter (<5 s) from MP3 frame alignment or
-    // VBR TOC seek imprecision right after seeking/resuming at a verse boundary.
+    // Ignore backward position jitter (<5 s) from Opus/CAF frame alignment or
+    // seek-table imprecision right after seeking/resuming at a verse boundary.
     final isBoundaryJitter =
         previousExpected != null &&
         (currentTiming == null ||
@@ -1268,6 +1274,65 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  void _clearDownloadUiState() {
+    _activeDownloadToken?.cancel();
+    _activeDownloadToken = null;
+    _isDownloadingChapter = false;
+    _isHoldingSessionForDownload = false;
+    if (!_downloadProgressSubject.isClosed &&
+        _downloadProgressSubject.value != null) {
+      _downloadProgressSubject.add(null);
+    }
+    unawaited(_syncSilenceAudio());
+  }
+
+  Future<void> _cueDeferredPausedChapter({
+    required int entryGeneration,
+    required int bookId,
+    required int chapter,
+    required ChapterTimings timings,
+    required Duration initialPosition,
+    int? targetVerse,
+  }) async {
+    await _player.stop();
+    if (entryGeneration != _loadGeneration || _isDisposed) return;
+    _hasLoadedSource = false;
+    _pendingAutoPlay = false;
+    _currentBookId = bookId;
+    _currentChapter = chapter;
+    _currentTimings = timings;
+    _lockedVerse = null;
+    _deferredStartPosition = initialPosition;
+    final initialVerse = targetVerse ?? timings.verseAt(initialPosition);
+    _expectedActiveVerse =
+        initialVerse != null ? timings.timingFor(initialVerse) : null;
+    _currentVerseSubject.add(initialVerse);
+    if (_playContext == AudioPlayContext.verse) {
+      _lockedVerse = targetVerse ?? _resolveLoopVerse(initialPosition);
+      _notifyModeChanged();
+    }
+    final artUri = await _resolveArtworkUri();
+    if (entryGeneration != _loadGeneration || _isDisposed) return;
+    final url = _urlResolver.getChapterUrl(_voice, bookId, chapter);
+    final chapterTitle = _urlResolver.getChapterTitle(bookId, chapter);
+    mediaItem.add(
+      MediaItem(
+        id: url,
+        album: 'Berean Standard Bible',
+        title: _formatMediaTitle(chapterTitle, verse: initialVerse),
+        artist: _artistLabel,
+        artUri: artUri,
+        extras: {
+          'bookId': bookId,
+          'chapter': chapter,
+          'chapterTitle': chapterTitle,
+        },
+      ),
+    );
+    _syncVerseBoundaryTimer(playing: false);
+    _broadcastState();
+  }
+
   /// Plays the audio for the specified book and chapter.
   Future<void> playChapter(
     int bookId,
@@ -1277,6 +1342,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     bool holdSessionDuringDownload = false,
   }) async {
     final entryGeneration = ++_loadGeneration;
+    _clearDownloadUiState();
     await _cancelVersePause(resumePlayer: false);
     if (entryGeneration != _loadGeneration || _isDisposed) return;
     await _prepareChapterInPlayer(
@@ -1297,8 +1363,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     int? targetVerse,
   }) async {
     final entryGeneration = ++_loadGeneration;
-    _activeDownloadToken?.cancel();
-    _activeDownloadToken = null;
+    _clearDownloadUiState();
     final wasPlaying = _player.playing || _isInVersePause || _pendingAutoPlay;
     _pendingAutoPlay = wasPlaying;
     await _cancelVersePause(resumePlayer: false);
@@ -1311,43 +1376,14 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     if (!wasPlaying &&
         !(await _downloadService.isDownloaded(_voice, bookId, chapter))) {
       if (entryGeneration != _loadGeneration || _isDisposed) return;
-      await _player.stop();
-      if (entryGeneration != _loadGeneration || _isDisposed) return;
-      _hasLoadedSource = false;
-      _pendingAutoPlay = false;
-      _currentBookId = bookId;
-      _currentChapter = chapter;
-      _currentTimings = timings;
-      _lockedVerse = null;
-      _deferredStartPosition = initialPosition;
-      final initialVerse = targetVerse ?? timings.verseAt(initialPosition);
-      _expectedActiveVerse =
-          initialVerse != null ? timings.timingFor(initialVerse) : null;
-      _currentVerseSubject.add(initialVerse);
-      if (_playContext == AudioPlayContext.verse) {
-        _lockedVerse = targetVerse ?? _resolveLoopVerse(initialPosition);
-        _notifyModeChanged();
-      }
-      final artUri = await _resolveArtworkUri();
-      if (entryGeneration != _loadGeneration || _isDisposed) return;
-      final url = _urlResolver.getChapterUrl(_voice, bookId, chapter);
-      final chapterTitle = _urlResolver.getChapterTitle(bookId, chapter);
-      mediaItem.add(
-        MediaItem(
-          id: url,
-          album: 'Berean Standard Bible',
-          title: _formatMediaTitle(chapterTitle, verse: initialVerse),
-          artist: _artistLabel,
-          artUri: artUri,
-          extras: {
-            'bookId': bookId,
-            'chapter': chapter,
-            'chapterTitle': chapterTitle,
-          },
-        ),
+      await _cueDeferredPausedChapter(
+        entryGeneration: entryGeneration,
+        bookId: bookId,
+        chapter: chapter,
+        timings: timings,
+        initialPosition: initialPosition,
+        targetVerse: targetVerse,
       );
-      _syncVerseBoundaryTimer(playing: false);
-      _broadcastState();
       return;
     }
     await _prepareChapterInPlayer(
@@ -1372,6 +1408,8 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     if (bookId == null || chapter == null) return;
 
     final entryGeneration = ++_loadGeneration;
+    _clearDownloadUiState();
+    _pendingAutoPlay = autoPlay;
     await _cancelVersePause(resumePlayer: false);
     if (entryGeneration != _loadGeneration || _isDisposed) return;
 
@@ -1381,6 +1419,21 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     final seekPos = targetVerse != null
         ? (timings.timingFor(targetVerse)?.start ?? Duration.zero)
         : Duration.zero;
+
+    if (!autoPlay &&
+        !(await _downloadService.isDownloaded(_voice, bookId, chapter))) {
+      if (entryGeneration != _loadGeneration || _isDisposed) return;
+      await _cueDeferredPausedChapter(
+        entryGeneration: entryGeneration,
+        bookId: bookId,
+        chapter: chapter,
+        timings: timings,
+        initialPosition: seekPos,
+        targetVerse: targetVerse,
+      );
+      return;
+    }
+
     await _prepareChapterInPlayer(
       bookId,
       chapter,
@@ -1402,8 +1455,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     bool holdSessionDuringDownload = false,
   }) async {
     final generation = ++_loadGeneration;
-    _activeDownloadToken?.cancel();
-    _activeDownloadToken = null;
+    _clearDownloadUiState();
     _hasLoadedSource = false;
     _pendingAutoPlay = autoPlay;
     _deferredStartPosition = Duration.zero;
@@ -1525,13 +1577,14 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
         initialPosition: startPos,
       );
       if (generation != _loadGeneration || _isDisposed) return;
+      final shouldAutoPlay = _pendingAutoPlay;
       _hasLoadedSource = true;
       _pendingAutoPlay = false;
       if (duration != null) {
         final latest = mediaItem.value ?? item;
         mediaItem.add(latest.copyWith(duration: duration));
       }
-      if (autoPlay) {
+      if (shouldAutoPlay) {
         _playFireAndForget(_player);
         _syncVerseBoundaryTimer(playing: true);
       } else {
@@ -1594,6 +1647,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
     bool skipAnnouncement = false,
   }) async {
     final entryGeneration = ++_loadGeneration;
+    _clearDownloadUiState();
     await _cancelVersePause(resumePlayer: false);
     if (entryGeneration != _loadGeneration || _isDisposed) return;
     if (_hasLoadedSource &&
@@ -1638,7 +1692,7 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
 
   /// Returns the effective position for verse-stepping and UI boundary checks,
   /// using the active verse's start when the underlying player landed slightly
-  /// short of the seeked verse boundary due to MP3 frame or VBR TOC alignment.
+  /// short of the seeked verse boundary due to Opus/CAF frame or seek-table alignment.
   Duration _effectiveVersePosition(Duration position) {
     final expected = _expectedActiveVerse;
     if (expected != null &&
@@ -1668,28 +1722,36 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
           range.endVerse ?? (range.verse ?? timings.verses.last.verse);
 
       if (_currentBookId == range.bookId && _currentChapter != null) {
-        if (_currentChapter == endChapter &&
-            currentVerse != null &&
-            currentVerse >= endVerse) {
-          if (shouldPlay) {
-            await playPassageStart(range);
-          } else {
-            final rangeStart = _resolveRangeStartTarget();
-            if (rangeStart != null) {
-              await _jumpToTargetPaused(rangeStart);
+        try {
+          if (_currentChapter == endChapter &&
+              currentVerse != null &&
+              currentVerse >= endVerse) {
+            if (shouldPlay) {
+              await playPassageStart(range);
+            } else {
+              final rangeStart = _resolveRangeStartTarget();
+              if (rangeStart != null) {
+                await _jumpToTargetPaused(rangeStart);
+              }
             }
+            return;
           }
-          return;
-        }
-        if (_currentChapter! < endChapter &&
-            currentVerse != null &&
-            currentVerse >= timings.verses.last.verse) {
-          await _prepareChapterInPlayer(
-            range.bookId,
-            _currentChapter! + 1,
-            targetVerse: 1,
-            autoPlay: shouldPlay,
-          );
+          if (_currentChapter! < endChapter &&
+              currentVerse != null &&
+              currentVerse >= timings.verses.last.verse) {
+            await _prepareChapterInPlayer(
+              range.bookId,
+              _currentChapter! + 1,
+              targetVerse: 1,
+              autoPlay: shouldPlay,
+            );
+            return;
+          }
+        } on AudioDownloadException catch (e) {
+          if (!_isCancelledError(e)) {
+            onAutoAdvanceError?.call(e);
+            await stop();
+          }
           return;
         }
       }
@@ -1770,11 +1832,18 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
     if (!_hasLoadedSource && _currentBookId != null && _currentChapter != null) {
-      await playChapter(
-        _currentBookId!,
-        _currentChapter!,
-        initialPosition: _deferredStartPosition,
-      );
+      try {
+        await playChapter(
+          _currentBookId!,
+          _currentChapter!,
+          initialPosition: _deferredStartPosition,
+        );
+      } on AudioDownloadException catch (e) {
+        if (!_isCancelledError(e)) {
+          onAutoAdvanceError?.call(e);
+          await stop();
+        }
+      }
       return;
     }
     _playFireAndForget(_player);
@@ -1830,16 +1899,9 @@ class BsbAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     _loadGeneration++;
-    _activeDownloadToken?.cancel();
-    _activeDownloadToken = null;
-    _isDownloadingChapter = false;
-    _isHoldingSessionForDownload = false;
+    _clearDownloadUiState();
     _deferredStartPosition = Duration.zero;
-    if (!_downloadProgressSubject.isClosed) {
-      _downloadProgressSubject.add(null);
-    }
     await _cancelVersePause(resumePlayer: false);
-    await _syncSilenceAudio();
     _syncVerseBoundaryTimer(playing: false);
     onStopped?.call();
     _hasLoadedSource = false;

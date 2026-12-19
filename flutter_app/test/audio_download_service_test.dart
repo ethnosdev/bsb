@@ -5,11 +5,9 @@ import 'dart:io';
 import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
 import 'package:bsb/infrastructure/audio/audio_url_resolver.dart';
-import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -50,13 +48,11 @@ void main() {
 
   AudioDownloadService createService({
     bool isApplePlatform = false,
-    UserSettings? userSettings,
   }) {
     return AudioDownloadService(
       urlResolver: AudioUrlResolver(baseUrl: baseUrl),
       rootDirectoryProvider: () async => tempDir,
       isApplePlatform: isApplePlatform,
-      userSettings: userSettings,
     );
   }
 
@@ -143,15 +139,8 @@ void main() {
     test(
       'Android validates and stores raw .opus atomically and skips network on replay',
       () async {
-        SharedPreferences.setMockInitialValues({});
-        final userSettings = UserSettings();
-        await userSettings.init();
-
         requestHandler = (req) => respondWithOpus(req);
-        final service = createService(
-          isApplePlatform: false,
-          userSettings: userSettings,
-        );
+        final service = createService(isApplePlatform: false);
         addTearDown(service.dispose);
 
         final progressValues = <double?>[];
@@ -393,6 +382,296 @@ void main() {
         ]),
       );
       expect(await service.isDownloaded(AudioVoice.female, 1, 1), isFalse);
+    });
+
+    test('downloadBook downloads missing chapters, retries transient failure, and reports progress', () async {
+      var attempts = 0;
+      requestHandler = (req) async {
+        attempts++;
+        if (attempts == 2) {
+          req.response.statusCode = HttpStatus.internalServerError;
+          await req.response.close();
+          return;
+        }
+        await respondWithOpus(req);
+      };
+
+      final service = createService(isApplePlatform: false);
+      addTearDown(service.dispose);
+
+      // Pre-seed Obadiah? No, Jude (65) has 1 chapter; 2 John (63) has 1 chapter;
+      // Ruth (8) has 4 chapters. Pre-seed ch 1 so 3 remain.
+      final dir = Directory(p.join(tempDir.path, 'audio', 'afbella'))
+        ..createSync(recursive: true);
+      File(p.join(dir.path, '08_RUT_001.opus'))
+          .writeAsBytesSync(validOpusBytes);
+
+      final progressEvents = <BookDownloadProgress>[];
+      final result = await service.downloadBook(
+        AudioVoice.female,
+        8,
+        cancelToken: AudioCancelToken(),
+        onProgress: progressEvents.add,
+      );
+
+      expect(result.status, BookDownloadStatus.completed);
+      expect(result.completedInBatch, 3);
+      expect(result.totalInBatch, 3);
+      expect(attempts, 4); // 1 failure + 1 retry + 2 clean
+      expect(progressEvents, isNotEmpty);
+      expect(await service.isDownloaded(AudioVoice.female, 8, 4), isTrue);
+    });
+
+    test('downloadBook returns interrupted with errorKind after retry fails', () async {
+      requestHandler = (req) async {
+        req.response.statusCode = HttpStatus.internalServerError;
+        await req.response.close();
+      };
+
+      final service = createService(isApplePlatform: false);
+      addTearDown(service.dispose);
+
+      final result = await service.downloadBook(
+        AudioVoice.female,
+        65, // Jude (1 chapter)
+        cancelToken: AudioCancelToken(),
+      );
+
+      expect(result.status, BookDownloadStatus.interrupted);
+      expect(result.errorKind, AudioDownloadErrorKind.serverError);
+      expect(result.completedInBatch, 0);
+      expect(result.totalInBatch, 1);
+    });
+
+    test('downloadBook cancels cleanly mid-batch during retry backoff', () async {
+      final token = AudioCancelToken();
+      requestHandler = (req) async {
+        req.response.statusCode = HttpStatus.internalServerError;
+        await req.response.close();
+        // Cancel immediately after first failure while in 1s retry backoff
+        Timer(const Duration(milliseconds: 50), token.cancel);
+      };
+
+      final service = createService(isApplePlatform: false);
+      addTearDown(service.dispose);
+
+      final sw = Stopwatch()..start();
+      final result = await service.downloadBook(
+        AudioVoice.female,
+        65,
+        cancelToken: token,
+      );
+      sw.stop();
+
+      expect(result.status, BookDownloadStatus.cancelled);
+      expect(sw.elapsedMilliseconds, lessThan(800));
+    });
+
+    test('coalesced cancel-then-rejoin spawns fresh download and does not abort pre-download', () async {
+      var requestCount = 0;
+      final firstStarted = Completer<void>();
+      final firstRelease = Completer<void>();
+
+      requestHandler = (req) async {
+        requestCount++;
+        if (requestCount == 1) {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentType = ContentType('audio', 'ogg');
+          req.response.contentLength = validOpusBytes.length;
+          req.response.add(validOpusBytes.sublist(0, 100));
+          await req.response.flush();
+          firstStarted.complete();
+          await firstRelease.future;
+          try {
+            await req.response.close();
+          } catch (_) {}
+          return;
+        }
+        await respondWithOpus(req);
+      };
+
+      final service = createService(isApplePlatform: false);
+      addTearDown(service.dispose);
+
+      final t1 = AudioCancelToken();
+      final f1 = service.downloadChapter(
+        AudioVoice.female,
+        1,
+        1,
+        cancelToken: t1,
+      );
+      await firstStarted.future;
+
+      t1.cancel();
+      firstRelease.complete();
+
+      // Immediately start a fresh caller with t2
+      final t2 = AudioCancelToken();
+      final f2 = service.downloadChapter(
+        AudioVoice.female,
+        1,
+        1,
+        cancelToken: t2,
+      );
+
+      await expectLater(
+        f1,
+        throwsA(
+          isA<AudioDownloadException>().having(
+            (e) => e.kind,
+            'kind',
+            AudioDownloadErrorKind.cancelled,
+          ),
+        ),
+      );
+      final file = await f2;
+      expect(file.existsSync(), isTrue);
+      expect(requestCount, 2);
+
+      // Pre-cancelled token must NOT abort an unrelated background pre-download
+      final bgStarted = Completer<void>();
+      final bgFinish = Completer<void>();
+      requestHandler = (req) async {
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.contentType = ContentType('audio', 'ogg');
+        req.response.contentLength = validOpusBytes.length;
+        req.response.add(validOpusBytes.sublist(0, 100));
+        await req.response.flush();
+        bgStarted.complete();
+        await bgFinish.future;
+        req.response.add(validOpusBytes.sublist(100));
+        await req.response.close();
+      };
+
+      final bgFuture = service.preDownloadChapter(AudioVoice.male, 1, 2);
+      await bgStarted.future;
+
+      final preCancelled = AudioCancelToken()..cancel();
+      await expectLater(
+        service.downloadChapter(
+          AudioVoice.male,
+          1,
+          2,
+          cancelToken: preCancelled,
+        ),
+        throwsA(
+          isA<AudioDownloadException>().having(
+            (e) => e.kind,
+            'kind',
+            AudioDownloadErrorKind.cancelled,
+          ),
+        ),
+      );
+
+      bgFinish.complete();
+      await bgFuture;
+      expect(await service.isDownloaded(AudioVoice.male, 1, 2), isTrue);
+    });
+
+    test('aborts hung HTTP headers immediately on cancel and deleteChapter', () async {
+      final headerHangCompleter = Completer<void>();
+      requestHandler = (req) async {
+        await headerHangCompleter.future;
+      };
+      addTearDown(() {
+        if (!headerHangCompleter.isCompleted) headerHangCompleter.complete();
+      });
+
+      final service = createService(isApplePlatform: false);
+      addTearDown(service.dispose);
+
+      // Case 1: cancelToken cancels hung headers
+      final token = AudioCancelToken();
+      final sw1 = Stopwatch()..start();
+      final f1 = service.downloadChapter(
+        AudioVoice.female,
+        1,
+        1,
+        cancelToken: token,
+      );
+      Timer(const Duration(milliseconds: 50), token.cancel);
+      await expectLater(
+        f1,
+        throwsA(
+          isA<AudioDownloadException>().having(
+            (e) => e.kind,
+            'kind',
+            AudioDownloadErrorKind.cancelled,
+          ),
+        ),
+      );
+      sw1.stop();
+      expect(sw1.elapsedMilliseconds, lessThan(1000));
+
+      // Case 2: deleteChapter cancels hung headers
+      final sw2 = Stopwatch()..start();
+      final f2 = service
+          .downloadChapter(AudioVoice.female, 1, 2)
+          .catchError((Object e) => File(''));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await service.deleteChapter(AudioVoice.female, 1, 2);
+      await f2;
+      sw2.stop();
+      expect(sw2.elapsedMilliseconds, lessThan(1000));
+    });
+
+    test('rejects Content-Length truncated download and removes .part file', () async {
+      final halfBytes = validOpusBytes.sublist(0, validOpusBytes.length ~/ 2);
+      final rawServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(rawServer.close);
+      rawServer.listen((socket) async {
+        await socket.first;
+        final header =
+            'HTTP/1.1 200 OK\r\n'
+            'Content-Type: audio/ogg\r\n'
+            'Content-Length: ${validOpusBytes.length}\r\n'
+            'Connection: close\r\n'
+            '\r\n';
+        socket.add(utf8.encode(header));
+        socket.add(halfBytes);
+        await socket.flush();
+        await socket.close();
+      });
+
+      final service = AudioDownloadService(
+        urlResolver: AudioUrlResolver(
+          baseUrl: 'http://${rawServer.address.address}:${rawServer.port}/audio/',
+        ),
+        rootDirectoryProvider: () async => tempDir,
+        isApplePlatform: false,
+      );
+      addTearDown(service.dispose);
+
+      // Premature EOF before declared Content-Length fails (HttpClient raises
+      // HttpException -> serverError) and cleans up the .part file.
+      await expectLater(
+        () => service.downloadChapter(AudioVoice.female, 1, 1),
+        throwsA(isA<AudioDownloadException>()),
+      );
+      final partFile1 = File(
+        p.join(tempDir.path, 'audio', 'afbella', '01_GEN_001.opus.part'),
+      );
+      expect(partFile1.existsSync(), isFalse);
+
+      // Complete HTTP response carrying truncated Opus payload fails validation
+      // as corruptResponse and cleans up the .part file.
+      requestHandler = (req) => respondWithOpus(req, bytes: halfBytes);
+      final normalService = createService(isApplePlatform: false);
+      addTearDown(normalService.dispose);
+      await expectLater(
+        () => normalService.downloadChapter(AudioVoice.female, 1, 2),
+        throwsA(
+          isA<AudioDownloadException>().having(
+            (e) => e.kind,
+            'kind',
+            AudioDownloadErrorKind.corruptResponse,
+          ),
+        ),
+      );
+      final partFile2 = File(
+        p.join(tempDir.path, 'audio', 'afbella', '01_GEN_002.opus.part'),
+      );
+      expect(partFile2.existsSync(), isFalse);
     });
   });
 }

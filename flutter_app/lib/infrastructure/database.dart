@@ -16,12 +16,66 @@ import 'package:scripture/usfm_core.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:database_builder/database_builder.dart';
 
+typedef DatabaseAssetLoader = Future<ByteData> Function(String assetPath);
+typedef DatabaseBackupExcluder = Future<void> Function(String path);
+
 class DatabaseHelper {
   static const _databaseName = "database.db";
   static const _databaseVersion = 38;
+  static const _copyChunkSize = 256 * 1024; // 256 KiB chunks
+  static const MethodChannel _backupChannel = MethodChannel(
+    'dev.ethnos.bsb/audio_storage',
+  );
+
+  final Future<String> Function()? _databasesPathProvider;
+  final DatabaseFactory? _databaseFactoryOverride;
+  final DatabaseAssetLoader _assetLoader;
+  final DatabaseBackupExcluder? _backupExcluder;
+  final bool _isApplePlatform;
+
   late Database _database;
+  bool _isDatabaseOpen = false;
   bool _useBritishSpelling = false;
   final Map<int, Map<int, int>> _audioChapterSizesCache = {};
+
+  DatabaseHelper({
+    this._databasesPathProvider,
+    DatabaseFactory? databaseFactory,
+    DatabaseAssetLoader? assetLoader,
+    this._backupExcluder,
+    bool? isApplePlatform,
+  }) : _databaseFactoryOverride = databaseFactory,
+       _assetLoader = assetLoader ?? rootBundle.load,
+       _isApplePlatform =
+           isApplePlatform ?? (!kIsWeb && (Platform.isIOS || Platform.isMacOS));
+
+  Future<String> _resolveDatabasesPath() =>
+      _databasesPathProvider?.call() ??
+      (_databaseFactoryOverride?.getDatabasesPath() ?? getDatabasesPath());
+
+  Future<bool> _dbExists(String path) =>
+      _databaseFactoryOverride?.databaseExists(path) ?? databaseExists(path);
+
+  Future<void> _deleteDb(String path) =>
+      _databaseFactoryOverride?.deleteDatabase(path) ?? deleteDatabase(path);
+
+  Future<Database> _openDb(String path, {int? version}) {
+    final factory = _databaseFactoryOverride;
+    if (factory != null) {
+      return factory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(version: version),
+      );
+    }
+    return openDatabase(path, version: version);
+  }
+
+  Future<void> close() async {
+    if (_isDatabaseOpen) {
+      await _database.close();
+      _isDatabaseOpen = false;
+    }
+  }
 
   bool get useBritishSpelling => _useBritishSpelling;
 
@@ -34,6 +88,7 @@ class DatabaseHelper {
   @visibleForTesting
   void setDatabaseForTesting(Database db) {
     _database = db;
+    _isDatabaseOpen = true;
     _chapterWordsCache.clear();
     _audioChapterSizesCache.clear();
   }
@@ -41,46 +96,169 @@ class DatabaseHelper {
   @visibleForTesting
   int get chapterWordsCacheLength => _chapterWordsCache.length;
 
-  Future<void> init() async {
-    var databasesPath = await getDatabasesPath();
-    var path = join(databasesPath, _databaseName);
-    var exists = await databaseExists(path);
+  String _tmpPath(String path) => '$path.tmp';
 
-    if (!exists) {
-      log("Creating new copy from asset");
-      await _copyDatabaseFromAssets(path);
-    } else {
-      // Check if database needs update
-      var currentVersion = await getDatabaseVersion(path);
-      if (currentVersion != _databaseVersion) {
-        log(
-          "Updating database from version $currentVersion to $_databaseVersion",
-        );
-        await deleteDatabase(path);
-        await _copyDatabaseFromAssets(path);
-      } else {
-        log("Opening existing database");
+  Future<void> _deleteStaleTempFile(String path) async {
+    final tmp = File(_tmpPath(path));
+    try {
+      if (await tmp.exists()) {
+        await tmp.delete();
       }
+    } catch (_) {}
+  }
+
+  Future<bool> _hasCoreBibleTable(Database db) async {
+    final rows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+      [Schema.bibleTextTable],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> _excludeFromBackup(String path) async {
+    if (!_isApplePlatform) return;
+    try {
+      if (_backupExcluder != null) {
+        await _backupExcluder(path);
+        return;
+      }
+      await _backupChannel.invokeMethod<void>('excludeFromBackup', {
+        'path': path,
+      });
+    } on MissingPluginException {
+      // Expected on Android and headless unit tests.
+    } catch (e) {
+      log('Failed to exclude database from backup: $e');
     }
-    _database = await openDatabase(path, version: _databaseVersion);
+  }
+
+  Future<Database> _copyAndOpenFresh(String path) async {
+    await _deleteDb(path);
+    await _deleteStaleTempFile(path);
+    await _copyDatabaseFromAssets(path);
+    final db = await _openDb(path, version: _databaseVersion);
+    if (!await _hasCoreBibleTable(db)) {
+      await db.close();
+      throw StateError(
+        'Copied database is missing ${Schema.bibleTextTable} table',
+      );
+    }
+    return db;
+  }
+
+  Future<void> init() async {
+    final databasesPath = await _resolveDatabasesPath();
+    final path = join(databasesPath, _databaseName);
+    await _deleteStaleTempFile(path);
+
+    final exists = await _dbExists(path);
+    Database db;
+    if (!exists) {
+      log('Creating new copy from asset');
+      db = await _copyAndOpenFresh(path);
+    } else {
+      db = await _openOrRecoverExisting(path);
+    }
+
+    _database = db;
+    _isDatabaseOpen = true;
+    await _excludeFromBackup(path);
     await ensureSearchTableExists();
   }
 
-  Future<int> getDatabaseVersion(String path) async {
-    var db = await openDatabase(path);
-    var version = await db.getVersion();
-    await db.close();
-    return version;
+  Future<Database> _openOrRecoverExisting(String path) async {
+    Database? opened;
+    try {
+      // Open ONCE without version so sqflite does not prematurely overwrite user_version.
+      opened = await _openDb(path);
+      final currentVersion = await opened.getVersion();
+      final validSchema = await _hasCoreBibleTable(opened);
+      if (currentVersion == _databaseVersion && validSchema) {
+        log('Opening existing database (v$currentVersion)');
+        return opened;
+      }
+      log(
+        'Updating database from version $currentVersion to $_databaseVersion '
+        '(validSchema=$validSchema)',
+      );
+      await opened.close();
+      opened = null;
+      return await _copyAndOpenFresh(path);
+    } catch (e, st) {
+      log(
+        'Database open/validation failed ($e); attempting single clean recovery',
+        stackTrace: st,
+      );
+      if (opened != null) {
+        try {
+          await opened.close();
+        } catch (_) {}
+      }
+      // Exactly 1 clean recovery attempt; if this also fails (e.g. ENOSPC),
+      // propagate so main() displays StartupErrorApp.
+      return await _copyAndOpenFresh(path);
+    }
   }
 
   Future<void> _copyDatabaseFromAssets(String path) async {
     await Directory(dirname(path)).create(recursive: true);
-    final data = await rootBundle.load(join("assets/database", _databaseName));
-    final bytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
-    await File(path).writeAsBytes(bytes, flush: true);
+    final tmpFile = File(_tmpPath(path));
+    await _deleteStaleTempFile(path);
+
+    IOSink? sink;
+    Future<void>? sinkDone;
+    Object? sinkError;
+    try {
+      final data = await _assetLoader('assets/database/$_databaseName');
+      final totalBytes = data.lengthInBytes;
+      if (totalBytes <= 0) {
+        throw StateError('Bundled database asset is empty');
+      }
+
+      sink = tmpFile.openWrite();
+      sinkDone = sink.done.catchError((Object error) {
+        sinkError = error;
+      });
+
+      var offset = 0;
+      while (offset < totalBytes) {
+        if (sinkError != null) throw sinkError!;
+        final end = (offset + _copyChunkSize < totalBytes)
+            ? offset + _copyChunkSize
+            : totalBytes;
+        final chunk = data.buffer.asUint8List(
+          data.offsetInBytes + offset,
+          end - offset,
+        );
+        sink.add(chunk);
+        offset = end;
+        if (offset % (4 * 1024 * 1024) == 0) {
+          await sink.flush();
+          if (sinkError != null) throw sinkError!;
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+      await sinkDone;
+      sink = null;
+      if (sinkError != null) throw sinkError!;
+
+      await tmpFile.rename(path);
+    } catch (_) {
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+        if (sinkDone != null) {
+          try {
+            await sinkDone;
+          } catch (_) {}
+        }
+      }
+      await _deleteStaleTempFile(path);
+      rethrow;
+    }
   }
 
   Future<List<UsfmLine>> getChapter(int bookId, int chapter) async {
@@ -234,7 +412,7 @@ class DatabaseHelper {
       'i.${Schema.ilColBsbSort} '
       'FROM ${Schema.interlinearTable} i '
       'JOIN ${Schema.englishTable} e ON i.${Schema.ilColEnglish} = e.${Schema.engColId} '
-      'JOIN ${Schema.partOfSpeechTable} p ON i.${Schema.ilColPartOfSpeech} = p.${Schema.posColId} '
+      'LEFT JOIN ${Schema.partOfSpeechTable} p ON i.${Schema.ilColPartOfSpeech} = p.${Schema.posColId} '
       'JOIN ${Schema.originalLanguageTable} o ON i.${Schema.ilColOriginal} = o.${Schema.olColId} '
       'WHERE i.${Schema.ilColReference} = ? '
       'ORDER BY i.${Schema.ilColId}',
@@ -271,7 +449,7 @@ class DatabaseHelper {
         transliteration: transliteration,
         englishGloss: englishGloss,
         strongsNumber: row[Schema.ilColStrongsNumber] as int,
-        partOfSpeech: row[Schema.ilColPartOfSpeech] as String,
+        partOfSpeech: (row[Schema.ilColPartOfSpeech] as String?) ?? '',
         punctuation: (punctuation != null && punctuation.trim().isEmpty)
             ? null
             : punctuation,

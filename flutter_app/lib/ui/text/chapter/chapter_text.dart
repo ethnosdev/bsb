@@ -102,6 +102,22 @@ class _ChapterTextState extends State<ChapterText>
   Color? _cachedHighlightPrimaryColor;
   List<HighlightRange> _cachedHighlightRanges = const [];
 
+  RenderPassage? _cachedBoundsPassage;
+  Object? _cachedBoundsLines;
+  int? _cachedBoundsVerse;
+  Size? _cachedBoundsPassageSize;
+  double? _cachedBoundsPassageOffset;
+  (double, double)? _cachedVerseBounds;
+
+  void _invalidateVerseBoundsCache() {
+    _cachedBoundsPassage = null;
+    _cachedBoundsLines = null;
+    _cachedBoundsVerse = null;
+    _cachedBoundsPassageSize = null;
+    _cachedBoundsPassageOffset = null;
+    _cachedVerseBounds = null;
+  }
+
   AudioPlaybackManager? _audioManager;
   StreamSubscription<MediaItem?>? _audioMediaSub;
   MediaItem? _audioMediaItem;
@@ -333,6 +349,7 @@ class _ChapterTextState extends State<ChapterText>
       _updateScrubberState(canScroll: false, isVisible: false);
       _cachedRawHighlights = null;
       _cachedHighlightRanges = const [];
+      _invalidateVerseBoundsCache();
       _verseAtZoomStart = null;
       _lastRenderedTextSize = null;
       _lastRenderedAudioVerse = null;
@@ -1014,6 +1031,16 @@ class _ChapterTextState extends State<ChapterText>
 
   (double, double)? _getVerseVerticalBounds(RenderPassage passage, int verse) {
     final passageOffset = _getPassageOffsetInColumn(passage);
+    final passageSize = passage.size;
+    final currentLines = manager.contentNotifier.value.lines;
+    if (_cachedVerseBounds != null &&
+        identical(_cachedBoundsPassage, passage) &&
+        identical(_cachedBoundsLines, currentLines) &&
+        _cachedBoundsVerse == verse &&
+        _cachedBoundsPassageSize == passageSize &&
+        _cachedBoundsPassageOffset == passageOffset) {
+      return _cachedVerseBounds;
+    }
     final targetVerseStr = verse.toString();
     final expectedPackedRef =
         widget.bookId * 1000000 + widget.chapter * 1000 + verse;
@@ -1068,7 +1095,14 @@ class _ChapterTextState extends State<ChapterText>
     }
 
     if (minTop == null || maxBottom == null) return null;
-    return (minTop!, maxBottom!);
+    final result = (minTop!, maxBottom!);
+    _cachedBoundsPassage = passage;
+    _cachedBoundsLines = currentLines;
+    _cachedBoundsVerse = verse;
+    _cachedBoundsPassageSize = passageSize;
+    _cachedBoundsPassageOffset = passageOffset;
+    _cachedVerseBounds = result;
+    return result;
   }
 
   double _expandedPlayerOverlap(double viewportHeight) {
@@ -1368,6 +1402,7 @@ class _ChapterTextState extends State<ChapterText>
       builder: (context, currentTextSize, child) {
         if (_lastRenderedTextSize != null &&
             (currentTextSize - _lastRenderedTextSize!).abs() > 0.01) {
+          _invalidateVerseBoundsCache();
           final verseToRestore = _verseAtZoomStart ?? _getTopVisibleVerse();
           _verseAtZoomStart = null;
           _scheduleRestoreVerseAfterResize(verseToRestore);

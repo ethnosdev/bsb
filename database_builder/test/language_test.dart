@@ -179,9 +179,28 @@ void main() {
     test('transliterates Divine Name (YHWH) and prefixed variants', () {
       expect(transliterateHebrew('יְהוָ֥ה'), equals('Yah·weh'));
       expect(transliterateHebrew('יְהוָֽה׃'), equals('Yah·weh'));
+      expect(transliterateHebrew('בַֽיהוָ֔ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('הַֽיהוָה֙'), equals('Yah·weh'));
+      expect(transliterateHebrew('וַ֖יהוָ֣ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('כַּיהוָ֖ה'), equals('Yah·weh'));
       expect(transliterateHebrew('לַיהוָ֖ה'), equals('Yah·weh'));
       expect(transliterateHebrew('מֵיְהוָ֖ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('שֶׁיֲהוָ֥ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('וְלַֽיהוָ֖ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('וּבַֽיהוָ֣ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('וּמֵיְהוָ֗ה'), equals('Yah·weh'));
+      expect(transliterateHebrew('יְהֹוִֽה׃ס'), equals('Yah·weh'));
+      expect(transliterateHebrew('לַֽיהוָֽה׃פ'), equals('Yah·weh'));
       expect(transliterateHebrew('יְהוָֽה־'), equals('Yah·weh-'));
+    });
+
+    test('does not transliterate non-YHWH words containing יהו as Yah·weh', () {
+      expect(transliterateHebrew('בִּֽיהוּדָ֔ה'), isNot(equals('Yah·weh')));
+      expect(transliterateHebrew('וִיהוֹשֻׁ֣עַ'), isNot(equals('Yah·weh')));
+      expect(transliterateHebrew('יְהוֹנָתָן'), isNot(equals('Yah·weh')));
+      expect(transliterateHebrew('יְהוֹשָׁפָט'), isNot(equals('Yah·weh')));
+      expect(transliterateHebrew('פִּ֔יהוּ'), isNot(equals('Yah·weh')));
+      expect(transliterateHebrew('אָחִ֖יהוּ'), isNot(equals('Yah·weh')));
     });
 
     test('transliterates Holam male and Shuruq', () {

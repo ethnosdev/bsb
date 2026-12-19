@@ -75,6 +75,7 @@ class AudioDownloadDialog extends StatefulWidget {
 class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
   AudioCancelToken? _cancelToken;
   _DialogPhase _phase = _DialogPhase.downloading;
+  AudioDownloadErrorKind? _errorKind;
   bool _isCancelling = false;
   bool _hasWakeLease = false;
 
@@ -119,6 +120,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
     if (mounted) {
       setState(() {
         _phase = _DialogPhase.downloading;
+        _errorKind = null;
         _isCancelling = false;
         _singleChapterProgress = null;
         _bookProgress = null;
@@ -168,6 +170,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
           case BookDownloadStatus.interrupted:
             setState(() {
               _phase = _DialogPhase.interrupted;
+              _errorKind = result.errorKind;
               _interruptedCompleted = result.completedInBatch;
               _interruptedTotal = result.totalInBatch;
             });
@@ -181,10 +184,12 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
       } else if (e.kind == AudioDownloadErrorKind.insufficientStorage) {
         setState(() {
           _phase = _DialogPhase.insufficientStorage;
+          _errorKind = e.kind;
         });
       } else {
         setState(() {
           _phase = _DialogPhase.interrupted;
+          _errorKind = e.kind;
         });
       }
     } catch (_) {
@@ -192,6 +197,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
       if (!mounted) return;
       setState(() {
         _phase = _DialogPhase.interrupted;
+        _errorKind = AudioDownloadErrorKind.serverError;
       });
     } finally {
       _releaseWakeLock();
@@ -223,6 +229,21 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
     return bookIdToBookNameMap[widget.bookId] ?? 'Book ${widget.bookId}';
   }
 
+  String _dialogTitle(String targetName) {
+    switch (_phase) {
+      case _DialogPhase.downloading:
+        return 'Downloading $targetName';
+      case _DialogPhase.interrupted:
+        final isConnectionError =
+            _errorKind == null ||
+            _errorKind == AudioDownloadErrorKind.offline ||
+            _errorKind == AudioDownloadErrorKind.timeout;
+        return isConnectionError ? 'Download Interrupted' : 'Download Failed';
+      case _DialogPhase.insufficientStorage:
+        return 'Not Enough Storage';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final title = _titleText();
@@ -230,7 +251,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
     return PopScope(
       canPop: false,
       child: AlertDialog(
-        title: Text('Downloading $title'),
+        title: Text(_dialogTitle(title)),
         content: _buildContent(),
         actions: _buildActions(),
       ),
@@ -276,11 +297,21 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
         );
 
       case _DialogPhase.interrupted:
+        final isConnectionError =
+            _errorKind == null ||
+            _errorKind == AudioDownloadErrorKind.offline ||
+            _errorKind == AudioDownloadErrorKind.timeout;
         if (_isSingleChapter) {
-          return const Text('Download interrupted');
+          return Text(
+            isConnectionError
+                ? 'Unable to download ${_titleText()}. Check your internet connection and try again.'
+                : 'Unable to download ${_titleText()} due to a server error. Please try again.',
+          );
         }
         return Text(
-          'Downloaded $_interruptedCompleted of $_interruptedTotal chapters — connection interrupted',
+          isConnectionError
+              ? 'Downloaded $_interruptedCompleted of $_interruptedTotal chapters — connection interrupted'
+              : 'Downloaded $_interruptedCompleted of $_interruptedTotal chapters — server error',
         );
 
       case _DialogPhase.insufficientStorage:

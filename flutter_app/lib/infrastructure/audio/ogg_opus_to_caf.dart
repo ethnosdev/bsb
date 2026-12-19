@@ -188,6 +188,12 @@ _ParsedOggOpus _parseOggOpus(Uint8List bytes, {required bool collectPackets}) {
       }
       final headData = ByteData.sublistView(header);
       preSkip = headData.getUint16(10, Endian.little);
+      final outputGain = headData.getInt16(16, Endian.little);
+      if (outputGain != 0) {
+        throw OggOpusFormatException(
+          'Unsupported non-zero OpusHead output_gain: $outputGain',
+        );
+      }
       final channelMappingFamily = header[18];
       if (channelMappingFamily != 0) {
         throw OggOpusFormatException(
@@ -417,6 +423,11 @@ _ParsedOggOpus _parseOggOpus(Uint8List bytes, {required bool collectPackets}) {
   final validFrames = rawValid < 0
       ? 0
       : (rawValid > maxValid ? maxValid : rawValid);
+  if (validFrames <= 0) {
+    throw const OggOpusFormatException(
+      'Ogg Opus stream contains zero valid frames after pre_skip',
+    );
+  }
   final remainderFrames = maxValid - validFrames;
 
   return _ParsedOggOpus(

@@ -23,6 +23,7 @@ import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/text/chapter/chapter_text.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:scripture/scripture.dart';
 import 'package:scripture/usfm.dart';
@@ -67,6 +68,18 @@ class FakeBsbAudioHandler implements BsbAudioHandler {
   bool get hasLoadedSource => true;
 
   @override
+  bool get isInVersePause => false;
+
+  @override
+  bool get isDownloadingChapter => false;
+
+  @override
+  bool get pendingAutoPlay => false;
+
+  @override
+  final AudioPlayer player = _StubAudioPlayer();
+
+  @override
   final BehaviorSubject<MediaItem?> mediaItem =
       BehaviorSubject<MediaItem?>.seeded(
         const MediaItem(
@@ -81,7 +94,21 @@ class FakeBsbAudioHandler implements BsbAudioHandler {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _StubAudioPlayer extends Fake implements AudioPlayer {
+  @override
+  bool playing = false;
+}
+
 class FakeAudioPlaybackManager implements AudioPlaybackManager {
+  bool? lastAutoPlayOverride;
+
+  @override
+  final ValueNotifier<bool> hasPreviousVerseNotifier = ValueNotifier<bool>(
+    true,
+  );
+
+  @override
+  final ValueNotifier<bool> hasNextVerseNotifier = ValueNotifier<bool>(true);
   @override
   final ValueNotifier<bool> isPlayerVisible = ValueNotifier<bool>(false);
 
@@ -109,7 +136,9 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   Future<void> setVoice(
     AudioVoice voice, {
     bool reloadIfLoaded = true,
+    bool? autoPlayOverride,
   }) async {
+    lastAutoPlayOverride = autoPlayOverride;
     voiceNotifier.value = voice;
   }
 
@@ -219,7 +248,8 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   Stream<MediaItem?> get mediaItemStream => mediaItemSubject.stream;
 
   @override
-  Stream<PositionData> get positionDataStream => positionDataSubject.stream;
+  ValueStream<PositionData> get positionDataStream =>
+      positionDataSubject.stream;
 
   @override
   String formatDisplayTitle(MediaItem? item, int? verse) {
@@ -282,6 +312,7 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   @override
   Future<void> play() async {
     playCalled = true;
+    (_fakeHandler.player as _StubAudioPlayer).playing = true;
     isPlayerVisible.value = true;
     playbackStateSubject.add(
       playbackStateSubject.value.copyWith(playing: true),
@@ -291,6 +322,7 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   @override
   Future<void> pause() async {
     pauseCalled = true;
+    (_fakeHandler.player as _StubAudioPlayer).playing = false;
     playbackStateSubject.add(
       playbackStateSubject.value.copyWith(playing: false),
     );
@@ -1794,6 +1826,35 @@ void main() {
       Navigator.of(tester.element(find.byType(AudioPlayerModalSheet))).pop();
       await tester.pumpAndSettle();
       expect(audioManager.expandedPlayerHeightNotifier.value, 0.0);
+    },
+  );
+
+  testWidgets(
+    'tapping audio_voice_chip opens picker and passes autoPlayOverride to setVoice',
+    (tester) async {
+      final audioManager = FakeAudioPlaybackManager();
+      if (getIt.isRegistered<AudioPlaybackManager>()) {
+        await getIt.unregister<AudioPlaybackManager>();
+      }
+      getIt.registerSingleton<AudioPlaybackManager>(audioManager);
+      await audioManager.play();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AudioPlayerModalSheet(manager: audioManager)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('audio_voice_chip')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('voice_option_amliam')));
+      await tester.pumpAndSettle();
+
+      expect(audioManager.voiceNotifier.value, AudioVoice.male);
+      expect(audioManager.lastAutoPlayOverride, isTrue);
+      expect(tester.takeException(), isNull);
     },
   );
 }

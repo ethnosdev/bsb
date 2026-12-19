@@ -13,6 +13,7 @@ import 'package:bsb/core/theme.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
 import 'package:bsb/infrastructure/audio/audio_download_service.dart';
 import 'package:bsb/infrastructure/audio/audio_models.dart';
+import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
@@ -655,5 +656,38 @@ void main() {
         expect(find.byKey(const ValueKey('settings_audio_voice_tile')), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Audio Voice tile reactively updates when manager.voiceNotifier changes',
+      (tester) async {
+        if (!getIt.isRegistered<AudioDownloadService>()) {
+          getIt.registerSingleton<AudioDownloadService>(
+            _FakeAudioDownloadService(),
+          );
+        }
+        final fakeManager = _FakeVoiceManager();
+        getIt.registerSingleton<AudioPlaybackManager>(fakeManager);
+
+        await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('settings_audio_voice_tile')),
+          200,
+        );
+        expect(find.text('Female'), findsOneWidget);
+
+        fakeManager.voiceNotifier.value = AudioVoice.male;
+        await tester.pump();
+        expect(find.text('Male'), findsOneWidget);
+      },
+    );
   });
+}
+
+class _FakeVoiceManager extends Fake implements AudioPlaybackManager {
+  @override
+  final ValueNotifier<AudioVoice?> voiceNotifier = ValueNotifier<AudioVoice?>(
+    AudioVoice.female,
+  );
 }

@@ -29,15 +29,22 @@ Future<AudioVoice?> showFirstPlayVoiceDialog(
 }) async {
   final ownsPlayer = previewPlayer == null;
   final player = previewPlayer ?? _createPreviewPlayer(manager);
+  var ownershipTransferred = false;
   try {
     return await showDialog<AudioVoice>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _FirstPlayVoiceDialog(previewPlayer: player),
+      builder: (_) {
+        ownershipTransferred = true;
+        return _FirstPlayVoiceDialog(
+          previewPlayer: player,
+          ownsPlayer: ownsPlayer,
+        );
+      },
     );
   } finally {
     await player.stop();
-    if (ownsPlayer) {
+    if (ownsPlayer && !ownershipTransferred) {
       await player.dispose();
     }
   }
@@ -47,26 +54,39 @@ Future<AudioVoice?> showFirstPlayVoiceDialog(
 Future<void> showVoicePickerSheet(
   BuildContext context, {
   required AudioVoice? currentVoice,
-  required ValueChanged<AudioVoice> onSelected,
+  required FutureOr<void> Function(AudioVoice voice, bool shouldAutoPlay)
+  onSelected,
   AudioPlaybackManager? manager,
   AudioVoicePreviewPlayer? previewPlayer,
 }) async {
   final ownsPlayer = previewPlayer == null;
   final player = previewPlayer ?? _createPreviewPlayer(manager);
+  final wasPlayingBeforeSheet =
+      manager != null &&
+      (manager.audioHandler.player.playing ||
+          manager.audioHandler.isInVersePause ||
+          (manager.audioHandler.isDownloadingChapter &&
+              manager.audioHandler.pendingAutoPlay));
+  var ownershipTransferred = false;
   try {
     final chosen = await showModalBottomSheet<AudioVoice>(
       context: context,
-      builder: (_) => _VoicePickerSheet(
-        currentVoice: currentVoice,
-        previewPlayer: player,
-      ),
+      builder: (_) {
+        ownershipTransferred = true;
+        return _VoicePickerSheet(
+          currentVoice: currentVoice,
+          previewPlayer: player,
+          ownsPlayer: ownsPlayer,
+        );
+      },
     );
     if (chosen != null) {
-      onSelected(chosen);
+      await player.stop();
+      await onSelected(chosen, wasPlayingBeforeSheet);
     }
   } finally {
     await player.stop();
-    if (ownsPlayer) {
+    if (ownsPlayer && !ownershipTransferred) {
       await player.dispose();
     }
   }
@@ -74,8 +94,12 @@ Future<void> showVoicePickerSheet(
 
 class _FirstPlayVoiceDialog extends StatefulWidget {
   final AudioVoicePreviewPlayer previewPlayer;
+  final bool ownsPlayer;
 
-  const _FirstPlayVoiceDialog({required this.previewPlayer});
+  const _FirstPlayVoiceDialog({
+    required this.previewPlayer,
+    required this.ownsPlayer,
+  });
 
   @override
   State<_FirstPlayVoiceDialog> createState() => _FirstPlayVoiceDialogState();
@@ -83,6 +107,18 @@ class _FirstPlayVoiceDialog extends StatefulWidget {
 
 class _FirstPlayVoiceDialogState extends State<_FirstPlayVoiceDialog> {
   AudioVoice? _selectedVoice;
+
+  @override
+  void dispose() {
+    if (widget.ownsPlayer) {
+      // Defer disposal until after Flutter finishes unmounting descendant
+      // ValueListenableBuilders so their removeListener() calls succeed.
+      scheduleMicrotask(() => unawaited(widget.previewPlayer.dispose()));
+    } else {
+      unawaited(widget.previewPlayer.stop());
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -167,14 +203,33 @@ class _FirstPlayVoiceDialogState extends State<_FirstPlayVoiceDialog> {
   }
 }
 
-class _VoicePickerSheet extends StatelessWidget {
+class _VoicePickerSheet extends StatefulWidget {
   final AudioVoice? currentVoice;
   final AudioVoicePreviewPlayer previewPlayer;
+  final bool ownsPlayer;
 
   const _VoicePickerSheet({
     required this.currentVoice,
     required this.previewPlayer,
+    required this.ownsPlayer,
   });
+
+  @override
+  State<_VoicePickerSheet> createState() => _VoicePickerSheetState();
+}
+
+class _VoicePickerSheetState extends State<_VoicePickerSheet> {
+  @override
+  void dispose() {
+    if (widget.ownsPlayer) {
+      // Defer disposal until after Flutter finishes unmounting descendant
+      // ValueListenableBuilders so their removeListener() calls succeed.
+      scheduleMicrotask(() => unawaited(widget.previewPlayer.dispose()));
+    } else {
+      unawaited(widget.previewPlayer.stop());
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -196,12 +251,12 @@ class _VoicePickerSheet extends StatelessWidget {
             ),
           ),
           ValueListenableBuilder<AudioVoice?>(
-            valueListenable: previewPlayer.playingVoiceNotifier,
+            valueListenable: widget.previewPlayer.playingVoiceNotifier,
             builder: (context, playingVoice, _) {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: AudioVoice.values.map((voice) {
-                  final isSelected = currentVoice == voice;
+                  final isSelected = widget.currentVoice == voice;
                   final isPreviewing = playingVoice == voice;
                   return ListTile(
                     key: ValueKey('voice_option_${voice.id}'),
@@ -226,7 +281,7 @@ class _VoicePickerSheet extends StatelessWidget {
                           : 'Preview ${voice.label} voice',
                       color: isPreviewing ? colorScheme.primary : null,
                       onPressed: () =>
-                          unawaited(previewPlayer.togglePreview(voice)),
+                          unawaited(widget.previewPlayer.togglePreview(voice)),
                     ),
                     onTap: () => Navigator.of(context).pop(voice),
                   );

@@ -22,30 +22,43 @@ class DeepLinkHandler {
   final PlaylistShareHandler _playlistShareHandler;
   final TabManager _tabManager;
   StreamSubscription<Uri>? _sub;
+  bool _disposed = false;
 
   /// Initializes listening to incoming deep links.
-  void init(BuildContext context) async {
+  Future<void> init(BuildContext context) async {
+    if (_disposed) return;
+
     // Check initial link on app start
     try {
       final initialUri = await _appLinks.getInitialLink();
-      if (initialUri != null && context.mounted) {
-        handleIncomingUri(context, initialUri);
+      if (_disposed || !context.mounted) return;
+      if (initialUri != null) {
+        unawaited(handleIncomingUri(context, initialUri));
       }
     } catch (e) {
       debugPrint('DeepLinkHandler: Error retrieving initial link: $e');
     }
 
+    if (_disposed || !context.mounted) return;
+
     // Listen to incoming links while running
-    _sub?.cancel();
-    _sub = _appLinks.uriLinkStream.listen((uri) {
-      if (context.mounted) {
-        handleIncomingUri(context, uri);
-      }
-    });
+    await _sub?.cancel();
+    if (_disposed || !context.mounted) return;
+    _sub = _appLinks.uriLinkStream.listen(
+      (uri) {
+        if (!_disposed && context.mounted) {
+          unawaited(handleIncomingUri(context, uri));
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        debugPrint('DeepLinkHandler: Error on uriLinkStream: $error');
+      },
+    );
   }
 
   void dispose() {
-    _sub?.cancel();
+    _disposed = true;
+    unawaited(_sub?.cancel());
     _sub = null;
   }
 

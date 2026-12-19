@@ -407,5 +407,138 @@ void main() {
         expect(wakeService.isAwake, isFalse);
       },
     );
+
+    testWidgets(
+      'AudioManagerPage shows loading indicator before snapshot isInitialized',
+      (tester) async {
+        final service = _ManualInitDownloadService();
+        final dbHelper = _FakeDatabaseHelper({
+          AudioVoice.female.dbId: buildBundledSizes(500000),
+          AudioVoice.male.dbId: buildBundledSizes(400000),
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AudioManagerPage(
+              downloadService: service,
+              dbHelper: dbHelper,
+              initialVoice: AudioVoice.female,
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.text('Female: 0 B used'), findsNothing);
+
+        service.completeInit();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Genesis'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AudioDownloadDialog distinguishes offline, server error, and insufficientStorage',
+      (tester) async {
+        final service = _MockAudioDownloadService();
+        var attempt = 0;
+        service.onDownloadChapter = (voice, bookId, chapter, token, onProgress) async {
+          attempt++;
+          if (attempt == 1) {
+            throw const AudioDownloadException(
+              AudioDownloadErrorKind.offline,
+              'offline',
+            );
+          }
+          return File('/tmp/mock.opus');
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => AudioDownloadDialog.showChapter(
+                    context,
+                    downloadService: service,
+                    voice: AudioVoice.female,
+                    bookId: 1,
+                    chapter: 1,
+                    wakeService: ScreenWakeService(),
+                  ),
+                  child: const Text('Open Offline'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Offline'));
+        await tester.pumpAndSettle();
+        expect(find.text('Download Interrupted'), findsOneWidget);
+        expect(
+          find.text(
+            'Unable to download Genesis 1. Check your internet connection and try again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Close'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AudioDownloadDialog), findsNothing);
+
+        // Server error
+        service.onDownloadChapter = (_, _, _, _, _) async {
+          throw const AudioDownloadException(
+            AudioDownloadErrorKind.serverError,
+            '500',
+          );
+        };
+        await tester.tap(find.text('Open Offline'));
+        await tester.pumpAndSettle();
+        expect(find.text('Download Failed'), findsOneWidget);
+        expect(
+          find.text(
+            'Unable to download Genesis 1 due to a server error. Please try again.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+
+        // Insufficient storage
+        service.onDownloadChapter = (_, _, _, _, _) async {
+          throw const AudioDownloadException(
+            AudioDownloadErrorKind.insufficientStorage,
+            'ENOSPC',
+          );
+        };
+        await tester.tap(find.text('Open Offline'));
+        await tester.pumpAndSettle();
+        expect(find.text('Not Enough Storage'), findsOneWidget);
+        expect(find.text('Not enough storage space'), findsOneWidget);
+        expect(find.text('Close'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+      },
+    );
   });
+}
+
+class _ManualInitDownloadService extends _MockAudioDownloadService {
+  _ManualInitDownloadService()
+    : super(initialSnapshot: AudioStorageSnapshot.initial);
+
+  @override
+  Future<void> ensureIndexed() async {}
+
+  void completeInit() {
+    storageNotifier.value = const AudioStorageSnapshot(
+      isInitialized: true,
+      downloadedBytesByVoice: {},
+    );
+  }
 }

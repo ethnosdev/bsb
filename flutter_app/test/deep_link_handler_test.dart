@@ -1,8 +1,24 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:bsb/infrastructure/deep_link_handler.dart';
 import 'package:bsb/ui/playlists/playlist_share_handler.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeAppLinks extends Fake implements AppLinks {
+  final Completer<Uri?> initialLinkCompleter = Completer<Uri?>();
+  final StreamController<Uri> uriController = StreamController<Uri>.broadcast();
+
+  @override
+  Future<Uri?> getInitialLink() => initialLinkCompleter.future;
+
+  @override
+  Stream<Uri> get uriLinkStream => uriController.stream;
+
+  Future<void> close() => uriController.close();
+}
 
 class MockTabManager extends Fake implements TabManager {
   int? lastBookId;
@@ -383,6 +399,63 @@ void main() {
       await handler.handleIncomingUri(context, uri);
 
       expect(mockPlaylistShareHandler.lastFileUri, uri);
+    });
+  });
+
+  group('DeepLinkHandler - lifecycle & stream guards', () {
+    testWidgets('early dispose before getInitialLink completes ignores links', (
+      tester,
+    ) async {
+      final fakeAppLinks = _FakeAppLinks();
+      addTearDown(fakeAppLinks.close);
+      final lifecycleHandler = DeepLinkHandler(
+        appLinks: fakeAppLinks,
+        playlistShareHandler: mockPlaylistShareHandler,
+        tabManager: mockTabManager,
+      );
+
+      await tester.pumpWidget(buildTestApp());
+      final context = tester.element(find.text('Open SubPage'));
+
+      final initFuture = lifecycleHandler.init(context);
+      lifecycleHandler.dispose();
+
+      fakeAppLinks.initialLinkCompleter.complete(
+        Uri.parse('bsb://bible/43/3/16'),
+      );
+      await initFuture;
+      fakeAppLinks.uriController.add(Uri.parse('bsb://bible/1/1'));
+      await tester.pump();
+
+      expect(mockTabManager.openTabCallCount, 0);
+      expect(fakeAppLinks.uriController.hasListener, isFalse);
+    });
+
+    testWidgets('uriLinkStream errors are caught and subsequent links still work', (
+      tester,
+    ) async {
+      final fakeAppLinks = _FakeAppLinks();
+      addTearDown(fakeAppLinks.close);
+      final lifecycleHandler = DeepLinkHandler(
+        appLinks: fakeAppLinks,
+        playlistShareHandler: mockPlaylistShareHandler,
+        tabManager: mockTabManager,
+      );
+      addTearDown(lifecycleHandler.dispose);
+
+      await tester.pumpWidget(buildTestApp());
+      final context = tester.element(find.text('Open SubPage'));
+
+      fakeAppLinks.initialLinkCompleter.complete(null);
+      await lifecycleHandler.init(context);
+
+      fakeAppLinks.uriController.addError(StateError('stream hiccup'));
+      fakeAppLinks.uriController.add(Uri.parse('bsb://bible/19/23'));
+      await tester.pump();
+
+      expect(mockTabManager.openTabCallCount, 1);
+      expect(mockTabManager.lastBookId, 19);
+      expect(mockTabManager.lastChapter, 23);
     });
   });
 }

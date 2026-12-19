@@ -15,8 +15,13 @@ class ReadingPlanService {
     : _dbHelper = dbHelper ?? getIt<AnnotationDatabaseHelper>();
 
   Future<void> init() async {
-    final active = await _dbHelper.getActivePlanProgress();
-    activeProgressNotifier.value = active;
+    try {
+      final active = await _dbHelper.getActivePlanProgress();
+      activeProgressNotifier.value = active;
+    } catch (e, stack) {
+      debugPrint('ReadingPlanService.init failed: $e\n$stack');
+      activeProgressNotifier.value = null;
+    }
   }
 
   ReadingPlan getPlan(PlanTrack track, PlanPace pace) {

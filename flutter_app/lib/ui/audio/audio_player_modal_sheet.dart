@@ -614,178 +614,171 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                     const SizedBox(height: 8),
 
                     // Primary Control Cluster: Speed, Prev Verse, Play/Pause, Next Verse, Pause
-                    StreamBuilder<PositionData>(
-                      stream: manager.positionDataStream,
-                      builder: (context, posSnapshot) {
-                        final pos =
-                            posSnapshot.data?.position ?? Duration.zero;
-                        final hasPrevVerse = manager.hasPreviousVerse(pos);
-                        final hasNextVerse = manager.hasNextVerse(pos);
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        // Playback Speed
+                        ValueListenableBuilder<double>(
+                          valueListenable: manager.speedNotifier,
+                          builder: (context, speed, _) {
+                            return TextButton(
+                              key: const ValueKey('audio_speed_button'),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
+                                ),
+                                minimumSize: const Size(44, 40),
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor: colorScheme.onSurfaceVariant,
+                              ),
+                              onPressed: () => _showSpeedPicker(context),
+                              child: Text('${speed}x'),
+                            );
+                          },
+                        ),
 
-                        return Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            // Playback Speed
-                            ValueListenableBuilder<double>(
-                              valueListenable: manager.speedNotifier,
-                              builder: (context, speed, _) {
-                                return TextButton(
-                                  key: const ValueKey('audio_speed_button'),
-                                  style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
-                                    ),
-                                    minimumSize: const Size(44, 40),
-                                    visualDensity: VisualDensity.compact,
-                                    foregroundColor:
-                                        colorScheme.onSurfaceVariant,
-                                  ),
-                                  onPressed: () => _showSpeedPicker(context),
-                                  child: Text('${speed}x'),
-                                );
-                              },
-                            ),
-
-                            // Previous Verse
-                            IconButton(
+                        // Previous Verse
+                        ValueListenableBuilder<bool>(
+                          valueListenable: manager.hasPreviousVerseNotifier,
+                          builder: (context, hasPrevVerse, _) {
+                            return IconButton(
                               icon: const Icon(Icons.fast_rewind),
                               tooltip: 'Previous Verse',
                               iconSize: 32,
                               onPressed: hasPrevVerse
                                   ? manager.skipToPreviousVerse
                                   : null,
-                            ),
+                            );
+                          },
+                        ),
 
-                            // Large Circular Play / Pause
-                            ValueListenableBuilder<ChapterDownloadProgress?>(
-                              valueListenable: manager.downloadProgressNotifier,
-                              builder: (context, downloadProgress, _) {
-                                final isDownloading = downloadProgress != null;
-                                return StreamBuilder<PlaybackState>(
-                                  stream: manager.playbackStateStream,
-                                  builder: (context, stateSnapshot) {
-                                    final state = stateSnapshot.data;
-                                    final playing = state?.playing ?? false;
-                                    final processingState =
-                                        state?.processingState ??
-                                        AudioProcessingState.idle;
+                        // Large Circular Play / Pause
+                        ValueListenableBuilder<ChapterDownloadProgress?>(
+                          valueListenable: manager.downloadProgressNotifier,
+                          builder: (context, downloadProgress, _) {
+                            final isDownloading = downloadProgress != null;
+                            return StreamBuilder<PlaybackState>(
+                              stream: manager.playbackStateStream,
+                              builder: (context, stateSnapshot) {
+                                final state = stateSnapshot.data;
+                                final playing = state?.playing ?? false;
+                                final processingState =
+                                    state?.processingState ??
+                                    AudioProcessingState.idle;
 
-                                    final isLoading =
-                                        processingState ==
-                                            AudioProcessingState.loading ||
-                                        processingState ==
-                                            AudioProcessingState.buffering;
+                                final isLoading =
+                                    processingState ==
+                                        AudioProcessingState.loading ||
+                                    processingState ==
+                                        AudioProcessingState.buffering;
 
-                                    return Material(
-                                      elevation: 4,
-                                      shape: const CircleBorder(),
-                                      color: colorScheme.primary,
-                                      child: InkWell(
-                                        customBorder: const CircleBorder(),
-                                        onTap: (isLoading || isDownloading)
-                                            ? null
-                                            : (playing
-                                                  ? manager.pause
-                                                  : manager.play),
-                                        child: Container(
-                                          width: 64,
-                                          height: 64,
-                                          alignment: Alignment.center,
-                                          child: isDownloading
-                                              ? AudioDownloadProgressIndicator(
-                                                  progress:
-                                                      downloadProgress.progress,
-                                                  indicatorSize: 44,
-                                                  strokeWidth: 3,
-                                                  fontSize: 12,
-                                                  color: colorScheme.onPrimary,
-                                                )
-                                              : isLoading
-                                              ? SizedBox(
-                                                  width: 28,
-                                                  height: 28,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 3,
-                                                        color: colorScheme
-                                                            .onPrimary,
-                                                      ),
-                                                )
-                                              : Icon(
-                                                  playing
-                                                      ? Icons.pause
-                                                      : Icons.play_arrow,
-                                                  size: 38,
-                                                  color: colorScheme.onPrimary,
-                                                ),
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                return Material(
+                                  elevation: 4,
+                                  shape: const CircleBorder(),
+                                  color: colorScheme.primary,
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: (isLoading || isDownloading)
+                                        ? null
+                                        : (playing
+                                              ? manager.pause
+                                              : manager.play),
+                                    child: Container(
+                                      width: 64,
+                                      height: 64,
+                                      alignment: Alignment.center,
+                                      child: isDownloading
+                                          ? AudioDownloadProgressIndicator(
+                                              progress:
+                                                  downloadProgress.progress,
+                                              indicatorSize: 44,
+                                              strokeWidth: 3,
+                                              fontSize: 12,
+                                              color: colorScheme.onPrimary,
+                                            )
+                                          : isLoading
+                                          ? SizedBox(
+                                              width: 28,
+                                              height: 28,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 3,
+                                                color: colorScheme.onPrimary,
+                                              ),
+                                            )
+                                          : Icon(
+                                              playing
+                                                  ? Icons.pause
+                                                  : Icons.play_arrow,
+                                              size: 38,
+                                              color: colorScheme.onPrimary,
+                                            ),
+                                    ),
+                                  ),
                                 );
                               },
-                            ),
+                            );
+                          },
+                        ),
 
-                            // Next Verse
-                            IconButton(
+                        // Next Verse
+                        ValueListenableBuilder<bool>(
+                          valueListenable: manager.hasNextVerseNotifier,
+                          builder: (context, hasNextVerse, _) {
+                            return IconButton(
                               icon: const Icon(Icons.fast_forward),
                               tooltip: 'Next Verse',
                               iconSize: 32,
                               onPressed: hasNextVerse
                                   ? manager.skipToNextVerse
                                   : null,
-                            ),
+                            );
+                          },
+                        ),
 
-                            // Pause After Verse
-                            ValueListenableBuilder<bool>(
+                        // Pause After Verse
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              manager.pauseBetweenVersesEnabledNotifier,
+                          builder: (context, pauseEnabled, _) {
+                            return ValueListenableBuilder<int>(
                               valueListenable:
-                                  manager.pauseBetweenVersesEnabledNotifier,
-                              builder: (context, pauseEnabled, _) {
-                                return ValueListenableBuilder<int>(
+                                  manager.pauseBetweenVersesSecondsNotifier,
+                              builder: (context, pauseSeconds, _) {
+                                return ValueListenableBuilder<VersePauseState>(
                                   valueListenable:
-                                      manager.pauseBetweenVersesSecondsNotifier,
-                                  builder: (context, pauseSeconds, _) {
-                                    return ValueListenableBuilder<
-                                      VersePauseState
-                                    >(
-                                      valueListenable:
-                                          manager.versePauseStateNotifier,
-                                      builder: (context, pauseState, _) {
-                                        final displaySeconds =
-                                            pauseState.isPaused
-                                            ? '${pauseState.remainingSeconds}s'
-                                            : (pauseEnabled
-                                                  ? '${pauseSeconds}s'
-                                                  : '0s');
-                                        return TextButton(
-                                          key: const ValueKey(
-                                            'audio_verse_pause_button',
-                                          ),
-                                          style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 6,
-                                            ),
-                                            minimumSize: const Size(44, 40),
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            foregroundColor:
-                                                colorScheme.onSurfaceVariant,
-                                          ),
-                                          onPressed: () =>
-                                              _showVersePausePicker(context),
-                                          child: Text(displaySeconds),
-                                        );
-                                      },
+                                      manager.versePauseStateNotifier,
+                                  builder: (context, pauseState, _) {
+                                    final displaySeconds = pauseState.isPaused
+                                        ? '${pauseState.remainingSeconds}s'
+                                        : (pauseEnabled
+                                              ? '${pauseSeconds}s'
+                                              : '0s');
+                                    return TextButton(
+                                      key: const ValueKey(
+                                        'audio_verse_pause_button',
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        minimumSize: const Size(44, 40),
+                                        visualDensity: VisualDensity.compact,
+                                        foregroundColor:
+                                            colorScheme.onSurfaceVariant,
+                                      ),
+                                      onPressed: () =>
+                                          _showVersePausePicker(context),
+                                      child: Text(displaySeconds),
                                     );
                                   },
                                 );
                               },
-                            ),
-                          ],
-                        );
-                      },
+                            );
+                          },
+                        ),
+                      ],
                     ),
 
                     const SizedBox(height: 16),
@@ -814,8 +807,11 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                 context,
                                 currentVoice: voice,
                                 manager: manager,
-                                onSelected: (selected) =>
-                                    manager.setVoice(selected),
+                                onSelected: (selected, shouldAutoPlay) =>
+                                    manager.setVoice(
+                                      selected,
+                                      autoPlayOverride: shouldAutoPlay,
+                                    ),
                               ),
                               child: Text(activeVoice.label),
                             );

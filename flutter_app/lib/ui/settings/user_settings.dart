@@ -324,9 +324,10 @@ class UserSettings {
   static const _lastAudioBookIdKey = 'lastAudioBookId';
   static const _lastAudioChapterKey = 'lastAudioChapter';
   static const _lastAudioPositionMsKey = 'lastAudioPositionMs';
+  static const _lastAudioVoiceKey = 'lastAudioVoice';
+  static const _lastAudioVerseKey = 'lastAudioVerse';
   static const _audioVoiceKey = 'audioVoice';
   static const _audioNarratorVersionKey = 'audioNarratorVersion';
-  static const _hasSeenAudioDownloadNoticeKey = 'hasSeenAudioDownloadNotice';
 
   AudioVoice? get audioVoice =>
       AudioVoice.tryFromId(_prefs.getString(_audioVoiceKey));
@@ -362,17 +363,10 @@ class UserSettings {
   int? get lastAudioBookId => _prefs.getInt(_lastAudioBookIdKey);
   int? get lastAudioChapter => _prefs.getInt(_lastAudioChapterKey);
   int? get lastAudioPositionMs => _prefs.getInt(_lastAudioPositionMsKey);
+  AudioVoice? get lastAudioVoice =>
+      AudioVoice.tryFromId(_prefs.getString(_lastAudioVoiceKey));
+  int? get lastAudioVerse => _prefs.getInt(_lastAudioVerseKey);
   String? get audioNarratorVersion => _prefs.getString(_audioNarratorVersionKey);
-  bool get hasSeenAudioDownloadNotice =>
-      _prefs.getBool(_hasSeenAudioDownloadNoticeKey) ?? false;
-
-  Future<void> setHasSeenAudioDownloadNotice(bool value) async {
-    if (!value) {
-      await _prefs.remove(_hasSeenAudioDownloadNoticeKey);
-    } else {
-      await _prefs.setBool(_hasSeenAudioDownloadNoticeKey, true);
-    }
-  }
 
   /// Clears saved Bob Souer playback resume coordinates once when upgrading to
   /// Kokoro narration.
@@ -381,17 +375,29 @@ class UserSettings {
     await _prefs.remove(_lastAudioBookIdKey);
     await _prefs.remove(_lastAudioChapterKey);
     await _prefs.remove(_lastAudioPositionMsKey);
+    await _prefs.remove(_lastAudioVoiceKey);
+    await _prefs.remove(_lastAudioVerseKey);
     await _prefs.setString(_audioNarratorVersionKey, 'kokoro');
   }
 
   Future<void> saveLastAudioState(
     int bookId,
     int chapter,
-    int positionMs,
-  ) async {
+    int positionMs, {
+    AudioVoice? voice,
+    int? verse,
+  }) async {
     await _prefs.setInt(_lastAudioBookIdKey, bookId);
     await _prefs.setInt(_lastAudioChapterKey, chapter);
     await _prefs.setInt(_lastAudioPositionMsKey, positionMs);
+    if (voice != null) {
+      await _prefs.setString(_lastAudioVoiceKey, voice.id);
+    }
+    if (verse != null) {
+      await _prefs.setInt(_lastAudioVerseKey, verse);
+    } else {
+      await _prefs.remove(_lastAudioVerseKey);
+    }
   }
 }
 

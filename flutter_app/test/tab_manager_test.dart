@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
+import 'package:bsb/ui/tabs/bible_tab.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -140,6 +143,7 @@ void main() {
       // Simulate swiping ROM 8 to GEN 1 so temporary duplicate exists in session
       tabManager.updateActiveChapter(1, 1);
       expect(tabManager.tabs.length, 2);
+      await tabManager.flushPendingSaves();
 
       // Now create a new TabManager instance loading from the same userSettings
       final newManager = TabManager();
@@ -247,6 +251,106 @@ void main() {
       expect(newManager.tabs[1].isPlaylist, isTrue);
       expect(newManager.tabs[1].label, 'Faith');
       expect(newManager.activeTab?.playlistId, 'p10');
+    });
+
+    test('BibleTab.isValid validates chapters and playlists accurately', () {
+      expect(BibleTab(bookId: 1, chapter: 1).isValid, isTrue);
+      expect(BibleTab(bookId: 65, chapter: 1).isValid, isTrue);
+      expect(BibleTab(bookId: 19, chapter: 150).isValid, isTrue);
+      expect(BibleTab(playlistId: 'p1', playlistTitle: 'Study').isValid, isTrue);
+
+      expect(BibleTab(bookId: null, chapter: 1).isValid, isFalse);
+      expect(BibleTab(bookId: 1, chapter: null).isValid, isFalse);
+      expect(BibleTab(bookId: 0, chapter: 1).isValid, isFalse);
+      expect(BibleTab(bookId: 67, chapter: 1).isValid, isFalse);
+      expect(BibleTab(bookId: 1, chapter: 0).isValid, isFalse);
+      expect(BibleTab(bookId: 65, chapter: 2).isValid, isFalse);
+      expect(BibleTab(playlistId: '').isValid, isFalse);
+      expect(BibleTab(playlistId: '   ').isValid, isFalse);
+    });
+
+    test('init drops malformed, non-object, and invalid saved tabs', () async {
+      await userSettings.setSavedTabsJson([
+        'not valid json',
+        '["not", "an", "object"]',
+        jsonEncode({'id': 'bad-book', 'bookId': 99, 'chapter': 1}),
+        jsonEncode({'id': 'bad-chapter', 'bookId': 65, 'chapter': 2}),
+        jsonEncode({'id': 'bad-playlist', 'playlistId': '   '}),
+        jsonEncode({'id': 'valid-gen', 'bookId': 1, 'chapter': 1}),
+        jsonEncode({'id': 'valid-pl', 'playlistId': 'p42', 'playlistTitle': 'Grace'}),
+      ]);
+      await userSettings.setSavedActiveTabId('bad-book');
+
+      await tabManager.init();
+      expect(tabManager.tabs.map((t) => t.id).toList(), [
+        'valid-gen',
+        'valid-pl',
+      ]);
+      expect(tabManager.activeTabId, 'valid-gen');
+      expect(userSettings.savedTabsJson, hasLength(2));
+      expect(userSettings.savedActiveTabId, 'valid-gen');
+    });
+
+    test('openTabOrReuse clears isAddingTab across all paths', () async {
+      await tabManager.init();
+      tabManager.openTab(1, 1);
+
+      // Path (a): exact chapter already open
+      tabManager.startAddingTab();
+      tabManager.openTabOrReuse(1, 1);
+      expect(tabManager.isAddingTab, isFalse);
+
+      // Path (b): reusing a tab from previousChapters
+      tabManager.startAddingTab();
+      tabManager.openTabOrReuse(1, 2, previousChapters: [(bookId: 1, chapter: 1)]);
+      expect(tabManager.isAddingTab, isFalse);
+      expect(tabManager.tabs, hasLength(1));
+      expect(tabManager.activeTab?.chapter, 2);
+
+      // Path (c): fallthrough to openTab
+      tabManager.startAddingTab();
+      tabManager.openTabOrReuse(43, 3);
+      expect(tabManager.isAddingTab, isFalse);
+      expect(tabManager.tabs, hasLength(2));
+      expect(tabManager.activeTab?.bookId, 43);
+    });
+
+    test('saveToPrefs deduplication preserves activeTabId and target metadata', () async {
+      await tabManager.init();
+      tabManager.openTab(1, 1); // GEN 1 (inactive duplicate)
+      tabManager.openTab(45, 8); // ROM 8
+      final secondTabId = tabManager.activeTabId!;
+
+      // Swipe second tab to GEN 1 with targetVerse
+      tabManager.updateActiveChapter(1, 1, 'Creation', 5);
+      await tabManager.flushPendingSaves();
+
+      expect(userSettings.savedTabsJson, hasLength(1));
+      expect(userSettings.savedActiveTabId, secondTabId);
+
+      final savedTab = BibleTab.fromJson(
+        jsonDecode(userSettings.savedTabsJson!.single) as Map<String, dynamic>,
+      );
+      expect(savedTab.id, secondTabId);
+      expect(savedTab.targetVerse, 5);
+      expect(savedTab.sectionHeading, 'Creation');
+    });
+
+    test('rapid mutations serialize deterministically via flushPendingSaves', () async {
+      await tabManager.init();
+      tabManager.openTab(1, 1);
+      final genId = tabManager.activeTabId!;
+      tabManager.openTab(19, 23);
+      tabManager.closeTab(genId);
+      tabManager.openTab(43, 3);
+      final jhnId = tabManager.activeTabId!;
+
+      await tabManager.flushPendingSaves();
+
+      final newManager = TabManager();
+      await newManager.init();
+      expect(newManager.tabs.map((t) => t.label).toList(), ['PSA 23', 'JHN 3']);
+      expect(newManager.activeTabId, jhnId);
     });
   });
 }

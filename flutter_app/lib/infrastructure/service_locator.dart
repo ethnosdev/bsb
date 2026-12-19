@@ -46,7 +46,7 @@ void setupServiceLocator() {
   getIt.registerLazySingleton<AppState>(() => AppState());
   getIt.registerLazySingleton<ScreenWakeService>(() => ScreenWakeService());
   getIt.registerLazySingleton<AudioDownloadService>(
-    () => AudioDownloadService(userSettings: getIt<UserSettings>()),
+    () => AudioDownloadService(),
   );
 }
 
@@ -61,7 +61,7 @@ Future<void> initAudioService() async {
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.ethnos.bsb.audio',
         androidNotificationChannelName: 'BSB Audio Playback',
-        androidNotificationIcon: 'mipmap/ic_launcher',
+        androidNotificationIcon: 'drawable/ic_stat_audio',
         androidStopForegroundOnPause: false,
       ),
     );

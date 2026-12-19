@@ -150,6 +150,13 @@ class _AudioManagerPageState extends State<AudioManagerPage> {
         child: ValueListenableBuilder<AudioStorageSnapshot>(
           valueListenable: _downloadService.storageNotifier,
           builder: (context, snapshot, _) {
+            if (!snapshot.isInitialized) {
+              return const Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Loading audio downloads',
+                ),
+              );
+            }
             final voiceBytes = snapshot.voiceDownloadedBytes(selectedVoice);
             final combinedBytes = snapshot.totalDownloadedBytes;
             final otherVoiceHasDownloads = AudioVoice.values.any(
