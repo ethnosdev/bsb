@@ -12,6 +12,7 @@
 - Updated the audio player progress bar.
 - Smoother, faster swiping between chapters.
 - Fix text auto-scrolling during audio playback. 
+- Lots of bug fixes based on an app audit.
 
 # 2.9.0 - 2026.11.19
 
