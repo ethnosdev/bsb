@@ -154,26 +154,6 @@ void main() {
       expect(newManager.tabs.first.label, 'GEN 1');
     });
 
-    test('reorderTabs moves tab properly', () async {
-      await tabManager.init();
-      tabManager.openTab(1, 1); // GEN 1
-      tabManager.openTab(2, 1); // EXO 1
-      tabManager.openTab(3, 1); // LEV 1
-
-      expect(tabManager.tabs.map((t) => t.label).toList(), [
-        'GEN 1',
-        'EXO 1',
-        'LEV 1',
-      ]);
-
-      tabManager.reorderTabs(0, 3);
-      expect(tabManager.tabs.map((t) => t.label).toList(), [
-        'EXO 1',
-        'LEV 1',
-        'GEN 1',
-      ]);
-    });
-
     test('reorderItem moves tab properly', () async {
       await tabManager.init();
       tabManager.openTab(1, 1); // GEN 1

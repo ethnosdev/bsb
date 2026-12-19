@@ -121,11 +121,15 @@ class PlanDayTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(
                 children: [
-                  Checkbox(
-                    value: isReadingDone,
-                    onChanged: (_) =>
-                        service.toggleReadingComplete(day.dayNumber, reading),
-                    visualDensity: VisualDensity.compact,
+                  Semantics(
+                    label:
+                        'Mark ${reading.referenceDisplay} ${isReadingDone ? 'incomplete' : 'complete'}',
+                    child: Checkbox(
+                      value: isReadingDone,
+                      onChanged: (_) =>
+                          service.toggleReadingComplete(day.dayNumber, reading),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ),
                   Expanded(
                     child: Text(
@@ -145,14 +149,19 @@ class PlanDayTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                  Semantics(
+                    button: true,
+                    label: 'Read ${reading.referenceDisplay}',
+                    excludeSemantics: true,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.auto_stories_outlined, size: 16),
+                      label: const Text('Read'),
+                      onPressed: () => _onReadTapped(context, reading),
                     ),
-                    icon: const Icon(Icons.auto_stories_outlined, size: 16),
-                    label: const Text('Read'),
-                    onPressed: () => _onReadTapped(context, reading),
                   ),
                 ],
               ),

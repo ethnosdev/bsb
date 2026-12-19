@@ -118,7 +118,6 @@ class _TextScreenState extends State<TextScreen>
       chapter: widget.chapter,
     );
     _activePageIndexNotifier = ValueNotifier<int>(_pageIndex);
-    _screenManager.updateTitle(index: _pageIndex);
     _pageController = PageController(
       initialPage: _initialPageOffset + _pageIndex,
       // trick to keep adjacent page scroll position in memory
@@ -130,7 +129,6 @@ class _TextScreenState extends State<TextScreen>
       if (currentIndex != _pageIndex) {
         _pageIndex = currentIndex;
         _activePageIndexNotifier.value = currentIndex;
-        _screenManager.updateTitle(index: _pageIndex);
         if (_pendingSectionHeading != null || _pendingTargetVerse != null) {
           _pendingSectionHeading = null;
           _targetSectionBookId = null;
@@ -263,9 +261,6 @@ class _TextScreenState extends State<TextScreen>
       );
     }
     _updateWakelock(false);
-    if (widget.chapterChooserNotifier != null) {
-      widget.chapterChooserNotifier!.value = null;
-    }
     _pageController.dispose();
     _showBottomBarNotifier.dispose();
     _isWordSelectionModeNotifier.dispose();
@@ -273,7 +268,6 @@ class _TextScreenState extends State<TextScreen>
     _showScrubberNotifier.dispose();
     _zoomStartNotifier.dispose();
     _internalChapterNotifier.dispose();
-    _screenManager.dispose();
     super.dispose();
   }
 
@@ -540,7 +534,6 @@ class _TextScreenState extends State<TextScreen>
       _pendingTargetVerse = targetVerse;
       _pageIndex = pageIndex;
       _activePageIndexNotifier.value = pageIndex;
-      _screenManager.updateTitle(index: pageIndex);
       if (targetChanged) {
         _cachedPageView = null;
       }
@@ -579,52 +572,58 @@ class _TextScreenState extends State<TextScreen>
             offset: showBar ? Offset.zero : const Offset(0, 1),
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeInOut,
-            child: Material(
-              color: navBarBgColor,
-              elevation: 8,
-              child: SafeArea(
-                top: false,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _isWordSelectionModeNotifier,
-                  builder: (context, isWordMode, _) {
-                    return BottomNavigationBar(
-                      elevation: 0,
-                      backgroundColor: Colors.transparent,
-                      type: BottomNavigationBarType.fixed,
-                      selectedItemColor: theme.colorScheme.onSurface,
-                      unselectedItemColor: theme.colorScheme.onSurface,
-                      selectedFontSize: 12.0,
-                      unselectedFontSize: 12.0,
-                      items: [
-                        const BottomNavigationBarItem(
-                          icon: Icon(Icons.border_color),
-                          label: 'Highlight',
-                        ),
-                        const BottomNavigationBarItem(
-                          icon: Icon(Icons.edit_note),
-                          label: 'Note',
-                        ),
-                        const BottomNavigationBarItem(
-                          icon: Icon(Icons.content_copy),
-                          label: 'Copy',
-                        ),
-                        BottomNavigationBarItem(
-                          icon: _getLanguageIcon(language),
-                          label: _getLanguageLabel(language),
-                        ),
-                        isWordMode
-                            ? const BottomNavigationBarItem(
-                                icon: Icon(Icons.search),
-                                label: 'Search',
-                              )
-                            : BottomNavigationBarItem(
-                                icon: Icon(Icons.more_horiz, key: _moreKey),
-                                label: 'More',
-                              ),
-                      ],
-                      onTap: (index) => _handleBottomBarTap(index, language),
-                    );
-                  },
+            child: IgnorePointer(
+              ignoring: !showBar,
+              child: ExcludeSemantics(
+                excluding: !showBar,
+                child: Material(
+                  color: navBarBgColor,
+                  elevation: 8,
+                  child: SafeArea(
+                    top: false,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _isWordSelectionModeNotifier,
+                      builder: (context, isWordMode, _) {
+                        return BottomNavigationBar(
+                          elevation: 0,
+                          backgroundColor: Colors.transparent,
+                          type: BottomNavigationBarType.fixed,
+                          selectedItemColor: theme.colorScheme.onSurface,
+                          unselectedItemColor: theme.colorScheme.onSurface,
+                          selectedFontSize: 12.0,
+                          unselectedFontSize: 12.0,
+                          items: [
+                            const BottomNavigationBarItem(
+                              icon: Icon(Icons.border_color),
+                              label: 'Highlight',
+                            ),
+                            const BottomNavigationBarItem(
+                              icon: Icon(Icons.edit_note),
+                              label: 'Note',
+                            ),
+                            const BottomNavigationBarItem(
+                              icon: Icon(Icons.content_copy),
+                              label: 'Copy',
+                            ),
+                            BottomNavigationBarItem(
+                              icon: _getLanguageIcon(language),
+                              label: _getLanguageLabel(language),
+                            ),
+                            isWordMode
+                                ? const BottomNavigationBarItem(
+                                    icon: Icon(Icons.search),
+                                    label: 'Search',
+                                  )
+                                : BottomNavigationBarItem(
+                                    icon: Icon(Icons.more_horiz, key: _moreKey),
+                                    label: 'More',
+                                  ),
+                          ],
+                          onTap: (index) => _handleBottomBarTap(index, language),
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -903,6 +902,8 @@ class _TextScreenState extends State<TextScreen>
         PopupMenuItem<String>(value: 'play', child: Text('Play Audio')),
       ],
     );
+
+    if (!mounted) return false;
 
     if (selected == 'play') {
       if (getIt.isRegistered<AudioPlaybackManager>()) {

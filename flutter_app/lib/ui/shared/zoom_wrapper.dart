@@ -98,6 +98,9 @@ class _ZoomWrapperState extends State<ZoomWrapper> {
   }
 
   Alignment _calculateAlignment(Size widgetSize, Offset focalPoint) {
+    if (widgetSize.width <= 0 || widgetSize.height <= 0) {
+      return Alignment.center;
+    }
     final dx = focalPoint.dx.clamp(0.0, widgetSize.width);
     final dy = focalPoint.dy.clamp(0.0, widgetSize.height);
     return Alignment(

@@ -613,12 +613,15 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Color swatch bar
-                  Container(
-                    width: 6,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: highlight.color.previewColor,
-                      borderRadius: BorderRadius.circular(3),
+                  Semantics(
+                    label: '${highlight.color.name} highlight',
+                    child: Container(
+                      width: 6,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: highlight.color.previewColor,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -643,9 +646,6 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
                             IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20),
                               tooltip: 'Delete highlight',
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
                               onPressed: () =>
                                   _confirmDeleteHighlight(highlight),
                             ),
@@ -774,18 +774,11 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
                           IconButton(
                             icon: const Icon(Icons.edit_outlined, size: 20),
                             tooltip: 'Edit note',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
                             onPressed: () => _editNote(note),
                           ),
-                          const SizedBox(width: 12),
                           IconButton(
                             icon: const Icon(Icons.delete_outline, size: 20),
                             tooltip: 'Delete note',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
                             onPressed: () => _confirmDeleteNote(note),
                           ),
                         ],

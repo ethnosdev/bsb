@@ -46,20 +46,26 @@ class AudioPlayerBottomBar extends StatelessWidget {
                       Duration.zero,
                     );
 
-                return SizedBox(
-                  height: 3,
-                  child: ProgressBar(
-                    progress: data.position,
-                    buffered: data.bufferedPosition,
-                    total: data.duration,
-                    onSeek: (position) => manager.seek(position),
-                    timeLabelLocation: TimeLabelLocation.none,
-                    barHeight: 3.0,
-                    thumbRadius: 0.0,
-                    progressBarColor: colorScheme.primary,
-                    baseBarColor: colorScheme.onSurface.withValues(alpha: 0.1),
-                    bufferedBarColor: colorScheme.onSurface.withValues(
-                      alpha: 0.2,
+                return ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: SizedBox(
+                      height: 3,
+                      child: ProgressBar(
+                        progress: data.position,
+                        buffered: data.bufferedPosition,
+                        total: data.duration,
+                        onSeek: null,
+                        timeLabelLocation: TimeLabelLocation.none,
+                        barHeight: 3.0,
+                        thumbRadius: 0.0,
+                        progressBarColor: colorScheme.primary,
+                        baseBarColor: colorScheme.onSurface.withValues(
+                          alpha: 0.1,
+                        ),
+                        bufferedBarColor: colorScheme.onSurface.withValues(
+                          alpha: 0.2,
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -83,57 +89,61 @@ class AudioPlayerBottomBar extends StatelessWidget {
                     children: [
                       // Tappable title and subtitle that opens the expanded sheet
                       Expanded(
-                        child: InkWell(
-                          onTap: onOpenExpandedSheet,
-                          borderRadius: BorderRadius.circular(8),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 6.0,
-                              horizontal: 2.0,
-                            ),
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: ValueListenableBuilder<int?>(
-                                    valueListenable:
-                                        manager.currentVerseNotifier,
-                                    builder: (context, verse, _) {
-                                      return ValueListenableBuilder<
-                                        VersePauseState
-                                      >(
-                                        valueListenable:
-                                            manager.versePauseStateNotifier,
-                                        builder: (context, pauseState, _) {
-                                          final title = manager
-                                              .formatDisplayTitle(
-                                                mediaItem,
-                                                verse,
-                                              );
-                                          final displayTitle =
-                                              pauseState.isPaused
-                                              ? '$title (${pauseState.remainingSeconds}s)'
-                                              : title;
-                                          return Text(
-                                            displayTitle,
-                                            style: theme.textTheme.titleSmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          );
-                                        },
-                                      );
-                                    },
+                        child: Semantics(
+                          button: true,
+                          hint: 'Expand audio player',
+                          child: InkWell(
+                            onTap: onOpenExpandedSheet,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 6.0,
+                                horizontal: 2.0,
+                              ),
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: ValueListenableBuilder<int?>(
+                                      valueListenable:
+                                          manager.currentVerseNotifier,
+                                      builder: (context, verse, _) {
+                                        return ValueListenableBuilder<
+                                          VersePauseState
+                                        >(
+                                          valueListenable:
+                                              manager.versePauseStateNotifier,
+                                          builder: (context, pauseState, _) {
+                                            final title = manager
+                                                .formatDisplayTitle(
+                                                  mediaItem,
+                                                  verse,
+                                                );
+                                            final displayTitle =
+                                                pauseState.isPaused
+                                                ? '$title (${pauseState.remainingSeconds}s)'
+                                                : title;
+                                            return Text(
+                                              displayTitle,
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 4),
-                                Icon(
-                                  Icons.keyboard_arrow_up,
-                                  size: 16,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              ],
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.keyboard_arrow_up,
+                                    size: 16,
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),

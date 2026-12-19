@@ -10,7 +10,6 @@ class BibleTab {
     this.targetVerse,
     this.playlistId,
     this.playlistTitle,
-    this.scrollOffset = 0.0,
   }) : id = id ?? const Uuid().v4();
 
   final String id;
@@ -20,7 +19,6 @@ class BibleTab {
   int? targetVerse;
   String? playlistId;
   String? playlistTitle;
-  double scrollOffset;
 
   bool get isPlaylist => playlistId != null;
   bool get isChapter => !isPlaylist;
@@ -63,7 +61,6 @@ class BibleTab {
     int? targetVerse,
     String? playlistId,
     String? playlistTitle,
-    double? scrollOffset,
   }) {
     return BibleTab(
       id: id ?? this.id,
@@ -73,7 +70,6 @@ class BibleTab {
       targetVerse: targetVerse ?? this.targetVerse,
       playlistId: playlistId ?? this.playlistId,
       playlistTitle: playlistTitle ?? this.playlistTitle,
-      scrollOffset: scrollOffset ?? this.scrollOffset,
     );
   }
 
@@ -86,7 +82,6 @@ class BibleTab {
       if (targetVerse != null) 'targetVerse': targetVerse,
       if (playlistId != null) 'playlistId': playlistId,
       if (playlistTitle != null) 'playlistTitle': playlistTitle,
-      'scrollOffset': scrollOffset,
     };
   }
 
@@ -100,7 +95,6 @@ class BibleTab {
       targetVerse: json['targetVerse'] as int?,
       playlistId: json['playlistId'] as String?,
       playlistTitle: json['playlistTitle'] as String?,
-      scrollOffset: (json['scrollOffset'] as num?)?.toDouble() ?? 0.0,
     );
   }
 

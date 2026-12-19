@@ -95,6 +95,13 @@ class _ChapterTextState extends State<ChapterText>
   Timer? _verseScrubberTimer;
   Timer? _sectionScrollTimer;
   Timer? _verseScrollTimer;
+  Timer? _resizeRestoreTimer;
+
+  List<UsfmLine>? _cachedVerseLines;
+  List<int> _cachedSortedVerses = const [];
+  List<UsfmLine>? _lastOverflowCheckLines;
+  double? _lastOverflowCheckTextSize;
+  double? _lastOverflowCheckScreenHeight;
 
   List<Highlight>? _cachedRawHighlights;
   Brightness? _cachedHighlightBrightness;
@@ -301,7 +308,9 @@ class _ChapterTextState extends State<ChapterText>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final topInset = MediaQuery.paddingOf(context).top;
-    if (topInset > _maxTopInset) {
+    if (!widget.isDistractionFree) {
+      _maxTopInset = topInset;
+    } else if (topInset > _maxTopInset) {
       _maxTopInset = topInset;
     }
   }
@@ -349,6 +358,9 @@ class _ChapterTextState extends State<ChapterText>
       _updateScrubberState(canScroll: false, isVisible: false);
       _cachedRawHighlights = null;
       _cachedHighlightRanges = const [];
+      _cachedVerseLines = null;
+      _cachedSortedVerses = const [];
+      _lastOverflowCheckLines = null;
       _invalidateVerseBoundsCache();
       _verseAtZoomStart = null;
       _lastRenderedTextSize = null;
@@ -365,6 +377,9 @@ class _ChapterTextState extends State<ChapterText>
       _pointerDownPosition = null;
       _pointerMovedBeyondSlop = false;
       manager.requestText(bookId: widget.bookId, chapter: widget.chapter);
+    }
+    if (oldWidget.isDistractionFree && !widget.isDistractionFree) {
+      _maxTopInset = MediaQuery.paddingOf(context).top;
     }
     if (oldWidget.isDistractionFree &&
         !widget.isDistractionFree &&
@@ -404,6 +419,7 @@ class _ChapterTextState extends State<ChapterText>
     _verseScrubberTimer?.cancel();
     _sectionScrollTimer?.cancel();
     _verseScrollTimer?.cancel();
+    _resizeRestoreTimer?.cancel();
     _detachAudioListeners();
     _scrollController.removeListener(_onScrollPositionChanged);
     widget.showScrubberNotifier?.removeListener(_handleShowScrubberRequest);
@@ -1179,11 +1195,13 @@ class _ChapterTextState extends State<ChapterText>
 
   void _scheduleRestoreVerseAfterResize(int? verse, [int attempt = 0]) {
     if (verse == null || !_isActive) return;
+    _resizeRestoreTimer?.cancel();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_isActive) return;
       final success = _performScrollToVerse(verse, animate: false);
       if (!success && attempt < 5) {
-        Timer(const Duration(milliseconds: 30), () {
+        _resizeRestoreTimer?.cancel();
+        _resizeRestoreTimer = Timer(const Duration(milliseconds: 30), () {
           if (mounted && _isActive) {
             _scheduleRestoreVerseAfterResize(verse, attempt + 1);
           }
@@ -1449,15 +1467,25 @@ class _ChapterTextState extends State<ChapterText>
                     _lastScrolledVerse != widget.targetVerse) {
                   _scrollToTargetVerse(widget.targetVerse);
                 }
-                final verses = <int>{};
-                for (final line in verseLines) {
-                  if (line.verse > 0) {
-                    verses.add(line.verse);
+                if (!identical(verseLines, _cachedVerseLines)) {
+                  _cachedVerseLines = verseLines;
+                  final verses = <int>{};
+                  for (final line in verseLines) {
+                    if (line.verse > 0) {
+                      verses.add(line.verse);
+                    }
                   }
+                  _cachedSortedVerses = verses.toList()..sort();
                 }
-                final sortedVerses = verses.toList()..sort();
+                final sortedVerses = _cachedSortedVerses;
 
-                if (sortedVerses.isNotEmpty) {
+                if (sortedVerses.isNotEmpty &&
+                    (!identical(verseLines, _lastOverflowCheckLines) ||
+                        _lastOverflowCheckTextSize != currentTextSize ||
+                        _lastOverflowCheckScreenHeight != screenHeight)) {
+                  _lastOverflowCheckLines = verseLines;
+                  _lastOverflowCheckTextSize = currentTextSize;
+                  _lastOverflowCheckScreenHeight = screenHeight;
                   _scheduleOverflowCheck(sortedVerses);
                 }
 
@@ -1780,78 +1808,120 @@ class _ChapterTextState extends State<ChapterText>
   }
 
   Future<void> _showDetailsDialog(String title, List<UsfmLine> passage) async {
+    if (!mounted) return;
     final fontSize = manager.textSize;
     final reference = Reference.tryParse(title);
     await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return Dialog(
-          child: Container(
-            padding: const EdgeInsets.all(16.0),
-            constraints: const BoxConstraints(maxHeight: 400),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+        return _FootnoteDetailsDialog(
+          title: title,
+          passage: passage,
+          fontSize: fontSize,
+          reference: reference,
+          onFootnoteTapped: _onFootnoteTapped,
+        );
+      },
+    );
+  }
+}
+
+class _FootnoteDetailsDialog extends StatefulWidget {
+  const _FootnoteDetailsDialog({
+    required this.title,
+    required this.passage,
+    required this.fontSize,
+    required this.reference,
+    required this.onFootnoteTapped,
+  });
+
+  final String title;
+  final List<UsfmLine> passage;
+  final double fontSize;
+  final Reference? reference;
+  final ValueChanged<String> onFootnoteTapped;
+
+  @override
+  State<_FootnoteDetailsDialog> createState() => _FootnoteDetailsDialogState();
+}
+
+class _FootnoteDetailsDialogState extends State<_FootnoteDetailsDialog> {
+  final _selectionController = ScriptureSelectionController();
+
+  @override
+  void dispose() {
+    _selectionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reference = widget.reference;
+    return Dialog(
+      child: Container(
+        padding: const EdgeInsets.all(16.0),
+        constraints: const BoxConstraints(maxHeight: 400),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    if (reference != null) const SizedBox(width: 48),
-                    Expanded(
-                      child: Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: fontSize,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    if (reference != null)
-                      IconButton(
-                        icon: const Icon(Icons.open_in_new),
-                        tooltip: 'Open in new tab',
-                        onPressed: () {
-                          Navigator.of(context)
-                              .popUntil((route) => route is! PopupRoute);
-                          if (getIt.isRegistered<TabManager>()) {
-                            getIt<TabManager>().openTab(
-                              reference.bookId,
-                              reference.chapter,
-                              null,
-                              reference.verse,
-                            );
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: UsfmWidget(
-                      verseLines: passage,
-                      selectionController: ScriptureSelectionController(),
-                      selectionColor: Theme.of(context).colorScheme.primary
-                          .withValues(alpha: 0.3),
-                      onFootnoteTapped: _onFootnoteTapped,
-                      styleBuilder: (format) => buildScriptureParagraphStyle(
-                        context,
-                        format: format,
-                        baseStyle: Theme.of(context).textTheme.bodyMedium!
-                            .copyWith(fontSize: manager.textSize),
-                        wordsOfJesusInRed: getIt.isRegistered<AppState>()
-                            ? getIt<AppState>().wordsOfJesusInRedNotifier.value
-                            : false,
-                      ),
-                      showHeadings: false,
-                      showVerseNumbers: false,
+                if (reference != null) const SizedBox(width: 48),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: widget.fontSize,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
+                if (reference != null)
+                  IconButton(
+                    icon: const Icon(Icons.open_in_new),
+                    tooltip: 'Open in new tab',
+                    onPressed: () {
+                      Navigator.of(context)
+                          .popUntil((route) => route is! PopupRoute);
+                      if (getIt.isRegistered<TabManager>()) {
+                        getIt<TabManager>().openTab(
+                          reference.bookId,
+                          reference.chapter,
+                          null,
+                          reference.verse,
+                        );
+                      }
+                    },
+                  ),
               ],
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 16),
+            Flexible(
+              child: SingleChildScrollView(
+                child: UsfmWidget(
+                  verseLines: widget.passage,
+                  selectionController: _selectionController,
+                  selectionColor: Theme.of(context).colorScheme.primary
+                      .withValues(alpha: 0.3),
+                  onFootnoteTapped: widget.onFootnoteTapped,
+                  styleBuilder: (format) => buildScriptureParagraphStyle(
+                    context,
+                    format: format,
+                    baseStyle: Theme.of(context).textTheme.bodyMedium!
+                        .copyWith(fontSize: widget.fontSize),
+                    wordsOfJesusInRed: getIt.isRegistered<AppState>()
+                        ? getIt<AppState>().wordsOfJesusInRedNotifier.value
+                        : false,
+                  ),
+                  showHeadings: false,
+                  showVerseNumbers: false,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1889,7 +1959,7 @@ class _FootnoteDialogState extends State<_FootnoteDialog> {
           Navigator.of(context).pop();
         }
         final text = await widget.manager.lookupFootnoteDetails(keyword);
-        if (text == null) return;
+        if (!mounted || text == null) return;
         widget.onShowDetails(keyword, text);
       },
     );

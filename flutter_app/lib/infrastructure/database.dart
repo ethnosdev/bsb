@@ -291,12 +291,14 @@ class DatabaseHelper {
     }).toList();
   }
 
+  static const int _maxChapterWordsCacheEntries = 20;
   final Map<int, Map<int, String>> _chapterWordsCache = {};
 
   Future<Map<int, String>> getChapterWords(int bookId, int chapter) async {
     final key = bookId * 1000 + chapter;
-    final cached = _chapterWordsCache[key];
+    final cached = _chapterWordsCache.remove(key);
     if (cached != null) {
+      _chapterWordsCache[key] = cached; // Promote to most-recently used
       return cached;
     }
     final lines = await getChapter(bookId, chapter);
@@ -309,6 +311,9 @@ class DatabaseHelper {
           map[el.id] = el.text;
         }
       }
+    }
+    if (_chapterWordsCache.length >= _maxChapterWordsCacheEntries) {
+      _chapterWordsCache.remove(_chapterWordsCache.keys.first);
     }
     _chapterWordsCache[key] = map;
     return map;

@@ -139,37 +139,43 @@ class _FirstPlayVoiceDialogState extends State<_FirstPlayVoiceDialog> {
                 children: AudioVoice.values.map((voice) {
                   final isSelected = _selectedVoice == voice;
                   final isPreviewing = playingVoice == voice;
-                  return ListTile(
-                    key: ValueKey('voice_option_${voice.id}'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isSelected
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      color: isSelected
-                          ? colorScheme.primary
-                          : colorScheme.onSurfaceVariant,
-                    ),
-                    title: Text(voice.label),
-                    trailing: IconButton(
-                      key: ValueKey('voice_preview_${voice.id}'),
-                      icon: Icon(
-                        isPreviewing
-                            ? Icons.stop_circle_outlined
-                            : Icons.volume_up_outlined,
+                  return Semantics(
+                    inMutuallyExclusiveGroup: true,
+                    selected: isSelected,
+                    child: ListTile(
+                      key: ValueKey('voice_option_${voice.id}'),
+                      selected: isSelected,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        isSelected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: isSelected
+                            ? colorScheme.primary
+                            : colorScheme.onSurfaceVariant,
                       ),
-                      tooltip: isPreviewing
-                          ? 'Stop ${voice.label} preview'
-                          : 'Preview ${voice.label} voice',
-                      color: isPreviewing ? colorScheme.primary : null,
-                      onPressed: () =>
-                          unawaited(widget.previewPlayer.togglePreview(voice)),
+                      title: Text(voice.label),
+                      trailing: IconButton(
+                        key: ValueKey('voice_preview_${voice.id}'),
+                        icon: Icon(
+                          isPreviewing
+                              ? Icons.stop_circle_outlined
+                              : Icons.volume_up_outlined,
+                        ),
+                        tooltip: isPreviewing
+                            ? 'Stop ${voice.label} preview'
+                            : 'Preview ${voice.label} voice',
+                        color: isPreviewing ? colorScheme.primary : null,
+                        onPressed: () => unawaited(
+                          widget.previewPlayer.togglePreview(voice),
+                        ),
+                      ),
+                      onTap: () {
+                        setState(() {
+                          _selectedVoice = voice;
+                        });
+                      },
                     ),
-                    onTap: () {
-                      setState(() {
-                        _selectedVoice = voice;
-                      });
-                    },
                   );
                 }).toList(),
               );
@@ -258,32 +264,38 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                 children: AudioVoice.values.map((voice) {
                   final isSelected = widget.currentVoice == voice;
                   final isPreviewing = playingVoice == voice;
-                  return ListTile(
-                    key: ValueKey('voice_option_${voice.id}'),
-                    leading: Icon(
-                      isSelected
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      color: isSelected
-                          ? colorScheme.primary
-                          : colorScheme.onSurfaceVariant,
-                    ),
-                    title: Text(voice.label),
-                    trailing: IconButton(
-                      key: ValueKey('voice_preview_${voice.id}'),
-                      icon: Icon(
-                        isPreviewing
-                            ? Icons.stop_circle_outlined
-                            : Icons.volume_up_outlined,
+                  return Semantics(
+                    inMutuallyExclusiveGroup: true,
+                    selected: isSelected,
+                    child: ListTile(
+                      key: ValueKey('voice_option_${voice.id}'),
+                      selected: isSelected,
+                      leading: Icon(
+                        isSelected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: isSelected
+                            ? colorScheme.primary
+                            : colorScheme.onSurfaceVariant,
                       ),
-                      tooltip: isPreviewing
-                          ? 'Stop ${voice.label} preview'
-                          : 'Preview ${voice.label} voice',
-                      color: isPreviewing ? colorScheme.primary : null,
-                      onPressed: () =>
-                          unawaited(widget.previewPlayer.togglePreview(voice)),
+                      title: Text(voice.label),
+                      trailing: IconButton(
+                        key: ValueKey('voice_preview_${voice.id}'),
+                        icon: Icon(
+                          isPreviewing
+                              ? Icons.stop_circle_outlined
+                              : Icons.volume_up_outlined,
+                        ),
+                        tooltip: isPreviewing
+                            ? 'Stop ${voice.label} preview'
+                            : 'Preview ${voice.label} voice',
+                        color: isPreviewing ? colorScheme.primary : null,
+                        onPressed: () => unawaited(
+                          widget.previewPlayer.togglePreview(voice),
+                        ),
+                      ),
+                      onTap: () => Navigator.of(context).pop(voice),
                     ),
-                    onTap: () => Navigator.of(context).pop(voice),
                   );
                 }).toList(),
               );

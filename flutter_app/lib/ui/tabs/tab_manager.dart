@@ -180,7 +180,6 @@ class TabManager extends ChangeNotifier {
         tab.chapter = chapter;
         tab.sectionHeading = sectionHeading;
         tab.targetVerse = targetVerse;
-        tab.scrollOffset = 0.0;
         _activeTabId = tab.id;
         _recordHistory(tab.id);
         _saveToPrefs();
@@ -400,19 +399,6 @@ class TabManager extends ChangeNotifier {
     tab.sectionHeading = sectionHeading;
     tab.targetVerse = targetVerse;
 
-    _saveToPrefs();
-    notifyListeners();
-  }
-
-  void reorderTabs(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= _tabs.length) return;
-    if (newIndex < 0 || newIndex > _tabs.length) return;
-
-    if (newIndex > oldIndex) {
-      newIndex -= 1;
-    }
-    final item = _tabs.removeAt(oldIndex);
-    _tabs.insert(newIndex, item);
     _saveToPrefs();
     notifyListeners();
   }

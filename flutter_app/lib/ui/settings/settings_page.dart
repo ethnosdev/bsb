@@ -202,17 +202,20 @@ class _SettingsPageState extends State<SettingsPage> {
                     showDialog(
                       context: context,
                       builder: (context) => AlertDialog(
-                        content: SizedBox(
-                          height: 150,
+                        content: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 150),
                           child: StatefulBuilder(
                             builder: (context, setState) => Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                const Spacer(),
+                                const SizedBox(height: 12),
                                 Text(
                                   'Text Size',
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(fontSize: appState.textSize),
                                 ),
-                                const Spacer(),
+                                const SizedBox(height: 20),
                                 Slider(
                                   value: appState.textSize,
                                   min: FontScale.minBaseSize,

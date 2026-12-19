@@ -310,7 +310,9 @@ class _HomePageState extends State<HomePage> {
                             duration: const Duration(milliseconds: 250),
                             child: IgnorePointer(
                               ignoring: _isDistractionFree,
-                              child: AppBar(
+                              child: ExcludeSemantics(
+                                excluding: _isDistractionFree,
+                                child: AppBar(
                                 titleSpacing: 0,
                                 title: SizedBox(
                                   height: kToolbarHeight,
@@ -480,6 +482,7 @@ class _HomePageState extends State<HomePage> {
                                           ],
                                   ),
                                 ],
+                              ),
                               ),
                             ),
                           ),

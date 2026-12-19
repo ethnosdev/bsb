@@ -52,9 +52,11 @@ class _ChapterChipState extends State<ChapterChip>
   }
 
   void _handleFlingClose() {
-    if (widget.onClose == null) return;
+    if (widget.onClose == null || _slideController.isAnimating) return;
     _slideController.forward().then((_) {
-      widget.onClose?.call();
+      if (mounted) {
+        widget.onClose?.call();
+      }
     });
   }
 
@@ -81,8 +83,8 @@ class _ChapterChipState extends State<ChapterChip>
       },
       child: SlideTransition(
         position: _slideAnimation,
-        child: SizedBox(
-          height: 36.0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36.0),
           child: Material(
             color: backgroundColor,
             shape: RoundedRectangleBorder(
@@ -106,35 +108,51 @@ class _ChapterChipState extends State<ChapterChip>
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Flexible(
-                      child: Text(
-                        widget.tab.label,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: foregroundColor,
-                          fontWeight: widget.isActive
-                              ? FontWeight.bold
-                              : FontWeight.normal,
-                          letterSpacing: 0.5,
+                      child: Semantics(
+                        button: true,
+                        selected: widget.isActive,
+                        label: widget.tab.fullTitle,
+                        child: Text(
+                          widget.tab.label,
+                          semanticsLabel: widget.tab.fullTitle,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: foregroundColor,
+                            fontWeight: widget.isActive
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                            letterSpacing: 0.5,
+                          ),
                         ),
                       ),
                     ),
                     if (widget.isActive && widget.onClose != null) ...[
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.onClose,
-                        child: SizedBox(
-                          height: 36.0,
-                          child: Padding(
-                            padding: const EdgeInsets.only(
-                              left: 6.0,
-                              right: 8.0,
-                            ),
-                            child: Center(
-                              child: Icon(
-                                Icons.close,
-                                size: 16,
-                                color: foregroundColor,
+                      Semantics(
+                        button: true,
+                        label: 'Close ${widget.tab.fullTitle}',
+                        excludeSemantics: true,
+                        child: Tooltip(
+                          message: 'Close tab',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onClose,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minHeight: 36.0,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 6.0,
+                                  right: 8.0,
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.close,
+                                    size: 16,
+                                    color: foregroundColor,
+                                  ),
+                                ),
                               ),
                             ),
                           ),

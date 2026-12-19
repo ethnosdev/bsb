@@ -610,6 +610,9 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
             _buildBtn(
               key: const ValueKey('passage_book_button'),
               label: bookLabel,
+              semanticLabel: _bookId == null
+                  ? 'Select book'
+                  : 'Book: $bookLabel',
               onPressed: _openBookPicker,
               isWide: true,
             ),
@@ -620,6 +623,9 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
             _buildBtn(
               key: const ValueKey('passage_start_chapter_button'),
               label: startChLabel,
+              semanticLabel: _startChapter == null
+                  ? 'Start chapter'
+                  : 'Start chapter $_startChapter',
               onPressed: _bookId == null
                   ? null
                   : () => _openChapterPicker(isStart: true),
@@ -631,6 +637,9 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
             _buildBtn(
               key: const ValueKey('passage_start_verse_button'),
               label: startVsLabel,
+              semanticLabel: _startVerse == null
+                  ? 'Start verse'
+                  : 'Start verse $_startVerse',
               onPressed: (_bookId == null || _startChapter == null)
                   ? null
                   : () => _openVersePicker(isStart: true),
@@ -643,6 +652,9 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
             _buildBtn(
               key: const ValueKey('passage_end_chapter_button'),
               label: endChLabel,
+              semanticLabel: _endChapter == null
+                  ? 'End chapter'
+                  : 'End chapter $_endChapter',
               onPressed:
                   (_bookId == null ||
                       _startChapter == null ||
@@ -657,6 +669,9 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
             _buildBtn(
               key: const ValueKey('passage_end_verse_button'),
               label: endVsLabel,
+              semanticLabel: _endVerse == null
+                  ? 'End verse'
+                  : 'End verse $_endVerse',
               onPressed:
                   (_bookId == null ||
                       _startChapter == null ||
@@ -673,10 +688,11 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
   Widget _buildBtn({
     required Key key,
     required String label,
+    String? semanticLabel,
     required VoidCallback? onPressed,
     bool isWide = false,
   }) {
-    return OutlinedButton(
+    final button = OutlinedButton(
       key: key,
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
@@ -693,6 +709,13 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
+    );
+    if (semanticLabel == null) return button;
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: button,
     );
   }
 

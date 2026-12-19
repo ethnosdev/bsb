@@ -14,6 +14,26 @@ class AppColorPicker extends StatefulWidget {
   final List<Color> recentColors;
   final VoidCallback? onClearRecentColors;
 
+  /// Friendly names for starter swatches, used in tooltips & semantics.
+  static const Map<int, String> _starterColorNames = {
+    0xFFFFFFFF: 'Clean White',
+    0xFFF7F1E5: 'Sepia Parchment',
+    0xFFFAF0E6: 'Soft Linen',
+    0xFFEDF2EC: 'Quiet Sage',
+    0xFFE8EEF2: 'Cool Paper',
+    0xFF1E1E22: 'Night Charcoal',
+    0xFF1E1813: 'Dark Sepia',
+    0xFF000000: 'Pure Black',
+    0xFF1B1B1F: 'Ink Black',
+    0xFFE8E8EC: 'Soft White',
+    0xFFB71C1C: 'Crimson',
+    0xFFFF8A80: 'Soft Coral',
+    0xFF1A5A96: 'Deep Navy',
+    0xFF386646: 'Forest Green',
+    0xFF6B5778: 'Royal Plum',
+    0xFF865328: 'Warm Terracotta',
+  };
+
   /// Predefined swatches suited for Bible backgrounds, text, and accents.
   static const List<Color> starterColors = [
     Color(0xFFFFFFFF), // Clean White
@@ -137,6 +157,7 @@ class AppColorPicker extends StatefulWidget {
                                 await getIt<UserSettings>()
                                     .clearCustomColorHistory();
                               }
+                              if (!sheetContext.mounted) return;
                               setSheetState(() {
                                 currentRecentColors.clear();
                               });
@@ -245,42 +266,56 @@ class _AppColorPickerState extends State<AppColorPicker> {
     }
   }
 
+  String _colorLabel(Color color) {
+    return AppColorPicker._starterColorNames[color.toARGB32()] ??
+        _formatHex(color);
+  }
+
   Widget _buildSwatch(Color color) {
     final isSelected = color.toARGB32() == _currentColor.toARGB32();
-    return GestureDetector(
-      key: ValueKey(color.toARGB32()),
-      onTap: () => _selectColorPreservingHue(color),
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: isSelected
-                ? Theme.of(context).colorScheme.primary
-                : Colors.grey.shade400,
-            width: isSelected ? 3.0 : 1.0,
-          ),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black12,
-              blurRadius: 2,
-              offset: Offset(0, 1),
+    final label = _colorLabel(color);
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: GestureDetector(
+          key: ValueKey(color.toARGB32()),
+          onTap: () => _selectColorPreservingHue(color),
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isSelected
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.grey.shade400,
+                width: isSelected ? 3.0 : 1.0,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black12,
+                  blurRadius: 2,
+                  offset: Offset(0, 1),
+                ),
+              ],
             ),
-          ],
+            child: isSelected
+                ? Icon(
+                    Icons.check,
+                    size: 18,
+                    color:
+                        ThemeData.estimateBrightnessForColor(color) ==
+                            Brightness.light
+                        ? Colors.black
+                        : Colors.white,
+                  )
+                : null,
+          ),
         ),
-        child: isSelected
-            ? Icon(
-                Icons.check,
-                size: 18,
-                color:
-                    ThemeData.estimateBrightnessForColor(color) ==
-                        Brightness.light
-                    ? Colors.black
-                    : Colors.white,
-              )
-            : null,
       ),
     );
   }
@@ -466,37 +501,43 @@ class _SaturationValueSquare extends StatelessWidget {
         return SizedBox(
           width: width,
           height: height,
-          child: RawGestureDetector(
-            gestures: {
-              _EagerPanGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<
-                    _EagerPanGestureRecognizer
-                  >(() => _EagerPanGestureRecognizer(), (
-                    _EagerPanGestureRecognizer instance,
-                  ) {
-                    instance
-                      ..onStart = (details) {
-                        _handleLocalOffset(details.localPosition, size);
-                      }
-                      ..onUpdate = (details) {
-                        _handleLocalOffset(details.localPosition, size);
-                      };
-                  }),
-              TapGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                    () => TapGestureRecognizer(),
-                    (TapGestureRecognizer instance) {
-                      instance.onTapDown = (details) {
-                        _handleLocalOffset(details.localPosition, size);
-                      };
-                    },
-                  ),
-            },
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: CustomPaint(
-                size: size,
-                painter: _SaturationValuePainter(hsvColor: hsvColor),
+          child: Semantics(
+            label: 'Color saturation and brightness',
+            value:
+                'Saturation ${(hsvColor.saturation * 100).round()}%, brightness ${(hsvColor.value * 100).round()}%',
+            hint: 'Drag to adjust shade, or use the Hex Color field above',
+            child: RawGestureDetector(
+              gestures: {
+                _EagerPanGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      _EagerPanGestureRecognizer
+                    >(() => _EagerPanGestureRecognizer(), (
+                      _EagerPanGestureRecognizer instance,
+                    ) {
+                      instance
+                        ..onStart = (details) {
+                          _handleLocalOffset(details.localPosition, size);
+                        }
+                        ..onUpdate = (details) {
+                          _handleLocalOffset(details.localPosition, size);
+                        };
+                    }),
+                TapGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                      () => TapGestureRecognizer(),
+                      (TapGestureRecognizer instance) {
+                        instance.onTapDown = (details) {
+                          _handleLocalOffset(details.localPosition, size);
+                        };
+                      },
+                    ),
+              },
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: CustomPaint(
+                  size: size,
+                  painter: _SaturationValuePainter(hsvColor: hsvColor),
+                ),
               ),
             ),
           ),

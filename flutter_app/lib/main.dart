@@ -166,11 +166,22 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   final manager = getIt<AppState>();
+  late final Listenable _themeListenable;
+
+  @override
+  void initState() {
+    super.initState();
+    _themeListenable = Listenable.merge([
+      manager.themeNotifier,
+      manager.appThemeIdNotifier,
+      manager.customThemeNotifier,
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: manager,
+      listenable: _themeListenable,
       builder: (context, _) {
         return MaterialApp(
           debugShowCheckedModeBanner: false,

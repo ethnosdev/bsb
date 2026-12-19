@@ -98,12 +98,23 @@ class _ChapterChooserState extends State<ChapterChooser> {
   @override
   void didUpdateWidget(covariant ChapterChooser oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialChapter != oldWidget.initialChapter &&
-        widget.initialChapter != null &&
-        _resolveShowVerseGrid()) {
-      setState(() {
-        _chosenChapter = widget.initialChapter;
-      });
+    final bookChanged =
+        widget.bookId != oldWidget.bookId ||
+        widget.bookName != oldWidget.bookName ||
+        widget.chapterCount != oldWidget.chapterCount;
+    final initialChanged = widget.initialChapter != oldWidget.initialChapter;
+    if (bookChanged || initialChanged) {
+      if (_resolveShowVerseGrid()) {
+        if (widget.initialChapter != null) {
+          _chosenChapter = widget.initialChapter;
+        } else if (widget.chapterCount == 1) {
+          _chosenChapter = 1;
+        } else {
+          _chosenChapter = null;
+        }
+      } else {
+        _chosenChapter = null;
+      }
     }
   }
 
@@ -444,7 +455,7 @@ class _NumericKeypadChooserState extends State<NumericKeypadChooser> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) {
-          widget.onDismiss?.call();
+          (widget.onBackPressed ?? widget.onDismiss)?.call();
         }
       },
       child: Stack(
@@ -615,16 +626,25 @@ class _NumericKeypadChooserState extends State<NumericKeypadChooser> {
         Expanded(
           child: SizedBox(
             height: 52,
-            child: FilledButton.tonal(
-              key: const ValueKey('keypad_delete'),
-              onPressed: _enteredText.isNotEmpty ? _handleBackspace : null,
-              style: FilledButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            child: Tooltip(
+              message: 'Delete',
+              child: Semantics(
+                label: 'Delete',
+                button: true,
+                enabled: _enteredText.isNotEmpty,
+                excludeSemantics: true,
+                child: FilledButton.tonal(
+                  key: const ValueKey('keypad_delete'),
+                  onPressed: _enteredText.isNotEmpty ? _handleBackspace : null,
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: const Icon(Icons.backspace_outlined, size: 22),
                 ),
-                padding: EdgeInsets.zero,
               ),
-              child: const Icon(Icons.backspace_outlined, size: 22),
             ),
           ),
         ),
@@ -704,6 +724,7 @@ class _KeypadChapterChooserState extends State<KeypadChapterChooser> {
         headingsLoader: widget.headingsLoader,
       ),
     );
+    if (!mounted) return;
     if (heading != null) {
       if (widget.onSectionSelected != null) {
         widget.onSectionSelected!(heading.chapter, heading.text);
@@ -819,6 +840,7 @@ class _GridChapterChooserState extends State<GridChapterChooser> {
         headingsLoader: widget.headingsLoader,
       ),
     );
+    if (!mounted) return;
     if (heading != null) {
       if (widget.onSectionSelected != null) {
         widget.onSectionSelected!(heading.chapter, heading.text);
@@ -1103,9 +1125,14 @@ class _GridVerseChooserState extends State<GridVerseChooser> {
 }
 
 class _NumberGridWidget extends LeafRenderObjectWidget {
-  const _NumberGridWidget({required this.itemCount, this.onItemSelected});
+  const _NumberGridWidget({
+    required this.itemCount,
+    required this.itemSemanticPrefix,
+    this.onItemSelected,
+  });
 
   final int itemCount;
+  final String itemSemanticPrefix;
   final void Function(int? item)? onItemSelected;
 
   @override
@@ -1113,8 +1140,10 @@ class _NumberGridWidget extends LeafRenderObjectWidget {
     final theme = Theme.of(context);
     return _RenderNumberGrid(
       itemCount: itemCount,
+      itemSemanticPrefix: itemSemanticPrefix,
       onItemSelected: onItemSelected,
       textStyle: theme.textTheme.bodyMedium ?? const TextStyle(),
+      textScaler: MediaQuery.textScalerOf(context),
       gridColor: theme.colorScheme.surfaceContainerHighest,
       gridHighlightColor: theme.colorScheme.primary,
       textColor: theme.colorScheme.onSurface,
@@ -1130,8 +1159,10 @@ class _NumberGridWidget extends LeafRenderObjectWidget {
     final theme = Theme.of(context);
     renderObject
       ..itemCount = itemCount
+      ..itemSemanticPrefix = itemSemanticPrefix
       ..onItemSelected = onItemSelected
       ..textStyle = theme.textTheme.bodyMedium ?? const TextStyle()
+      ..textScaler = MediaQuery.textScalerOf(context)
       ..gridColor = theme.colorScheme.surfaceContainerHighest
       ..gridHighlightColor = theme.colorScheme.primary
       ..textColor = theme.colorScheme.onSurface
@@ -1140,18 +1171,22 @@ class _NumberGridWidget extends LeafRenderObjectWidget {
 }
 
 class _ChapterGridWidget extends _NumberGridWidget {
-  const _ChapterGridWidget({required super.itemCount, super.onItemSelected});
+  const _ChapterGridWidget({required super.itemCount, super.onItemSelected})
+    : super(itemSemanticPrefix: 'Chapter');
 }
 
 class _VerseGridWidget extends _NumberGridWidget {
-  const _VerseGridWidget({required super.itemCount, super.onItemSelected});
+  const _VerseGridWidget({required super.itemCount, super.onItemSelected})
+    : super(itemSemanticPrefix: 'Verse');
 }
 
 class _RenderNumberGrid extends RenderBox {
   _RenderNumberGrid({
     required this._itemCount,
+    required this._itemSemanticPrefix,
     this._onItemSelected,
     required this._textStyle,
+    required this._textScaler,
     required this._gridColor,
     required this._gridHighlightColor,
     required this._textColor,
@@ -1167,12 +1202,29 @@ class _RenderNumberGrid extends RenderBox {
   int? _highlightedItem;
   bool _showOffsetTile = false;
 
+  List<TextPainter> _normalPainters = [];
+  TextPainter? _highlightPainter;
+  TextPainter? _offsetPainter;
+  int? _cachedHighlightIndex;
+  bool _paintersDirty = true;
+  final List<SemanticsNode> _cellSemanticsNodes = [];
+
   int get itemCount => _itemCount;
   int _itemCount;
   set itemCount(int value) {
     if (_itemCount == value) return;
     _itemCount = value;
+    _paintersDirty = true;
     markNeedsLayout();
+    markNeedsSemanticsUpdate();
+  }
+
+  String get itemSemanticPrefix => _itemSemanticPrefix;
+  String _itemSemanticPrefix;
+  set itemSemanticPrefix(String value) {
+    if (_itemSemanticPrefix == value) return;
+    _itemSemanticPrefix = value;
+    markNeedsSemanticsUpdate();
   }
 
   void Function(int? item)? get onItemSelected => _onItemSelected;
@@ -1180,6 +1232,7 @@ class _RenderNumberGrid extends RenderBox {
   set onItemSelected(void Function(int? item)? value) {
     if (_onItemSelected == value) return;
     _onItemSelected = value;
+    markNeedsSemanticsUpdate();
   }
 
   TextStyle get textStyle => _textStyle;
@@ -1187,6 +1240,16 @@ class _RenderNumberGrid extends RenderBox {
   set textStyle(TextStyle value) {
     if (_textStyle == value) return;
     _textStyle = value;
+    _paintersDirty = true;
+    markNeedsLayout();
+  }
+
+  TextScaler get textScaler => _textScaler;
+  TextScaler _textScaler;
+  set textScaler(TextScaler value) {
+    if (_textScaler == value) return;
+    _textScaler = value;
+    _paintersDirty = true;
     markNeedsLayout();
   }
 
@@ -1213,6 +1276,7 @@ class _RenderNumberGrid extends RenderBox {
   set textColor(Color value) {
     if (_textColor == value) return;
     _textColor = value;
+    _paintersDirty = true;
     markNeedsPaint();
   }
 
@@ -1221,12 +1285,62 @@ class _RenderNumberGrid extends RenderBox {
   set highlightTextColor(Color value) {
     if (_highlightTextColor == value) return;
     _highlightTextColor = value;
+    _disposeHighlightPainters();
     markNeedsPaint();
   }
 
+  void _disposeHighlightPainters() {
+    _highlightPainter?.dispose();
+    _highlightPainter = null;
+    _offsetPainter?.dispose();
+    _offsetPainter = null;
+    _cachedHighlightIndex = null;
+  }
+
+  void _disposeAllPainters() {
+    for (final p in _normalPainters) {
+      p.dispose();
+    }
+    _normalPainters = [];
+    _disposeHighlightPainters();
+  }
+
+  void _rebuildCachedPainters() {
+    _disposeAllPainters();
+    if (itemCount <= 0) {
+      _paintersDirty = false;
+      return;
+    }
+    _normalPainters = List<TextPainter>.generate(itemCount, (i) {
+      return _createTextPainter('${i + 1}', color: textColor);
+    });
+    _paintersDirty = false;
+  }
+
+  void _ensureHighlightPainters(int index) {
+    if (_cachedHighlightIndex == index &&
+        _highlightPainter != null &&
+        _offsetPainter != null) {
+      return;
+    }
+    _disposeHighlightPainters();
+    _cachedHighlightIndex = index;
+    _highlightPainter = _createTextPainter(
+      index.toString(),
+      color: highlightTextColor,
+    );
+    _offsetPainter = _createTextPainter(
+      index.toString(),
+      fontSize: _scaledFontSize * 2,
+      color: highlightTextColor,
+    );
+  }
+
   @override
-  void performLayout() {
-    size = computeDryLayout(constraints);
+  void dispose() {
+    _disposeAllPainters();
+    _cellSemanticsNodes.clear();
+    super.dispose();
   }
 
   Size _gridSize = Size.zero;
@@ -1235,56 +1349,83 @@ class _RenderNumberGrid extends RenderBox {
   int _columns = 0;
   double _scaledFontSize = 14.0;
 
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    _rows = (itemCount / 10).ceil();
-    _columns = itemCount < 10 ? itemCount : 10;
+  ({Size gridSize, Size tileSize, int rows, int columns}) _computeLayout(
+    BoxConstraints constraints,
+  ) {
+    if (itemCount <= 0) {
+      return (gridSize: Size.zero, tileSize: Size.zero, rows: 0, columns: 0);
+    }
+    final rows = (itemCount / 10).ceil();
+    final columns = itemCount < 10 ? itemCount : 10;
     const desiredTileWidth = 36.0;
     final desiredTileHeight = (itemCount > 100) ? 24.0 : 36.0;
 
     final maxGridWidth = constraints.maxWidth.isFinite
         ? constraints.maxWidth
-        : _columns * desiredTileWidth;
-    final gridWidth = min(maxGridWidth, _columns * desiredTileWidth);
-    final tileWidth = gridWidth / _columns;
+        : columns * desiredTileWidth;
+    final gridWidth = min(maxGridWidth, columns * desiredTileWidth);
+    final tileWidth = gridWidth / columns;
 
     final maxGridHeight = constraints.maxHeight.isFinite
         ? constraints.maxHeight
-        : _rows * desiredTileHeight;
-    final gridHeight = min(maxGridHeight, _rows * desiredTileHeight);
-    final tileHeight = gridHeight / _rows;
+        : rows * desiredTileHeight;
+    final gridHeight = min(maxGridHeight, rows * desiredTileHeight);
+    final tileHeight = gridHeight / rows;
 
-    _gridSize = Size(tileWidth * _columns, tileHeight * _rows);
-    _tileSize = Size(tileWidth, tileHeight);
-
-    _scaledFontSize = _calculateOptimalFontSize(itemCount.toString());
-
-    return _gridSize;
+    return (
+      gridSize: Size(tileWidth * columns, tileHeight * rows),
+      tileSize: Size(tileWidth, tileHeight),
+      rows: rows,
+      columns: columns,
+    );
   }
 
-  double _calculateOptimalFontSize(String sampleText) {
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _computeLayout(constraints).gridSize;
+
+  @override
+  void performLayout() {
+    final layout = _computeLayout(constraints);
+    _gridSize = layout.gridSize;
+    _tileSize = layout.tileSize;
+    _rows = layout.rows;
+    _columns = layout.columns;
+    size = _gridSize;
+
+    final newFontSize = itemCount > 0
+        ? _calculateOptimalFontSize(itemCount.toString(), _tileSize)
+        : (textStyle.fontSize ?? 14.0);
+    if (newFontSize != _scaledFontSize || _paintersDirty) {
+      _scaledFontSize = newFontSize;
+      _rebuildCachedPainters();
+    }
+    markNeedsSemanticsUpdate();
+  }
+
+  double _calculateOptimalFontSize(String sampleText, Size tileSize) {
     final initialFontSize = textStyle.fontSize ?? 14.0;
-    if (_tileSize.width <= 0 || _tileSize.height <= 0) return initialFontSize;
+    if (tileSize.width <= 0 || tileSize.height <= 0) return initialFontSize;
 
     double scaleFactor = 1.0;
-    TextPainter textPainter;
-    do {
-      textPainter = TextPainter(
+    while (scaleFactor > 0.3) {
+      final textPainter = TextPainter(
         text: TextSpan(
           text: sampleText,
           style: textStyle.copyWith(fontSize: initialFontSize * scaleFactor),
         ),
         textDirection: TextDirection.ltr,
-      );
-      textPainter.layout();
+        textScaler: _textScaler,
+      )..layout();
 
-      if (textPainter.width <= _tileSize.width * 0.85 &&
-          textPainter.height <= _tileSize.height * 0.85) {
-        break;
-      }
+      final fits =
+          textPainter.width <= tileSize.width * 0.85 &&
+          textPainter.height <= tileSize.height * 0.85;
+      textPainter.dispose();
+      if (fits) break;
 
       scaleFactor *= 0.9;
-    } while (scaleFactor > 0.3);
+    }
 
     return initialFontSize * scaleFactor;
   }
@@ -1293,6 +1434,9 @@ class _RenderNumberGrid extends RenderBox {
   bool hitTestSelf(Offset position) => true;
 
   int? _getItemAtPosition(Offset position) {
+    if (itemCount <= 0 || _tileSize.width <= 0 || _tileSize.height <= 0) {
+      return null;
+    }
     if (!(Offset.zero & _gridSize).contains(position)) {
       return null;
     }
@@ -1341,31 +1485,94 @@ class _RenderNumberGrid extends RenderBox {
 
   @override
   double computeMinIntrinsicWidth(double height) {
+    if (itemCount <= 0) return 0.0;
     final cols = itemCount < 10 ? itemCount : 10;
     return cols * 24.0;
   }
 
   @override
   double computeMaxIntrinsicWidth(double height) {
+    if (itemCount <= 0) return 0.0;
     final cols = itemCount < 10 ? itemCount : 10;
     return cols * 40.0;
   }
 
   @override
   double computeMinIntrinsicHeight(double width) {
+    if (itemCount <= 0) return 0.0;
     final rows = (itemCount / 10).ceil();
     return rows * 20.0;
   }
 
   @override
   double computeMaxIntrinsicHeight(double width) {
+    if (itemCount <= 0) return 0.0;
     final rows = (itemCount / 10).ceil();
     final desiredH = (itemCount > 100) ? 24.0 : 36.0;
     return rows * desiredH;
   }
 
   @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..isSemanticBoundary = true
+      ..explicitChildNodes = true;
+  }
+
+  @override
+  void assembleSemanticsNode(
+    SemanticsNode node,
+    SemanticsConfiguration config,
+    Iterable<SemanticsNode> children,
+  ) {
+    if (itemCount <= 0 || _tileSize.width <= 0 || _tileSize.height <= 0) {
+      _cellSemanticsNodes.clear();
+      node.updateWith(config: config, childrenInInversePaintOrder: const []);
+      return;
+    }
+
+    while (_cellSemanticsNodes.length > itemCount) {
+      _cellSemanticsNodes.removeLast();
+    }
+    while (_cellSemanticsNodes.length < itemCount) {
+      _cellSemanticsNodes.add(SemanticsNode());
+    }
+
+    for (var i = 0; i < itemCount; i++) {
+      final index = i + 1;
+      final row = i ~/ _columns;
+      final col = i % _columns;
+      final cellRect = Rect.fromLTWH(
+        col * _tileSize.width,
+        row * _tileSize.height,
+        _tileSize.width,
+        _tileSize.height,
+      );
+      final cellConfig = SemanticsConfiguration()
+        ..isButton = true
+        ..label = '$_itemSemanticPrefix $index'
+        ..textDirection = TextDirection.ltr;
+      if (onItemSelected != null) {
+        cellConfig.onTap = () => onItemSelected!(index);
+      }
+      final cellNode = _cellSemanticsNodes[i];
+      cellNode.rect = cellRect;
+      cellNode.updateWith(config: cellConfig);
+    }
+
+    node.updateWith(
+      config: config,
+      childrenInInversePaintOrder: List<SemanticsNode>.of(_cellSemanticsNodes),
+    );
+  }
+
+  @override
   void paint(PaintingContext context, Offset offset) {
+    if (itemCount <= 0) return;
+    if (_paintersDirty || _normalPainters.length != itemCount) {
+      _rebuildCachedPainters();
+    }
     final canvas = context.canvas;
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
@@ -1440,11 +1647,8 @@ class _RenderNumberGrid extends RenderBox {
       _highlightPaint,
     );
 
-    final textPainter = _createTextPainter(
-      index.toString(),
-      fontSize: _scaledFontSize * 2,
-      color: highlightTextColor,
-    );
+    _ensureHighlightPainters(index);
+    final textPainter = _offsetPainter!;
 
     textPainter.paint(
       context.canvas,
@@ -1458,10 +1662,13 @@ class _RenderNumberGrid extends RenderBox {
   }
 
   void _paintItemNumber(PaintingContext context, int index) {
-    final textPainter = _createTextPainter(
-      index.toString(),
-      color: _highlightedItem == index ? highlightTextColor : textColor,
-    );
+    final TextPainter textPainter;
+    if (_highlightedItem == index) {
+      _ensureHighlightPainters(index);
+      textPainter = _highlightPainter!;
+    } else {
+      textPainter = _normalPainters[index - 1];
+    }
 
     textPainter.paint(
       context.canvas,
@@ -1487,6 +1694,7 @@ class _RenderNumberGrid extends RenderBox {
         ),
       ),
       textDirection: TextDirection.ltr,
+      textScaler: _textScaler,
     );
     textPainter.layout();
     return textPainter;

@@ -220,7 +220,9 @@ class ChapterManager {
     return verseString.toString();
   }
 
-  RegExp footnoteKeywords() {
+  static final RegExp _footnoteKeywordsRegex = _buildFootnoteKeywordsRegex();
+
+  static RegExp _buildFootnoteKeywordsRegex() {
     const scriptureRef = r'(?:\d+:\d+(?:[–\-—]\d+)?|\d+(?:[–\-—]\d+)?\b(?!:))';
     final sortedBookNames = List<String>.from(validBookNames)
       ..sort((a, b) => b.length.compareTo(a.length));
@@ -231,6 +233,8 @@ class ChapterManager {
     ].join('|');
     return RegExp('($patterns)');
   }
+
+  RegExp footnoteKeywords() => _footnoteKeywordsRegex;
 
   // Returns the title and text body for a given tapped keyword.
   // If a cross reference, then show the source text.

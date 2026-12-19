@@ -196,9 +196,12 @@ void main() {
 
       bool isDistractionFree() {
         final ignorePointer = tester.widget<IgnorePointer>(
-          find.byWidgetPredicate(
-            (w) => w is IgnorePointer && w.child is AppBar,
-          ),
+          find
+              .ancestor(
+                of: find.byType(AppBar),
+                matching: find.byType(IgnorePointer),
+              )
+              .first,
         );
         return ignorePointer.ignoring;
       }

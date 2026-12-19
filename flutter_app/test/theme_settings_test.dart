@@ -495,10 +495,15 @@ void main() {
               w is RichText && w.text.toPlainText().contains('“I am willing,”'),
         ),
       );
-      final willingSpan = (richText.text as TextSpan).children!.firstWhere(
-        (span) => span is TextSpan && span.text == '“I am willing,”',
-      ) as TextSpan;
-      expect(willingSpan.style?.color, equals(const Color(0xFF00897B)));
+      TextSpan? willingSpan;
+      richText.text.visitChildren((span) {
+        if (span is TextSpan && span.text == '“I am willing,”') {
+          willingSpan = span;
+          return false;
+        }
+        return true;
+      });
+      expect(willingSpan?.style?.color, equals(const Color(0xFF00897B)));
 
       // Toggle inline switch -> appState remains false until Apply
       await tester.tap(find.byType(Switch));

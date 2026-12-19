@@ -149,8 +149,8 @@ class ScriptureThemePreviewCard extends StatelessWidget {
             // Scripture Content (Matthew 8:3)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              child: RichText(
-                text: TextSpan(
+              child: Text.rich(
+                TextSpan(
                   style: TextStyle(
                     fontFamily: 'Charis',
                     fontSize: textSize,

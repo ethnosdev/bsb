@@ -53,36 +53,55 @@ class HighlightPaletteSheet extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                ...HighlightColor.values.map(
-                  (color) => _ColorButton(
+                ...HighlightColor.values.map((color) {
+                  final colorLabel =
+                      '${color.name[0].toUpperCase()}${color.name.substring(1)}';
+                  return _ColorButton(
                     color: color.previewColor,
+                    label: 'Highlight $colorLabel',
                     onTap: () {
                       Navigator.of(context).pop();
                       onColorSelected(color);
                     },
-                  ),
-                ),
+                  );
+                }),
                 // Clear button
-                InkWell(
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    onClear();
-                  },
-                  borderRadius: BorderRadius.circular(24),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: theme.colorScheme.outlineVariant,
-                        width: 1.5,
+                Semantics(
+                  button: true,
+                  label: 'Remove highlight',
+                  excludeSemantics: true,
+                  child: Tooltip(
+                    message: 'Remove highlight',
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        onClear();
+                      },
+                      borderRadius: BorderRadius.circular(24),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        child: Center(
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.format_color_reset,
+                              color: theme.colorScheme.onSurfaceVariant,
+                              size: 20,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                    child: Icon(
-                      Icons.format_color_reset,
-                      color: theme.colorScheme.onSurfaceVariant,
-                      size: 20,
                     ),
                   ),
                 ),
@@ -97,28 +116,46 @@ class HighlightPaletteSheet extends StatelessWidget {
 
 class _ColorButton extends StatelessWidget {
   final Color color;
+  final String label;
   final VoidCallback onTap;
 
-  const _ColorButton({required this.color, required this.onTap});
+  const _ColorButton({
+    required this.color,
+    required this.label,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(24),
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: Center(
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.15),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );

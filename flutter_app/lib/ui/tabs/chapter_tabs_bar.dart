@@ -83,10 +83,12 @@ class _ChapterTabsBarState extends State<ChapterTabsBar>
         ),
       ),
       textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
 
     final textWidth = textPainter.width.clamp(0.0, 160.0);
+    textPainter.dispose();
     if (isActive) {
       return textWidth + 42.0; // Padding + spacing + close icon + borders
     } else {
@@ -99,6 +101,7 @@ class _ChapterTabsBarState extends State<ChapterTabsBar>
     BibleTab activeTab,
     int otherTabsCount,
   ) {
+    final textScaler = MediaQuery.textScalerOf(context);
     final textPainter = TextPainter(
       text: TextSpan(
         text: activeTab.label,
@@ -106,6 +109,7 @@ class _ChapterTabsBarState extends State<ChapterTabsBar>
             ?.copyWith(fontWeight: FontWeight.bold, letterSpacing: 0.5),
       ),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
       maxLines: 1,
     )..layout();
 
@@ -116,10 +120,14 @@ class _ChapterTabsBarState extends State<ChapterTabsBar>
             ?.copyWith(fontWeight: FontWeight.bold, fontSize: 10.0),
       ),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
       maxLines: 1,
     )..layout();
 
-    return textPainter.width + countPainter.width + 68.4;
+    final width = textPainter.width + countPainter.width + 68.4;
+    textPainter.dispose();
+    countPainter.dispose();
+    return width;
   }
 
   Widget _buildEmptySpaceDetector({required double left}) {
@@ -179,12 +187,25 @@ class _ChapterTabsBarState extends State<ChapterTabsBar>
 
         // If all chips fit within available width, show them individually
         if (totalWidth <= constraints.maxWidth) {
+          final labelStyle = Theme.of(context).textTheme.labelMedium;
+          final samplePainter = TextPainter(
+            text: TextSpan(text: 'GEN 1', style: labelStyle),
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+          )..layout();
+          final chipHeight = (samplePainter.height + 18.0).clamp(
+            36.0,
+            kToolbarHeight,
+          );
+          samplePainter.dispose();
+
           final chipsWidget = Align(
             alignment: Alignment.centerLeft,
             child: SlideTransition(
               position: _slideAnimation,
               child: SizedBox(
-                height: 36,
+                height: chipHeight,
                 child: ReorderableListView.builder(
                   scrollDirection: Axis.horizontal,
                   shrinkWrap: true,

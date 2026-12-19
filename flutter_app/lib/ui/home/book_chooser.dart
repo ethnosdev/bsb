@@ -491,6 +491,7 @@ class _BookChooserState extends State<BookChooser> {
     final textPainter = TextPainter(
       text: TextSpan(text: fullName, style: textStyle),
       textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
 
@@ -498,6 +499,7 @@ class _BookChooserState extends State<BookChooser> {
     const paddingV = 10.0;
     final popupWidth = textPainter.width + paddingH * 2;
     final popupHeight = textPainter.height + paddingV * 2;
+    textPainter.dispose();
 
     var left = tileCenter.dx - popupWidth / 2;
     left = left.clamp(8.0, math.max(8.0, overlayWidth - popupWidth - 8.0));
@@ -544,8 +546,6 @@ class _BookChooserState extends State<BookChooser> {
               fullName: bookIdToBookNameMap[book.bookId],
               color: color,
               onTap: _onBookSelected,
-              onSwipeUp: _goToFirstChapter,
-              onSwipeDown: _goToLastChapter,
               bookId: book.bookId,
               chapterCount: book.chapterCount,
               isHighlighted: _highlightedBookId == book.bookId,
@@ -669,8 +669,6 @@ class BookItem extends StatefulWidget {
     this.fullName,
     required this.color,
     this.onTap,
-    this.onSwipeUp,
-    this.onSwipeDown,
     required this.bookId,
     required this.chapterCount,
     this.useFullName,
@@ -682,8 +680,6 @@ class BookItem extends StatefulWidget {
   final String? fullName;
   final Color color;
   final void Function(int bookId, int chapterCount)? onTap;
-  final void Function(int bookId)? onSwipeUp;
-  final void Function(int bookId, int chapter)? onSwipeDown;
   final int bookId;
   final int chapterCount;
   final bool? useFullName;
@@ -730,25 +726,36 @@ class _BookItemState extends State<BookItem> {
         ? theme.colorScheme.onPrimary
         : theme.colorScheme.onSurface;
 
+    final fullBookName =
+        widget.fullName ?? bookIdToBookNameMap[widget.bookId] ?? widget.title;
+
     return Expanded(
-      child: Material(
-        color: backgroundColor,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border.all(color: borderColor, width: 0.5),
-          ),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                displayTitle,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 17,
-                  color: textColor,
-                  fontWeight: widget.isHighlighted
-                      ? FontWeight.bold
-                      : FontWeight.normal,
+      child: Semantics(
+        button: true,
+        label: fullBookName,
+        onTap: widget.onTap != null
+            ? () => widget.onTap!(widget.bookId, widget.chapterCount)
+            : null,
+        excludeSemantics: true,
+        child: Material(
+          color: backgroundColor,
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: borderColor, width: 0.5),
+            ),
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  displayTitle,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 17,
+                    color: textColor,
+                    fontWeight: widget.isHighlighted
+                        ? FontWeight.bold
+                        : FontWeight.normal,
+                  ),
                 ),
               ),
             ),

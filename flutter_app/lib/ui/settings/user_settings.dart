@@ -17,7 +17,7 @@ class UserSettings {
   double get textSize => _prefs.getDouble(_textSizeKey) ?? 20.0;
 
   Future<void> setTextSize(double size) async {
-    _prefs.setDouble(_textSizeKey, size);
+    await _prefs.setDouble(_textSizeKey, size);
   }
 
   static const _isDarkModeKey = 'isDarkMode';

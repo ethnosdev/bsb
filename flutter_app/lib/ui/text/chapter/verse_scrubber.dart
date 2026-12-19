@@ -203,11 +203,15 @@ class _VerseScrubberState extends State<VerseScrubber> {
         // For chapters with many verses, expand up to the full usable height of the screen
         // (strictly below the app bar and above the bottom safe area).
         // For shorter chapters, calculate proportional height centered within the usable area.
-        final double usableHeight = (stackHeight - topBound - bottomBound)
-            .clamp(160.0, double.infinity);
+        final double rawUsableHeight = stackHeight - topBound - bottomBound;
+        if (rawUsableHeight < 60.0) {
+          return const SizedBox.shrink();
+        }
+        final double usableHeight = rawUsableHeight;
+        final double minBarHeight = usableHeight < 160.0 ? usableHeight : 160.0;
         final double idealItemHeight = totalVerses <= 30 ? 20.0 : 16.0;
         final double calculatedBarHeight = (totalVerses * idealItemHeight)
-            .clamp(160.0, usableHeight);
+            .clamp(minBarHeight, usableHeight);
         final double barTop =
             topBound + (usableHeight - calculatedBarHeight) / 2;
 
@@ -239,6 +243,11 @@ class _VerseScrubberState extends State<VerseScrubber> {
           ),
         );
 
+        final currentIndex = widget.verses.indexOf(_currentScrubbedVerse);
+        final safeIndex = currentIndex >= 0 ? currentIndex : 0;
+        final canIncrease = safeIndex < widget.verses.length - 1;
+        final canDecrease = safeIndex > 0;
+
         return Stack(
           clipBehavior: Clip.hardEdge,
           children: [
@@ -253,9 +262,38 @@ class _VerseScrubberState extends State<VerseScrubber> {
                 duration: const Duration(milliseconds: 300),
                 curve: Curves.easeInOutCubic,
                 child: IgnorePointer(
-                  ignoring: !widget.isActive,
-                  child: Listener(
-                    key: const ValueKey('verse_scrubber_gesture_area'),
+                  ignoring: !isActuallyVisible,
+                  child: ExcludeSemantics(
+                    excluding: !isActuallyVisible,
+                    child: Semantics(
+                      slider: true,
+                      label: 'Verse scrubber',
+                      value:
+                          'Verse $_currentScrubbedVerse of ${widget.verses.last}',
+                      increasedValue: canIncrease
+                          ? 'Verse ${widget.verses[safeIndex + 1]}'
+                          : null,
+                      decreasedValue: canDecrease
+                          ? 'Verse ${widget.verses[safeIndex - 1]}'
+                          : null,
+                      onIncrease: canIncrease
+                          ? () {
+                              final next = widget.verses[safeIndex + 1];
+                              setState(() => _currentScrubbedVerse = next);
+                              widget.onVerseSelected(next);
+                            }
+                          : null,
+                      onDecrease: canDecrease
+                          ? () {
+                              final prev = widget.verses[safeIndex - 1];
+                              setState(() => _currentScrubbedVerse = prev);
+                              widget.onVerseSelected(prev);
+                            }
+                          : null,
+                      onDismiss: widget.onDismiss,
+                      excludeSemantics: true,
+                      child: Listener(
+                        key: const ValueKey('verse_scrubber_gesture_area'),
                     behavior: HitTestBehavior.opaque,
                     onPointerDown: (event) {
                       final scrubberBox =
@@ -349,6 +387,8 @@ class _VerseScrubberState extends State<VerseScrubber> {
                   ),
                 ),
               ),
+            ),
+            ),
             ),
 
             // Floating overlay bubble directly left of the user's thumb

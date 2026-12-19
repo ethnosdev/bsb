@@ -1,24 +1,11 @@
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:database_builder/database_builder.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/scheduler.dart';
 
 /// This class manages the whole screen while TextPageManager only
 /// handles one PageView page.
 class TextScreenManager {
   static const _chaptersInBible = 1189;
   static const maxPageIndex = _chaptersInBible - 1;
-
-  final titleNotifier = ValueNotifier<String>('');
-
-  void updateTitle({required int? index}) {
-    if (index == null) return;
-    final (bookId, chapter) = bookAndChapterForPageIndex(index);
-
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      titleNotifier.value = _formatTitle(bookId, chapter);
-    });
-  }
 
   (int bookId, int chapter) currentBookAndChapterCount(int index) {
     final (bookId, _) = bookAndChapterForPageIndex(index);
@@ -44,11 +31,6 @@ class TextScreenManager {
     }
 
     return (currentBookId, currentChapter);
-  }
-
-  String _formatTitle(int bookId, int chapter, [int? verse]) {
-    final book = bookIdToFullNameMap[bookId]!;
-    return verse != null ? '$book $chapter:$verse' : '$book $chapter';
   }
 
   int pageIndexForBookAndChapter({required int bookId, required int chapter}) {
@@ -83,9 +65,5 @@ class TextScreenManager {
     required int verse,
   }) {
     return '${bibleHubUrl(bookId: bookId, chapter: chapter, verse: verse)}#crossref';
-  }
-
-  void dispose() {
-    titleNotifier.dispose();
   }
 }

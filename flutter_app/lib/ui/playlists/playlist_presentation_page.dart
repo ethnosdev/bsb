@@ -360,15 +360,18 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
               duration: const Duration(milliseconds: 250),
               child: IgnorePointer(
                 ignoring: _isDistractionFree,
-                child: AppBar(
-                  title: Text(_playlist?.title ?? ''),
-                  actions: [
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined),
-                      tooltip: 'Edit playlist',
-                      onPressed: _playlist == null ? null : _openEditor,
-                    ),
-                  ],
+                child: ExcludeSemantics(
+                  excluding: _isDistractionFree,
+                  child: AppBar(
+                    title: Text(_playlist?.title ?? ''),
+                    actions: [
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        tooltip: 'Edit playlist',
+                        onPressed: _playlist == null ? null : _openEditor,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

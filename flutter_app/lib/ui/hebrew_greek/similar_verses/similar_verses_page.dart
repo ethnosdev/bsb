@@ -212,10 +212,15 @@ class _SimilarVersesPageState extends State<SimilarVersesPage> {
         ? getIt<AppState>().textSizeNotifier.value
         : FontScale.defaultBaseSize;
     final hasStrongs = widget.word.strongsNumber > 0;
+    final isRtl = !widget.word.language.isLTR;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.word.word, style: TextStyle(fontFamily: fontFamily)),
+        title: Text(
+          widget.word.word,
+          textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+          style: TextStyle(fontFamily: fontFamily),
+        ),
         actions: [
           if (hasStrongs)
             IconButton(
@@ -370,6 +375,7 @@ class _SimilarVersesPageState extends State<SimilarVersesPage> {
         if (snapshot.connectionState == ConnectionState.done &&
             snapshot.hasData) {
           final content = snapshot.data!;
+          final isRtl = !widget.word.language.isLTR;
           return ListTile(
             title: Text(
               formattedReference,
@@ -378,7 +384,7 @@ class _SimilarVersesPageState extends State<SimilarVersesPage> {
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 4.0),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text.rich(
                     content.english,
@@ -390,9 +396,10 @@ class _SimilarVersesPageState extends State<SimilarVersesPage> {
                   const SizedBox(height: 6),
                   Text.rich(
                     content.original,
-                    textDirection: widget.word.language.isLTR
-                        ? TextDirection.ltr
-                        : TextDirection.rtl,
+                    textDirection: isRtl
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
+                    textAlign: isRtl ? TextAlign.right : TextAlign.left,
                     style: TextStyle(
                       fontFamily: fontFamily,
                       fontSize: FontScale.similarOriginal(

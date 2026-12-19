@@ -23,32 +23,37 @@ class AudioDownloadProgressIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = progress?.clamp(0.0, 1.0);
-    return SizedBox(
-      width: indicatorSize,
-      height: indicatorSize,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: CircularProgressIndicator(
-              value: clamped,
-              strokeWidth: strokeWidth,
-              color: color,
-              backgroundColor:
-                  backgroundColor ?? color.withValues(alpha: 0.2),
-            ),
-          ),
-          if (clamped != null)
-            Text(
-              '${(clamped * 100).round()}%',
-              style: TextStyle(
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
+    return Semantics(
+      label: 'Downloading audio',
+      value: clamped != null ? '${(clamped * 100).round()}%' : 'In progress',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: indicatorSize,
+        height: indicatorSize,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: CircularProgressIndicator(
+                value: clamped,
+                strokeWidth: strokeWidth,
                 color: color,
-                height: 1.0,
+                backgroundColor:
+                    backgroundColor ?? color.withValues(alpha: 0.2),
               ),
             ),
-        ],
+            if (clamped != null)
+              Text(
+                '${(clamped * 100).round()}%',
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                  height: 1.0,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

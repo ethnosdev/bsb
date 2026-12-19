@@ -11,6 +11,9 @@ class AppState extends ChangeNotifier {
 
   AppState({UserSettings? userSettings, this.dbHelper})
     : userSettings = userSettings ?? getIt<UserSettings>() {
+    themeNotifier.addListener(_invalidateThemeCache);
+    appThemeIdNotifier.addListener(_invalidateThemeCache);
+    customThemeNotifier.addListener(_invalidateThemeCache);
     themeNotifier.addListener(notifyListeners);
     appThemeIdNotifier.addListener(notifyListeners);
     customThemeNotifier.addListener(notifyListeners);
@@ -62,20 +65,30 @@ class AppState extends ChangeNotifier {
     verseNumberColor: customTheme.verseNumberColor,
   );
 
+  ThemeData? _cachedLightThemeData;
+  ThemeData? _cachedDarkThemeData;
+
+  void _invalidateThemeCache() {
+    _cachedLightThemeData = null;
+    _cachedDarkThemeData = null;
+  }
+
   ThemeData get lightThemeData {
-    if (isCustomTheme) return _customThemeData;
-    return MaterialTheme.buildTheme(
-      colorScheme: currentThemePreset.lightScheme,
-      wordsOfJesusColor: getWordsOfJesusColor(Brightness.light),
-    );
+    return _cachedLightThemeData ??= isCustomTheme
+        ? _customThemeData
+        : MaterialTheme.buildTheme(
+            colorScheme: currentThemePreset.lightScheme,
+            wordsOfJesusColor: getWordsOfJesusColor(Brightness.light),
+          );
   }
 
   ThemeData get darkThemeData {
-    if (isCustomTheme) return _customThemeData;
-    return MaterialTheme.buildTheme(
-      colorScheme: currentThemePreset.darkScheme,
-      wordsOfJesusColor: getWordsOfJesusColor(Brightness.dark),
-    );
+    return _cachedDarkThemeData ??= isCustomTheme
+        ? _customThemeData
+        : MaterialTheme.buildTheme(
+            colorScheme: currentThemePreset.darkScheme,
+            wordsOfJesusColor: getWordsOfJesusColor(Brightness.dark),
+          );
   }
 
   /// Returns the effective color for the Words of Jesus based on the current theme and brightness.
@@ -207,6 +220,9 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    themeNotifier.removeListener(_invalidateThemeCache);
+    appThemeIdNotifier.removeListener(_invalidateThemeCache);
+    customThemeNotifier.removeListener(_invalidateThemeCache);
     themeNotifier.removeListener(notifyListeners);
     appThemeIdNotifier.removeListener(notifyListeners);
     customThemeNotifier.removeListener(notifyListeners);

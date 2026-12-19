@@ -621,19 +621,28 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                         ValueListenableBuilder<double>(
                           valueListenable: manager.speedNotifier,
                           builder: (context, speed, _) {
-                            return TextButton(
-                              key: const ValueKey('audio_speed_button'),
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 6,
+                            return Tooltip(
+                              message: 'Playback speed',
+                              child: Semantics(
+                                button: true,
+                                label: 'Playback speed, ${speed}x',
+                                excludeSemantics: true,
+                                child: TextButton(
+                                  key: const ValueKey('audio_speed_button'),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    minimumSize: const Size(44, 40),
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor:
+                                        colorScheme.onSurfaceVariant,
+                                  ),
+                                  onPressed: () => _showSpeedPicker(context),
+                                  child: Text('${speed}x'),
                                 ),
-                                minimumSize: const Size(44, 40),
-                                visualDensity: VisualDensity.compact,
-                                foregroundColor: colorScheme.onSurfaceVariant,
                               ),
-                              onPressed: () => _showSpeedPicker(context),
-                              child: Text('${speed}x'),
                             );
                           },
                         ),
@@ -673,46 +682,63 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                     processingState ==
                                         AudioProcessingState.buffering;
 
-                                return Material(
-                                  elevation: 4,
-                                  shape: const CircleBorder(),
-                                  color: colorScheme.primary,
-                                  child: InkWell(
-                                    customBorder: const CircleBorder(),
-                                    onTap: (isLoading || isDownloading)
-                                        ? null
-                                        : (playing
-                                              ? manager.pause
-                                              : manager.play),
-                                    child: Container(
-                                      width: 64,
-                                      height: 64,
-                                      alignment: Alignment.center,
-                                      child: isDownloading
-                                          ? AudioDownloadProgressIndicator(
-                                              progress:
-                                                  downloadProgress.progress,
-                                              indicatorSize: 44,
-                                              strokeWidth: 3,
-                                              fontSize: 12,
-                                              color: colorScheme.onPrimary,
-                                            )
-                                          : isLoading
-                                          ? SizedBox(
-                                              width: 28,
-                                              height: 28,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 3,
-                                                color: colorScheme.onPrimary,
-                                              ),
-                                            )
-                                          : Icon(
-                                              playing
-                                                  ? Icons.pause
-                                                  : Icons.play_arrow,
-                                              size: 38,
-                                              color: colorScheme.onPrimary,
-                                            ),
+                                final String playPauseLabel = isDownloading
+                                    ? 'Downloading audio'
+                                    : (isLoading
+                                          ? 'Loading audio'
+                                          : (playing ? 'Pause' : 'Play'));
+
+                                return Tooltip(
+                                  message: playPauseLabel,
+                                  child: Semantics(
+                                    button: true,
+                                    enabled: !(isLoading || isDownloading),
+                                    label: playPauseLabel,
+                                    excludeSemantics: !isDownloading,
+                                    child: Material(
+                                      elevation: 4,
+                                      shape: const CircleBorder(),
+                                      color: colorScheme.primary,
+                                      child: InkWell(
+                                        customBorder: const CircleBorder(),
+                                        onTap: (isLoading || isDownloading)
+                                            ? null
+                                            : (playing
+                                                  ? manager.pause
+                                                  : manager.play),
+                                        child: Container(
+                                          width: 64,
+                                          height: 64,
+                                          alignment: Alignment.center,
+                                          child: isDownloading
+                                              ? AudioDownloadProgressIndicator(
+                                                  progress:
+                                                      downloadProgress.progress,
+                                                  indicatorSize: 44,
+                                                  strokeWidth: 3,
+                                                  fontSize: 12,
+                                                  color: colorScheme.onPrimary,
+                                                )
+                                              : isLoading
+                                              ? SizedBox(
+                                                  width: 28,
+                                                  height: 28,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 3,
+                                                        color: colorScheme
+                                                            .onPrimary,
+                                                      ),
+                                                )
+                                              : Icon(
+                                                  playing
+                                                      ? Icons.pause
+                                                      : Icons.play_arrow,
+                                                  size: 38,
+                                                  color: colorScheme.onPrimary,
+                                                ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 );
@@ -754,23 +780,34 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                         : (pauseEnabled
                                               ? '${pauseSeconds}s'
                                               : '0s');
-                                    return TextButton(
-                                      key: const ValueKey(
-                                        'audio_verse_pause_button',
-                                      ),
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 6,
+                                    return Tooltip(
+                                      message: 'Pause after each verse',
+                                      child: Semantics(
+                                        button: true,
+                                        label: pauseEnabled
+                                            ? 'Pause after verse, $pauseSeconds seconds'
+                                            : 'Pause after verse, off',
+                                        excludeSemantics: true,
+                                        child: TextButton(
+                                          key: const ValueKey(
+                                            'audio_verse_pause_button',
+                                          ),
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 6,
+                                            ),
+                                            minimumSize: const Size(44, 40),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            foregroundColor:
+                                                colorScheme.onSurfaceVariant,
+                                          ),
+                                          onPressed: () =>
+                                              _showVersePausePicker(context),
+                                          child: Text(displaySeconds),
                                         ),
-                                        minimumSize: const Size(44, 40),
-                                        visualDensity: VisualDensity.compact,
-                                        foregroundColor:
-                                            colorScheme.onSurfaceVariant,
                                       ),
-                                      onPressed: () =>
-                                          _showVersePausePicker(context),
-                                      child: Text(displaySeconds),
                                     );
                                   },
                                 );
@@ -794,26 +831,34 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                           valueListenable: manager.voiceNotifier,
                           builder: (context, voice, _) {
                             final activeVoice = voice ?? AudioVoice.female;
-                            return OutlinedButton(
-                              key: const ValueKey('audio_voice_chip'),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              onPressed: () => showVoicePickerSheet(
-                                context,
-                                currentVoice: voice,
-                                manager: manager,
-                                onSelected: (selected, shouldAutoPlay) =>
-                                    manager.setVoice(
-                                      selected,
-                                      autoPlayOverride: shouldAutoPlay,
+                            return Tooltip(
+                              message: 'Audio voice',
+                              child: Semantics(
+                                button: true,
+                                label: 'Audio voice, ${activeVoice.label}',
+                                excludeSemantics: true,
+                                child: OutlinedButton(
+                                  key: const ValueKey('audio_voice_chip'),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
                                     ),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  onPressed: () => showVoicePickerSheet(
+                                    context,
+                                    currentVoice: voice,
+                                    manager: manager,
+                                    onSelected: (selected, shouldAutoPlay) =>
+                                        manager.setVoice(
+                                          selected,
+                                          autoPlayOverride: shouldAutoPlay,
+                                        ),
+                                  ),
+                                  child: Text(activeVoice.label),
+                                ),
                               ),
-                              child: Text(activeVoice.label),
                             );
                           },
                         ),
@@ -825,20 +870,29 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                             final isHighlighted =
                                 repeatBehavior !=
                                 AudioRepeatBehavior.continueOn;
-                            return OutlinedButton(
-                              key: const ValueKey('audio_repeat_chip'),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
+                            return Tooltip(
+                              message: 'Repeat behavior',
+                              child: Semantics(
+                                button: true,
+                                label:
+                                    'Repeat behavior, ${repeatBehavior.label}',
+                                excludeSemantics: true,
+                                child: OutlinedButton(
+                                  key: const ValueKey('audio_repeat_chip'),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: isHighlighted
+                                        ? colorScheme.primary
+                                        : null,
+                                  ),
+                                  onPressed: () => _showRepeatPicker(context),
+                                  child: Text(repeatBehavior.label),
                                 ),
-                                visualDensity: VisualDensity.compact,
-                                foregroundColor: isHighlighted
-                                    ? colorScheme.primary
-                                    : null,
                               ),
-                              onPressed: () => _showRepeatPicker(context),
-                              child: Text(repeatBehavior.label),
                             );
                           },
                         ),
@@ -856,20 +910,29 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
                                 );
                                 final isHighlighted =
                                     playContext != AudioPlayContext.chapter;
-                                return OutlinedButton(
-                                  key: const ValueKey('audio_context_chip'),
-                                  style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
+                                return Tooltip(
+                                  message: 'Playback scope',
+                                  child: Semantics(
+                                    button: true,
+                                    label: 'Playback scope, $label',
+                                    excludeSemantics: true,
+                                    child: OutlinedButton(
+                                      key: const ValueKey('audio_context_chip'),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        foregroundColor: isHighlighted
+                                            ? colorScheme.primary
+                                            : null,
+                                      ),
+                                      onPressed: () =>
+                                          _showContextPicker(context),
+                                      child: Text(label),
                                     ),
-                                    visualDensity: VisualDensity.compact,
-                                    foregroundColor: isHighlighted
-                                        ? colorScheme.primary
-                                        : null,
                                   ),
-                                  onPressed: () => _showContextPicker(context),
-                                  child: Text(label),
                                 );
                               },
                             );

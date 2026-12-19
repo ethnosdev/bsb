@@ -91,7 +91,7 @@ class _AboutPageState extends State<AboutPage> {
                     Center(
                       child: ColorFiltered(
                         colorFilter: ColorFilter.mode(
-                          Theme.of(context).textTheme.titleMedium!.color!,
+                          Theme.of(context).colorScheme.onSurface,
                           BlendMode.srcIn,
                         ),
                         child: SizedBox(
@@ -292,6 +292,7 @@ class _AboutPageState extends State<AboutPage> {
 
   Future<void> _lookupVersionNumber() async {
     final packageInfo = await PackageInfo.fromPlatform();
+    if (!mounted) return;
     _versionNotifier.value = packageInfo.version;
   }
 

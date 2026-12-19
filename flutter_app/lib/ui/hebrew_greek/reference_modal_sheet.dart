@@ -504,6 +504,7 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close),
+                    tooltip: 'Close',
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
@@ -643,6 +644,10 @@ class _LexiconEntryModalState extends State<LexiconEntryModal> {
                   Expanded(
                     child: Text(
                       widget.lemma,
+                      textDirection:
+                          (widget.language ?? Language.hebrew) == Language.greek
+                          ? TextDirection.ltr
+                          : TextDirection.rtl,
                       style: TextStyle(
                         fontFamily: fontFamily,
                         fontSize: FontScale.sheetRootLemma(baseTextSize),
@@ -652,6 +657,7 @@ class _LexiconEntryModalState extends State<LexiconEntryModal> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close),
+                    tooltip: 'Close',
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],

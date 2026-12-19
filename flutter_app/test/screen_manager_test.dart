@@ -9,10 +9,6 @@ void main() {
       manager = TextScreenManager();
     });
 
-    tearDown(() {
-      manager.dispose();
-    });
-
     test('bibleHubUrl formats standard books', () {
       // Genesis 1:1
       expect(

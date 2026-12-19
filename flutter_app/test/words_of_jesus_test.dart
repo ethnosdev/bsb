@@ -317,6 +317,18 @@ void main() {
     },
   );
 
+  TextSpan findSpan(RichText richText, String text) {
+    TextSpan? found;
+    richText.text.visitChildren((span) {
+      if (span is TextSpan && span.text == text) {
+        found = span;
+        return false;
+      }
+      return true;
+    });
+    return found!;
+  }
+
   testWidgets(
     'ScriptureThemePreviewCard shows Words of Jesus in body text color when disabled in settings',
     (tester) async {
@@ -336,10 +348,7 @@ void main() {
       );
       expect(richTextFinder, findsOneWidget);
       final richText = tester.widget<RichText>(richTextFinder);
-      final rootSpan = richText.text as TextSpan;
-      final willingSpan = rootSpan.children!.firstWhere(
-        (span) => span is TextSpan && span.text == '“I am willing,”',
-      ) as TextSpan;
+      final willingSpan = findSpan(richText, '“I am willing,”');
 
       // Disabled in actual settings: should match onSurface (not red or colored)
       expect(willingSpan.style?.color, equals(scheme.onSurface));
@@ -369,10 +378,7 @@ void main() {
             w is RichText && w.text.toPlainText().contains('“I am willing,”'),
       );
       final richText = tester.widget<RichText>(richTextFinder);
-      final rootSpan = richText.text as TextSpan;
-      final willingSpan = rootSpan.children!.firstWhere(
-        (span) => span is TextSpan && span.text == '“I am willing,”',
-      ) as TextSpan;
+      final willingSpan = findSpan(richText, '“I am willing,”');
 
       expect(willingSpan.style?.color, equals(const Color(0xFF00897B)));
     },
@@ -403,10 +409,7 @@ void main() {
             w is RichText && w.text.toPlainText().contains('“I am willing,”'),
       );
       RichText richText = tester.widget<RichText>(richTextFinder);
-      TextSpan rootSpan = richText.text as TextSpan;
-      TextSpan willingSpan = rootSpan.children!.firstWhere(
-        (span) => span is TextSpan && span.text == '“I am willing,”',
-      ) as TextSpan;
+      TextSpan willingSpan = findSpan(richText, '“I am willing,”');
       expect(willingSpan.style?.color, equals(const Color(0xFF1E88E5)));
 
       // Tap on a preset (e.g. Sepia Parchment)
@@ -415,10 +418,7 @@ void main() {
 
       // For all preset themes, words of Jesus are shown in the standard red used before
       richText = tester.widget<RichText>(richTextFinder);
-      rootSpan = richText.text as TextSpan;
-      willingSpan = rootSpan.children!.firstWhere(
-        (span) => span is TextSpan && span.text == '“I am willing,”',
-      ) as TextSpan;
+      willingSpan = findSpan(richText, '“I am willing,”');
       expect(willingSpan.style?.color, equals(const Color(0xFFB71C1C)));
     },
   );
