@@ -7,23 +7,49 @@ import 'package:bsb/ui/audio/audio_download_progress_indicator.dart';
 import 'package:bsb/ui/audio/audio_voice_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+Object? _activeExpandedSheetOwner;
+
 /// Opens the expanded full-featured audio player bottom sheet.
 Future<void> showAudioPlayerModalSheet(
   BuildContext context,
   AudioPlaybackManager manager,
-) {
-  return showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (context) => AudioPlayerModalSheet(manager: manager),
-  );
+) async {
+  final owner = Object();
+  _activeExpandedSheetOwner = owner;
+  try {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => AudioPlayerModalSheet(
+        manager: manager,
+        onSheetHeightChanged: (height) {
+          if (identical(_activeExpandedSheetOwner, owner) &&
+              manager.expandedPlayerHeightNotifier.value != height) {
+            manager.expandedPlayerHeightNotifier.value = height;
+          }
+        },
+      ),
+    );
+  } finally {
+    if (identical(_activeExpandedSheetOwner, owner)) {
+      _activeExpandedSheetOwner = null;
+      if (manager.expandedPlayerHeightNotifier.value != 0.0) {
+        manager.expandedPlayerHeightNotifier.value = 0.0;
+      }
+    }
+  }
 }
 
 class AudioPlayerModalSheet extends StatefulWidget {
   final AudioPlaybackManager manager;
+  final ValueChanged<double>? onSheetHeightChanged;
 
-  const AudioPlayerModalSheet({super.key, required this.manager});
+  const AudioPlayerModalSheet({
+    super.key,
+    required this.manager,
+    this.onSheetHeightChanged,
+  });
 
   @override
   State<AudioPlayerModalSheet> createState() => _AudioPlayerModalSheetState();
@@ -31,8 +57,35 @@ class AudioPlayerModalSheet extends StatefulWidget {
 
 class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
   AudioPlaybackManager get manager => widget.manager;
+  final _sheetKey = GlobalKey();
+  bool _heightReportScheduled = false;
   bool _isScrubbing = false;
   int? _scrubVerse;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSheetHeightReport();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleSheetHeightReport();
+  }
+
+  void _scheduleSheetHeightReport() {
+    if (widget.onSheetHeightChanged == null || _heightReportScheduled) return;
+    _heightReportScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _heightReportScheduled = false;
+      if (!mounted) return;
+      final box = _sheetKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        widget.onSheetHeightChanged?.call(box.size.height);
+      }
+    });
+  }
 
   void _updateScrubPosition(Duration position) {
     final verse = manager.currentTimings?.verseAt(position);
@@ -454,11 +507,18 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _scheduleSheetHeightReport();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: Container(
+          key: _sheetKey,
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
@@ -828,6 +888,8 @@ class _AudioPlayerModalSheetState extends State<AudioPlayerModalSheet> {
               },
             ),
           ),
+        ),
+      ),
         ),
       ),
     );

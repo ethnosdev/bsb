@@ -349,6 +349,18 @@ class _ChapterTextState extends State<ChapterText>
       _pointerMovedBeyondSlop = false;
       manager.requestText(bookId: widget.bookId, chapter: widget.chapter);
     }
+    if (oldWidget.isDistractionFree &&
+        !widget.isDistractionFree &&
+        _isActive) {
+      final activeVerse = _activeAudioVerse();
+      if (activeVerse != null && activeVerse > 0) {
+        if (_isAutoScrollPaused) {
+          _scheduleOffScreenCheck(activeVerse);
+        } else {
+          _scheduleAudioAutoScroll(activeVerse);
+        }
+      }
+    }
     if (widget.targetSection == null) {
       _sectionScrollTimer?.cancel();
       _lastScrolledSection = null;
@@ -805,6 +817,9 @@ class _ChapterTextState extends State<ChapterText>
     _audioManager = getIt<AudioPlaybackManager>();
     _audioManager!.isPlayerVisible.addListener(_onAudioStateChanged);
     _audioManager!.currentVerseNotifier.addListener(_onAudioStateChanged);
+    _audioManager!.expandedPlayerHeightNotifier.addListener(
+      _onExpandedPlayerHeightChanged,
+    );
     _audioMediaSub = _audioManager!.mediaItemStream.listen((item) {
       _audioMediaItem = item;
       final bookId = item?.extras?['bookId'] as int?;
@@ -826,7 +841,21 @@ class _ChapterTextState extends State<ChapterText>
     _lastAudioMediaChapter = null;
     _audioManager?.isPlayerVisible.removeListener(_onAudioStateChanged);
     _audioManager?.currentVerseNotifier.removeListener(_onAudioStateChanged);
+    _audioManager?.expandedPlayerHeightNotifier.removeListener(
+      _onExpandedPlayerHeightChanged,
+    );
     _audioManager = null;
+  }
+
+  void _onExpandedPlayerHeightChanged() {
+    if (!mounted || !_isActive) return;
+    final activeVerse = _activeAudioVerse();
+    if (activeVerse == null || activeVerse <= 0) return;
+    if (_isAutoScrollPaused) {
+      _scheduleOffScreenCheck(activeVerse);
+    } else {
+      _scheduleAudioAutoScroll(activeVerse);
+    }
   }
 
   (int?, int?) _loadedAudioChapter() {
@@ -1042,12 +1071,35 @@ class _ChapterTextState extends State<ChapterText>
     return (minTop!, maxBottom!);
   }
 
+  double _expandedPlayerOverlap(double viewportHeight) {
+    final sheetHeight =
+        _audioManager?.expandedPlayerHeightNotifier.value ?? 0.0;
+    if (sheetHeight <= 0.0 || !mounted) return 0.0;
+    final screenHeight = _lastScreenHeight ?? MediaQuery.sizeOf(context).height;
+    final sheetTopGlobal = screenHeight - sheetHeight;
+    final storageContext = _scrollController.position.context.storageContext;
+    final scrollBox = storageContext.findRenderObject() as RenderBox?;
+    if (scrollBox != null && scrollBox.hasSize && scrollBox.attached) {
+      final scrollBottomGlobal = scrollBox
+          .localToGlobal(Offset(0, viewportHeight))
+          .dy;
+      return (scrollBottomGlobal - sheetTopGlobal).clamp(0.0, viewportHeight);
+    }
+    return sheetHeight.clamp(0.0, viewportHeight);
+  }
+
   bool _isVerseOutsideViewport(double verseTop, double verseBottom) {
     final scrollOffset = _scrollController.offset;
     final viewportHeight = _scrollController.position.viewportDimension;
+    final bottomObscured = _expandedPlayerOverlap(viewportHeight);
+    // _getVerseVerticalBounds returns offsets relative to the content Column,
+    // which is shifted down inside the scroll view by _topPadding.
+    final scrollVerseTop = verseTop + _topPadding;
+    final scrollVerseBottom = verseBottom + _topPadding;
     final visibleTop = scrollOffset + _topPadding;
-    final visibleBottom = scrollOffset + viewportHeight;
-    return verseTop < visibleTop + 8.0 || verseBottom > visibleBottom - 24.0;
+    final visibleBottom = scrollOffset + viewportHeight - bottomObscured;
+    return scrollVerseTop < visibleTop + 8.0 ||
+        scrollVerseBottom > visibleBottom - 24.0;
   }
 
   void _autoScrollToVerseIfNeeded(int verse, {bool force = false}) {
@@ -1068,7 +1120,8 @@ class _ChapterTextState extends State<ChapterText>
 
     final maxScroll = _scrollController.position.maxScrollExtent;
     const double topMargin = 16.0;
-    final targetOffset = (bounds.$1 - _topPadding - topMargin).clamp(
+    final scrollVerseTop = bounds.$1 + _topPadding;
+    final targetOffset = (scrollVerseTop - _topPadding - topMargin).clamp(
       0.0,
       maxScroll,
     );

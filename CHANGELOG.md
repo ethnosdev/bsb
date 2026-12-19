@@ -11,6 +11,7 @@
 - Improved links from other apps so they can use standard book abbreviations (like `GEN` or `JHN`).
 - Updated the audio player progress bar.
 - Smoother, faster swiping between chapters.
+- Fix text auto-scrolling during audio playback. 
 
 # 2.9.0 - 2026.11.19
 

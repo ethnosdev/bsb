@@ -586,6 +586,10 @@ class _FakePlayAudioManager implements AudioPlaybackManager {
   final ValueNotifier<int?> currentVerseNotifier = ValueNotifier<int?>(null);
 
   @override
+  final ValueNotifier<double> expandedPlayerHeightNotifier =
+      ValueNotifier<double>(0.0);
+
+  @override
   final ValueNotifier<String?> audioTabIdNotifier = ValueNotifier<String?>(
     null,
   );

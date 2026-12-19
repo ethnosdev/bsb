@@ -50,6 +50,8 @@ class AudioPlaybackManager {
     null,
   );
   final ValueNotifier<int?> currentVerseNotifier = ValueNotifier<int?>(null);
+  final ValueNotifier<double> expandedPlayerHeightNotifier =
+      ValueNotifier<double>(0.0);
 
   StreamSubscription<MediaItem?>? _mediaItemSub;
   StreamSubscription<Duration>? _positionSaveSub;
@@ -682,5 +684,6 @@ class AudioPlaybackManager {
     lockedVerseNotifier.dispose();
     audioTabIdNotifier.dispose();
     currentVerseNotifier.dispose();
+    expandedPlayerHeightNotifier.dispose();
   }
 }

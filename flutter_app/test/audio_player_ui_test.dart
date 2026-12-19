@@ -151,6 +151,10 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
   @override
   final ValueNotifier<int?> currentVerseNotifier = ValueNotifier<int?>(null);
 
+  @override
+  final ValueNotifier<double> expandedPlayerHeightNotifier =
+      ValueNotifier<double>(0.0);
+
   ChapterTimings? fakeTimings;
 
   @override
@@ -374,6 +378,7 @@ class FakeAudioPlaybackManager implements AudioPlaybackManager {
     lockedVerseNotifier.dispose();
     audioTabIdNotifier.dispose();
     currentVerseNotifier.dispose();
+    expandedPlayerHeightNotifier.dispose();
     playbackStateSubject.close();
     mediaItemSubject.close();
     positionDataSubject.close();
@@ -1544,6 +1549,251 @@ void main() {
       await tester.pump();
       expect(audioManager.playCalled, isFalse);
       expect(audioManager.pauseCalled, isFalse);
+    },
+  );
+
+  double? findVerseGlobalDy(WidgetTester tester, int verse) {
+    final rootRenderObject = tester.renderObject(find.byType(ChapterText));
+    double? dy;
+    final target = verse.toString();
+    void visit(RenderObject node) {
+      if (dy != null) return;
+      if (node is RenderVerseNumber && node.number == target) {
+        dy = node.localToGlobal(Offset.zero).dy;
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    rootRenderObject.visitChildren(visit);
+    return dy;
+  }
+
+  List<UsfmLine> buildScrollableChapterLines() {
+    return List.generate(
+      40,
+      (i) => UsfmLine(
+        bookChapterVerse: 1001000 + (i + 1),
+        text:
+            'In verse ${i + 1}, here is plenty of text so the chapter scrolls well past the bottom of the screen. ' *
+            2,
+        format: (i % 2 == 0) ? ParagraphFormat.p : ParagraphFormat.m,
+      ),
+    );
+  }
+
+  testWidgets(
+    'Auto-scroll with extendBodyBehindAppBar places verse ~32px below app bar and keeps spot in distraction-free mode',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 47.0);
+      addTearDown(tester.view.reset);
+
+      final db = getIt<DatabaseHelper>() as FakeDatabaseHelper;
+      db.chapterLines = buildScrollableChapterLines();
+
+      audioManager.isPlayerVisible.value = true;
+      audioManager.currentVerseNotifier.value = 1;
+
+      const statusBarHeight = 47.0;
+      const expectedAppBarBottom = statusBarHeight + kToolbarHeight; // 103.0
+      final isDistractionFree = ValueNotifier<bool>(false);
+      addTearDown(isDistractionFree.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder<bool>(
+            valueListenable: isDistractionFree,
+            builder: (context, distractionFree, _) {
+              return Scaffold(
+                extendBodyBehindAppBar: true,
+                appBar: distractionFree ? null : AppBar(title: const Text('B')),
+                body: ChapterText(
+                  bookId: 1,
+                  chapter: 1,
+                  isDistractionFree: distractionFree,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      audioManager.currentVerseNotifier.value = 20;
+      await tester.pumpAndSettle();
+
+      final verse20Dy = findVerseGlobalDy(tester, 20);
+      expect(verse20Dy, isNotNull);
+      // Should sit ~32px below the app bar (103 + 32 = 135), NOT 254.
+      expect(verse20Dy!, closeTo(expectedAppBarBottom + 32.0, 2.0));
+
+      // Entering distraction-free keeps the same alignment target.
+      isDistractionFree.value = true;
+      await tester.pumpAndSettle();
+      audioManager.currentVerseNotifier.value = 25;
+      await tester.pumpAndSettle();
+
+      final verse25Dy = findVerseGlobalDy(tester, 25);
+      expect(verse25Dy, isNotNull);
+      expect(verse25Dy!, closeTo(expectedAppBarBottom + 32.0, 2.0));
+    },
+  );
+
+  testWidgets(
+    'Mini audio player immediately scrolls covered verse up and scrolls before verses go behind it',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 47.0);
+      addTearDown(tester.view.reset);
+
+      final db = getIt<DatabaseHelper>() as FakeDatabaseHelper;
+      db.chapterLines = buildScrollableChapterLines();
+
+      const statusBarHeight = 47.0;
+      const expectedAppBarBottom = statusBarHeight + kToolbarHeight; // 103.0
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder<bool>(
+            valueListenable: audioManager.isPlayerVisible,
+            builder: (context, visible, _) {
+              return Scaffold(
+                extendBodyBehindAppBar: true,
+                appBar: AppBar(title: const Text('B')),
+                body: const ChapterText(bookId: 1, chapter: 1),
+                bottomNavigationBar: visible
+                    ? AudioPlayerBottomBar(manager: audioManager)
+                    : null,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Find a verse in the bottom 55px (covered once the mini player opens).
+      int? coveredVerse;
+      for (int v = 1; v <= 40; v++) {
+        final dy = findVerseGlobalDy(tester, v);
+        if (dy != null && dy > 745.0 && dy < 795.0) {
+          coveredVerse = v;
+          break;
+        }
+      }
+      expect(coveredVerse, isNotNull);
+
+      // Opening the mini player on that verse should immediately scroll it up.
+      audioManager.currentVerseNotifier.value = coveredVerse;
+      audioManager.isPlayerVisible.value = true;
+      await tester.pumpAndSettle();
+
+      final scrolledDy = findVerseGlobalDy(tester, coveredVerse!);
+      expect(scrolledDy, isNotNull);
+      expect(scrolledDy!, closeTo(expectedAppBarBottom + 32.0, 2.0));
+
+      // Verify a verse positioned just above/at the mini player top triggers scrolling.
+      final miniPlayerTop = tester.getTopLeft(find.byType(AudioPlayerBottomBar)).dy;
+      int? nextLowVerse;
+      for (int v = coveredVerse + 1; v <= 40; v++) {
+        final dy = findVerseGlobalDy(tester, v);
+        if (dy != null && dy > miniPlayerTop - 20.0) {
+          nextLowVerse = v;
+          break;
+        }
+      }
+      expect(nextLowVerse, isNotNull);
+
+      audioManager.currentVerseNotifier.value = nextLowVerse;
+      await tester.pumpAndSettle();
+
+      final nextScrolledDy = findVerseGlobalDy(tester, nextLowVerse!);
+      expect(nextScrolledDy, isNotNull);
+      expect(nextScrolledDy!, closeTo(expectedAppBarBottom + 32.0, 2.0));
+    },
+  );
+
+  testWidgets(
+    'Expanded audio player sheet immediately scrolls covered verse up and resets height on close',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 47.0);
+      addTearDown(tester.view.reset);
+
+      final db = getIt<DatabaseHelper>() as FakeDatabaseHelper;
+      db.chapterLines = List.generate(
+        60,
+        (i) => UsfmLine(
+          bookChapterVerse: 1001000 + (i + 1),
+          text: 'Verse ${i + 1} short line.',
+          format: ParagraphFormat.p,
+        ),
+      );
+
+      const statusBarHeight = 47.0;
+      const expectedAppBarBottom = statusBarHeight + kToolbarHeight; // 103.0
+
+      audioManager.isPlayerVisible.value = true;
+      audioManager.currentVerseNotifier.value = 1;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              return Scaffold(
+                extendBodyBehindAppBar: true,
+                appBar: AppBar(title: const Text('B')),
+                body: const ChapterText(bookId: 1, chapter: 1),
+                bottomNavigationBar: AudioPlayerBottomBar(
+                  manager: audioManager,
+                  onOpenExpandedSheet: () =>
+                      showAudioPlayerModalSheet(context, audioManager),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pick a verse completely above the mini player, yet behind the expanded sheet.
+      final miniPlayerTop = tester.getTopLeft(find.byType(AudioPlayerBottomBar)).dy;
+      int? coveredVerse;
+      for (int v = 1; v <= 60; v++) {
+        final dy = findVerseGlobalDy(tester, v);
+        if (dy != null && dy > 600.0 && dy < miniPlayerTop - 60.0) {
+          coveredVerse = v;
+          break;
+        }
+      }
+      expect(coveredVerse, isNotNull);
+
+      audioManager.currentVerseNotifier.value = coveredVerse;
+      await tester.pumpAndSettle();
+
+      // Still visible above the mini player before opening expanded sheet.
+      final dyBeforeSheet = findVerseGlobalDy(tester, coveredVerse!);
+      expect(dyBeforeSheet, isNotNull);
+      expect(dyBeforeSheet!, greaterThan(600.0));
+
+      // Open the expanded sheet by tapping the mini player title.
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AudioPlayerModalSheet), findsOneWidget);
+      expect(audioManager.expandedPlayerHeightNotifier.value, greaterThan(0.0));
+
+      final dyWithSheetOpen = findVerseGlobalDy(tester, coveredVerse);
+      expect(dyWithSheetOpen, isNotNull);
+      expect(dyWithSheetOpen!, closeTo(expectedAppBarBottom + 32.0, 2.0));
+
+      // Closing the sheet resets expandedPlayerHeightNotifier back to 0.
+      Navigator.of(tester.element(find.byType(AudioPlayerModalSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(audioManager.expandedPlayerHeightNotifier.value, 0.0);
     },
   );
 }
