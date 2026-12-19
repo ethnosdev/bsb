@@ -18,6 +18,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   late final PlaylistShareHandler _shareHandler;
   List<Playlist> _playlists = [];
   bool _isLoading = true;
+  String? _loadError;
   bool _isEditorOrPresentationOpen = false;
 
   @override
@@ -37,54 +38,33 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
 
   Future<void> _loadPlaylists() async {
     if (_isEditorOrPresentationOpen) return;
-    final list = await _playlistService.getPlaylists();
-    if (mounted) {
-      setState(() {
-        _playlists = list;
-        _isLoading = false;
-      });
+    try {
+      final list = await _playlistService.getPlaylists();
+      if (mounted) {
+        setState(() {
+          _playlists = list;
+          _loadError = null;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadError = 'Unable to load playlists.';
+          _isLoading = false;
+        });
+      }
     }
   }
 
   Future<void> _createPlaylist() async {
-    final titleController = TextEditingController();
-
-    final created = await showDialog<bool>(
+    final title = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Create New Playlist'),
-        content: TextField(
-          controller: titleController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Playlist Title',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (_) {
-            if (titleController.text.trim().isNotEmpty) {
-              Navigator.of(ctx).pop(true);
-            }
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (titleController.text.trim().isNotEmpty) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
+      builder: (_) => const _CreatePlaylistDialog(),
     );
 
-    if (created == true && mounted) {
-      final newPlaylist = Playlist(title: titleController.text.trim());
+    if (title != null && title.isNotEmpty && mounted) {
+      final newPlaylist = Playlist(title: title);
       await _playlistService.savePlaylist(newPlaylist);
 
       if (mounted) {
@@ -211,6 +191,29 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_loadError!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton.tonal(
+                      onPressed: () {
+                        setState(() {
+                          _isLoading = true;
+                          _loadError = null;
+                        });
+                        _loadPlaylists();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
           : _playlists.isEmpty
           ? Center(
               child: Padding(
@@ -349,6 +352,53 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               child: const Icon(Icons.add),
             )
           : null,
+    );
+  }
+}
+
+class _CreatePlaylistDialog extends StatefulWidget {
+  const _CreatePlaylistDialog();
+
+  @override
+  State<_CreatePlaylistDialog> createState() => _CreatePlaylistDialogState();
+}
+
+class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
+  final TextEditingController _titleController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _titleController.text.trim();
+    if (trimmed.isNotEmpty) {
+      Navigator.of(context).pop(trimmed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Create New Playlist'),
+      content: TextField(
+        controller: _titleController,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Playlist Title',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Create')),
+      ],
     );
   }
 }

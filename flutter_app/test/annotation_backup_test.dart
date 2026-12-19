@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:bsb/infrastructure/annotation_backup.dart';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
-
+import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/reading_plan_models.dart';
 
 import 'annotation_service_test.dart';
@@ -228,6 +228,53 @@ void main() {
       expect(md, contains('> For God so loved the world'));
       expect(md, contains('A pivotal verse on God\'s unconditional love.'));
     });
+
+    test(
+      'toMarkdown formats multi-line blockquotes, playlist noteTitle, and plan title',
+      () {
+        final backup = AnnotationBackup(
+          exportedAt: DateTime(2026, 9, 10),
+          highlights: [
+            sampleHighlight.copyWith(text: 'Line 1\nLine 2\r\nLine 3'),
+          ],
+          notes: [
+            sampleNote.copyWith(passageText: 'Quote A\nQuote B'),
+          ],
+          playlists: [
+            Playlist(
+              id: 'p-md',
+              title: 'My Study',
+              items: [
+                PlaylistItem.note(
+                  id: 'n-md',
+                  title: 'Key Point',
+                  text: 'First line\nSecond line',
+                  orderIndex: 0,
+                ),
+              ],
+            ),
+          ],
+          readingPlans: [
+            UserPlanProgress(
+              planId: 'through_the_bible_finish_in_year',
+              trackId: 'through_the_bible',
+              paceId: 'finish_in_year',
+              totalDays: 365,
+              startedAt: DateTime(2026, 1, 1),
+              completedDays: {1},
+              completedReadingIds: const {},
+              isActive: true,
+            ),
+          ],
+        );
+
+        final md = backup.toMarkdown();
+        expect(md, contains('> Line 1\n> Line 2\n> Line 3'));
+        expect(md, contains('> Quote A\n> Quote B'));
+        expect(md, contains('> **Key Point**\n> First line\n> Second line'));
+        expect(md, contains('### Through the Bible in a Year'));
+      },
+    );
   });
 
   group('AnnotationService Backup & Restore', () {

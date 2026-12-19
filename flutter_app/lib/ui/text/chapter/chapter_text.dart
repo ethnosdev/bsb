@@ -1255,11 +1255,28 @@ class _ChapterTextState extends State<ChapterText>
 
         final reading = currentDay.readings[readingIndex];
         final isCompleted = progress.isReadingCompleted(nextDayNum, reading);
-
         final isLastChapterOfReading = widget.chapter == reading.endChapter;
-        final isLastReadingOfDay =
-            readingIndex == currentDay.readings.length - 1;
-        final isFinished = isLastReadingOfDay && isLastChapterOfReading;
+
+        // Remaining unread readings in this day: prefer ones after current, then wrap
+        // around to earlier unread readings so jumping to the last reading doesn't
+        // falsely declare the entire day completed.
+        final remainingUnreadReadings = <PlanReading>[
+          for (int i = readingIndex + 1; i < currentDay.readings.length; i++)
+            if (!progress.isReadingCompleted(
+              nextDayNum,
+              currentDay.readings[i],
+            ))
+              currentDay.readings[i],
+          for (int i = 0; i < readingIndex; i++)
+            if (!progress.isReadingCompleted(
+              nextDayNum,
+              currentDay.readings[i],
+            ))
+              currentDay.readings[i],
+        ];
+
+        final completesDay =
+            isLastChapterOfReading && remainingUnreadReadings.isEmpty;
 
         return Padding(
           padding: const EdgeInsets.only(top: 48.0, bottom: 24.0),
@@ -1292,13 +1309,12 @@ class _ChapterTextState extends State<ChapterText>
                       await service.toggleReadingComplete(nextDayNum, reading);
                     }
 
-                    if (!isFinished) {
+                    if (!completesDay) {
                       int nextBookId = widget.bookId;
                       int nextChapter = widget.chapter + 1;
 
                       if (isLastChapterOfReading) {
-                        final nextReading =
-                            currentDay.readings[readingIndex + 1];
+                        final nextReading = remainingUnreadReadings.first;
                         nextBookId = nextReading.bookId;
                         nextChapter = nextReading.startChapter;
                       }
@@ -1313,7 +1329,11 @@ class _ChapterTextState extends State<ChapterText>
                         );
                       }
                     } else {
-                      if (context.mounted) {
+                      final updatedProgress =
+                          service.activeProgressNotifier.value;
+                      final isActuallyComplete =
+                          updatedProgress?.isDayCompleted(currentDay) ?? false;
+                      if (isActuallyComplete && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text('Day $nextDayNum completed!'),
@@ -1324,7 +1344,7 @@ class _ChapterTextState extends State<ChapterText>
                       }
                     }
                   },
-                  child: Text(isFinished ? 'Finished' : 'Next Chapter'),
+                  child: Text(completesDay ? 'Finished' : 'Next Chapter'),
                 ),
               ],
             ),
@@ -1735,20 +1755,16 @@ class _ChapterTextState extends State<ChapterText>
       title: ref.toString(),
       passageText: passageText,
       content: note.content,
-      onSave: (newContent) {
-        manager.saveNote(
-          bookId: note.bookId,
-          chapter: note.chapter,
-          startWordId: note.startWordId,
-          endWordId: note.endWordId,
-          content: newContent,
-          passageText: passageText,
-          existingNoteId: note.id,
-        );
-      },
-      onDelete: () {
-        manager.deleteNote(note.id);
-      },
+      onSave: (newContent) => manager.saveNote(
+        bookId: note.bookId,
+        chapter: note.chapter,
+        startWordId: note.startWordId,
+        endWordId: note.endWordId,
+        content: newContent,
+        passageText: passageText,
+        existingNoteId: note.id,
+      ),
+      onDelete: () => manager.deleteNote(note.id),
     );
   }
 

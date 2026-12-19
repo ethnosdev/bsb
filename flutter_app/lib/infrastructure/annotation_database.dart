@@ -7,6 +7,7 @@ import 'annotation_backup.dart';
 import 'annotation_models.dart';
 import 'playlist_models.dart';
 import 'reading_plan_models.dart';
+import 'reading_plan_service.dart';
 
 class AnnotationDatabaseHelper {
   static const _databaseName = "user_annotations.db";
@@ -22,11 +23,24 @@ class AnnotationDatabaseHelper {
        _databaseFactoryOverride = databaseFactory;
 
   Database? _db;
+  Future<Database>? _initFuture;
 
-  Future<Database> get database async {
-    if (_db != null) return _db!;
-    _db = await _initDatabase();
-    return _db!;
+  Future<Database> get database {
+    if (_db != null && _db!.isOpen) return Future.value(_db!);
+    return _initFuture ??= _initDatabase().then(
+      (db) {
+        _db = db;
+        return db;
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _initFuture = null;
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
+  }
+
+  Future<void> _onConfigure(Database db) async {
+    await db.execute('PRAGMA foreign_keys = ON');
   }
 
   Future<Database> _initDatabase() async {
@@ -43,6 +57,7 @@ class AnnotationDatabaseHelper {
         path,
         options: OpenDatabaseOptions(
           version: _databaseVersion,
+          onConfigure: _onConfigure,
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
         ),
@@ -52,6 +67,7 @@ class AnnotationDatabaseHelper {
     return await openDatabase(
       path,
       version: _databaseVersion,
+      onConfigure: _onConfigure,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -467,9 +483,38 @@ class AnnotationDatabaseHelper {
           await _savePlaylistInTxn(txn, p);
         }
 
-        final dedupedPlans = <String, UserPlanProgress>{
-          for (final rp in backup.readingPlans) rp.planId: rp,
-        };
+        final dedupedPlans = <String, UserPlanProgress>{};
+        for (final rawRp in backup.readingPlans) {
+          final incoming = ReadingPlanService.normalizeProgress(rawRp);
+          final existing = dedupedPlans[incoming.planId];
+          if (existing == null) {
+            dedupedPlans[incoming.planId] = incoming;
+          } else {
+            dedupedPlans[incoming.planId] = ReadingPlanService.normalizeProgress(
+              existing.copyWith(
+                completedDays: {
+                  ...existing.completedDays,
+                  ...incoming.completedDays,
+                },
+                completedReadingIds: {
+                  ...existing.completedReadingIds,
+                  ...incoming.completedReadingIds,
+                },
+                startedAt: incoming.startedAt.isBefore(existing.startedAt)
+                    ? incoming.startedAt
+                    : existing.startedAt,
+                lastReadAt: (existing.lastReadAt == null)
+                    ? incoming.lastReadAt
+                    : (incoming.lastReadAt == null
+                          ? existing.lastReadAt
+                          : (incoming.lastReadAt!.isAfter(existing.lastReadAt!)
+                                ? incoming.lastReadAt
+                                : existing.lastReadAt)),
+                isActive: existing.isActive || incoming.isActive,
+              ),
+            );
+          }
+        }
         final normalizedPlans = normalizeActivePlans(dedupedPlans.values);
         if (normalizedPlans.isNotEmpty) {
           final batch = txn.batch();
@@ -571,21 +616,60 @@ class AnnotationDatabaseHelper {
         }
       }
 
-      // 4. Reading Plans + single-active-plan invariant
+      // 4. Reading Plans + legacy ID migration + reconciliation + single-active-plan invariant
       final existingPlanMaps = await txn.query('reading_plan_progress');
       final mergedPlans = <String, UserPlanProgress>{};
+      final legacyIdsToDelete = <String>[];
+      final touchedPlanIds = <String>{};
       String? existingActivePlanId;
       for (final m in existingPlanMaps) {
-        final plan = UserPlanProgress.fromMap(m);
-        mergedPlans[plan.planId] = plan;
-        if (plan.isActive && existingActivePlanId == null) {
-          existingActivePlanId = plan.planId;
+        final rawPlan = UserPlanProgress.fromMap(m);
+        final canonicalId = ReadingPlanService.canonicalizePlanId(
+          rawPlan.planId,
+        );
+        final normalized = ReadingPlanService.normalizeProgress(rawPlan);
+        if (canonicalId != rawPlan.planId) {
+          legacyIdsToDelete.add(rawPlan.planId);
+          touchedPlanIds.add(canonicalId);
+        }
+        final prior = mergedPlans[canonicalId];
+        if (prior == null) {
+          mergedPlans[canonicalId] = normalized;
+        } else {
+          mergedPlans[canonicalId] = ReadingPlanService.normalizeProgress(
+            prior.copyWith(
+              completedDays: {
+                ...prior.completedDays,
+                ...normalized.completedDays,
+              },
+              completedReadingIds: {
+                ...prior.completedReadingIds,
+                ...normalized.completedReadingIds,
+              },
+              startedAt: normalized.startedAt.isBefore(prior.startedAt)
+                  ? normalized.startedAt
+                  : prior.startedAt,
+              lastReadAt: (prior.lastReadAt == null)
+                  ? normalized.lastReadAt
+                  : (normalized.lastReadAt == null
+                        ? prior.lastReadAt
+                        : (normalized.lastReadAt!.isAfter(prior.lastReadAt!)
+                              ? normalized.lastReadAt
+                              : prior.lastReadAt)),
+              isActive: prior.isActive || normalized.isActive,
+            ),
+          );
+          touchedPlanIds.add(canonicalId);
+        }
+        if (mergedPlans[canonicalId]!.isActive &&
+            existingActivePlanId == null) {
+          existingActivePlanId = canonicalId;
         }
       }
 
-      final touchedPlanIds = <String>{};
       int readingPlansCount = 0;
-      for (final rp in backup.readingPlans) {
+      for (final rawRp in backup.readingPlans) {
+        final rp = ReadingPlanService.normalizeProgress(rawRp);
         final existing = mergedPlans[rp.planId];
         if (existing == null) {
           mergedPlans[rp.planId] = rp;
@@ -604,11 +688,16 @@ class AnnotationDatabaseHelper {
                     : (rp.lastReadAt!.isAfter(existing.lastReadAt!)
                           ? rp.lastReadAt
                           : existing.lastReadAt));
-          mergedPlans[rp.planId] = existing.copyWith(
-            completedDays: mergedDays,
-            completedReadingIds: mergedReadings,
-            lastReadAt: latestReadAt,
-            isActive: existing.isActive || rp.isActive,
+          mergedPlans[rp.planId] = ReadingPlanService.normalizeProgress(
+            existing.copyWith(
+              completedDays: mergedDays,
+              completedReadingIds: mergedReadings,
+              startedAt: rp.startedAt.isBefore(existing.startedAt)
+                  ? rp.startedAt
+                  : existing.startedAt,
+              lastReadAt: latestReadAt,
+              isActive: existing.isActive || rp.isActive,
+            ),
           );
           touchedPlanIds.add(rp.planId);
           readingPlansCount++;
@@ -621,6 +710,14 @@ class AnnotationDatabaseHelper {
       );
       final planBatch = txn.batch();
       bool hasPlanWrites = false;
+      for (final legacyId in legacyIdsToDelete) {
+        planBatch.delete(
+          'reading_plan_progress',
+          where: 'plan_id = ?',
+          whereArgs: [legacyId],
+        );
+        hasPlanWrites = true;
+      }
       for (final plan in normalizedPlans) {
         final before = mergedPlans[plan.planId];
         if (touchedPlanIds.contains(plan.planId) ||
@@ -810,6 +907,7 @@ class AnnotationDatabaseHelper {
   }
 
   Future<void> close() async {
+    _initFuture = null;
     if (_db != null && _db!.isOpen) {
       await _db!.close();
       _db = null;

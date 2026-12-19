@@ -1,11 +1,12 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:convert';
 
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/ui/playlists/playlist_share_handler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('Playlist Sharing & URL Compression', () {
@@ -118,5 +119,156 @@ void main() {
       expect(decoded!.title, 'Faith and Works');
       expect(decoded.items.first.noteText, 'James 2 reflection');
     });
+  });
+
+  group('PlaylistShareHandler content:// & URI error handling', () {
+    const channel = MethodChannel('dev.ethnos.bsb/content_uri');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Widget wrapHandler(
+      Future<void> Function(BuildContext context) onPressed,
+    ) {
+      return MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => onPressed(context),
+              child: const Text('Trigger'),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets(
+      'handleFileUri reads valid content:// JSON via MethodChannel and shows import dialog',
+      (tester) async {
+        final playlist = Playlist(
+          id: 'p-content-1',
+          title: 'Shared Content Playlist',
+          items: [
+            PlaylistItem.note(
+              id: 'n1',
+              text: 'Hello from content URI',
+              orderIndex: 0,
+            ),
+          ],
+        );
+        final bytes = Uint8List.fromList(utf8.encode(playlist.toJson()));
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              if (call.method == 'readContentUri') {
+                return bytes;
+              }
+              return null;
+            });
+
+        final handler = PlaylistShareHandler();
+        await tester.pumpWidget(
+          wrapHandler(
+            (ctx) => handler.handleFileUri(
+              ctx,
+              Uri.parse('content://com.example/test.bsbplaylist'),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Trigger'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Import Playlist'), findsOneWidget);
+        expect(find.text('Shared Content Playlist'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'handleFileUri shows Import Failed dialog on FILE_TOO_LARGE',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              throw PlatformException(
+                code: 'FILE_TOO_LARGE',
+                message: 'Too large',
+              );
+            });
+
+        final handler = PlaylistShareHandler();
+        await tester.pumpWidget(
+          wrapHandler(
+            (ctx) => handler.handleFileUri(
+              ctx,
+              Uri.parse('content://com.example/big.bsbplaylist'),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Trigger'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Import Failed'), findsOneWidget);
+        expect(
+          find.text('This playlist file is too large to import (max 2 MB).'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'handleFileUri shows Import Failed dialog on IO_ERROR',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              throw PlatformException(
+                code: 'IO_ERROR',
+                message: 'Unable to read stream',
+              );
+            });
+
+        final handler = PlaylistShareHandler();
+        await tester.pumpWidget(
+          wrapHandler(
+            (ctx) => handler.handleFileUri(
+              ctx,
+              Uri.parse('content://com.example/broken.bsbplaylist'),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Trigger'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Import Failed'), findsOneWidget);
+        expect(find.text('Unable to read stream'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'handlePlaylistUri shows Import Failed dialog for corrupt URL data',
+      (tester) async {
+        final handler = PlaylistShareHandler();
+        await tester.pumpWidget(
+          wrapHandler(
+            (ctx) => handler.handlePlaylistUri(
+              ctx,
+              Uri.parse('bsb://playlist?data=corrupt'),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Trigger'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Import Failed'), findsOneWidget);
+        expect(
+          find.text('This link does not contain a valid BSB playlist.'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

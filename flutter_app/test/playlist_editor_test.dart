@@ -389,4 +389,40 @@ void main() {
       expect(saved?.items.length, 1);
     },
   );
+
+  testWidgets(
+    'Clearing title on a titled playlist note persists noteTitle as null',
+    (tester) async {
+      final playlist = Playlist(
+        id: 'p-clear-title',
+        title: 'Clear Note Title',
+        items: [
+          PlaylistItem.note(
+            id: 'note-1',
+            title: 'Old Note Title',
+            text: 'Body text',
+            orderIndex: 0,
+          ),
+        ],
+      );
+      await playlistService.savePlaylist(playlist);
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistEditorPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Old Note Title'));
+      await tester.pumpAndSettle();
+
+      final titleField = find.widgetWithText(TextField, 'Old Note Title');
+      await tester.enterText(titleField, '');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      final saved = await playlistService.getPlaylist('p-clear-title');
+      expect(saved!.items.single.noteTitle, isNull);
+      expect(saved.items.single.noteText, 'Body text');
+    },
+  );
 }

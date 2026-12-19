@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/reference.dart';
@@ -576,6 +578,107 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Whole-chapter initialReference initializes endVerse to chapter verse count',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => PassageRangePickerDialog.show(
+                  context,
+                  initialReference: Reference(bookId: 19, chapter: 23),
+                ),
+                child: const Text('Open Picker'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Picker'));
+      await tester.pumpAndSettle();
+
+      final endVerseBtn = find.byKey(const ValueKey('passage_end_verse_button'));
+      expect(
+        find.descendant(of: endVerseBtn, matching: find.text('6')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Out-of-order getRange responses do not overwrite newer preview',
+    (tester) async {
+      final controlledDb = _ControlledRangeDbHelper();
+      await getIt.reset();
+      getIt.registerSingleton<DatabaseHelper>(controlledDb);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => PassageRangePickerDialog.show(
+                  context,
+                  initialReference: Reference(
+                    bookId: 43,
+                    chapter: 3,
+                    verse: 16,
+                  ),
+                ),
+                child: const Text('Open Picker'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Picker'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // First request (John 3:16) is still pending
+      final firstCompleter = controlledDb.completers['John 3:16']!;
+
+      // Change end verse to 17 -> fires second request (John 3:16–17)
+      await tester.tap(find.byKey(const ValueKey('passage_end_verse_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('keypad_1')));
+      await tester.tap(find.byKey(const ValueKey('keypad_7')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final secondCompleter = controlledDb.completers['John 3:16–17']!;
+
+      // Complete second request FIRST
+      secondCompleter.complete([
+        UsfmLine(
+          bookChapterVerse: 43003016,
+          text: 'Newer preview text',
+          format: ParagraphFormat.p,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Newer preview text'), findsOneWidget);
+
+      // Complete stale first request AFTER
+      firstCompleter.complete([
+        UsfmLine(
+          bookChapterVerse: 43003016,
+          text: 'Stale preview text',
+          format: ParagraphFormat.p,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Newer preview text'), findsOneWidget);
+      expect(find.text('Stale preview text'), findsNothing);
+    },
+  );
 }
 
 class _TestUsfmDatabaseHelper implements DatabaseHelper {
@@ -596,4 +699,24 @@ class _TestUsfmDatabaseHelper implements DatabaseHelper {
       format: ParagraphFormat.p,
     ),
   ];
+}
+
+class _ControlledRangeDbHelper implements DatabaseHelper {
+  final Map<String, Completer<List<UsfmLine>>> completers = {};
+
+  @override
+  bool get useBritishSpelling => false;
+
+  @override
+  void setUseBritishSpelling(bool enabled) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<List<UsfmLine>> getRange(Reference reference) {
+    final completer = Completer<List<UsfmLine>>();
+    completers[reference.toString()] = completer;
+    return completer.future;
+  }
 }

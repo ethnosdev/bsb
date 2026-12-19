@@ -528,7 +528,6 @@ class _HomePageState extends State<HomePage> {
                           key: ValueKey('playlist_${activeTab.playlistId}'),
                           playlistId: activeTab.playlistId,
                           embedded: true,
-                          isDistractionFree: _isDistractionFree,
                           onToggleDistractionFree: _toggleDistractionFree,
                         ),
                       )

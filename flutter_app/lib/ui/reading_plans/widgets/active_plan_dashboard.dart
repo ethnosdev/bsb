@@ -53,8 +53,9 @@ class _ActivePlanDashboardState extends State<ActivePlanDashboard> {
       widget.progress.totalDays,
     );
 
-    return Scaffold(
-      body: ScrollablePositionedList.builder(
+    return SafeArea(
+      top: false,
+      child: ScrollablePositionedList.builder(
         itemScrollController: _itemScrollController,
         padding: const EdgeInsets.only(top: 12, bottom: 32),
         itemCount:
@@ -139,6 +140,8 @@ class _ActivePlanDashboardState extends State<ActivePlanDashboard> {
                       Text(
                         isFinished
                             ? 'Plan Completed!'
+                            : remainingCount == 1
+                            ? '1 day remaining'
                             : '$remainingCount days remaining',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.textTheme.bodySmall?.color?.withValues(
@@ -161,38 +164,53 @@ class _ActivePlanDashboardState extends State<ActivePlanDashboard> {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                child: Card(
-                  color: theme.colorScheme.primaryContainer.withValues(
-                    alpha: 0.3,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.celebration_outlined,
-                          size: 48,
-                          color: theme.colorScheme.primary,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Card(
+                      color: theme.colorScheme.primaryContainer.withValues(
+                        alpha: 0.3,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.celebration_outlined,
+                              size: 48,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Congratulations!',
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'You have completed the entire reading plan.',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Congratulations!',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'You have completed the entire reading plan.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        'All Days',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               );
             }

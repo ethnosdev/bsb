@@ -27,7 +27,7 @@ import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/playlists/widgets/add_to_playlist_sheet.dart';
 import 'package:bsb/ui/text/highlight_palette_sheet.dart';
-import 'package:bsb/ui/text/note_editor_sheet.dart';
+import 'package:bsb/ui/text/note_viewer_sheet.dart';
 
 import 'screen_manager.dart';
 
@@ -740,12 +740,13 @@ class _TextScreenState extends State<TextScreen>
     final annotationService = getIt<AnnotationService>();
 
     bool acted = false;
-    await NoteEditorSheet.show(
+    await NoteViewerSheet.show(
       context: context,
       title: fullRef.toString(),
       passageText: bodyText,
+      content: '',
+      initialEditMode: true,
       onSave: (content) async {
-        acted = true;
         await annotationService.saveNote(
           bookId: reference.bookId,
           chapter: reference.chapter,
@@ -754,6 +755,7 @@ class _TextScreenState extends State<TextScreen>
           content: content,
           passageText: bodyText,
         );
+        acted = true;
       },
     );
     return acted;

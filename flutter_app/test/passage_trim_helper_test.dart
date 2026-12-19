@@ -209,13 +209,13 @@ void main() {
         final plainWords = extractWordsFromLines(plainLines);
         expect(
           plainWords.map((w) => w.word).toList(),
-          equals(['in', 'our', 'eyes’', '?”']),
+          equals(['in', 'our', 'eyes’?”']),
         );
 
         final trimmedPlain = trimPassageLines(
           plainLines,
           41012011000,
-          41012011003,
+          41012011002,
         );
         expect(trimmedPlain.single.text, equals('in our eyes’?”'));
 
@@ -226,13 +226,13 @@ void main() {
             format: ParagraphFormat.p,
           ),
         ];
-        final trimmedWj = trimPassageLines(wjLines, 41012011000, 41012011003);
+        final trimmedWj = trimPassageLines(wjLines, 41012011000, 41012011002);
         expect(trimmedWj.single.text, equals(r'\wj in our eyes’?”\wj*'));
 
         final trimmedMidWj = trimPassageLines(
           wjLines,
           41012011002,
-          41012011003,
+          41012011002,
         );
         expect(trimmedMidWj.single.text, equals(r'\wj eyes’?”\wj*'));
       },
@@ -276,5 +276,74 @@ void main() {
         }
       },
     );
+
+    test(
+      'extractWordsFromLines word IDs match UsfmParser on stripped lines',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 41012011,
+            text:
+                r'in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?” And they sought',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        final stripped = stripFootnotesFromLines(lines);
+        final parsedIds = UsfmParser.parse(stripped, showHeadings: false)
+            .paragraphs
+            .expand((p) => p.content)
+            .whereType<UsfmWord>()
+            .map((w) => w.id)
+            .toList();
+        final helperIds = extractWordsFromLines(lines)
+            .map((w) => w.wordId)
+            .toList();
+
+        expect(helperIds, equals(parsedIds));
+        expect(
+          extractWordsFromLines(lines).map((w) => w.word).toList(),
+          equals(['in', 'our', 'eyes’?”', 'And', 'they', 'sought']),
+        );
+      },
+    );
+
+    test('trimPassageLines strips trailing ParagraphFormat.b lines', () {
+      final lines = [
+        UsfmLine(
+          bookChapterVerse: 19023001,
+          text: 'The LORD is my shepherd',
+          format: ParagraphFormat.q1,
+        ),
+        UsfmLine(
+          bookChapterVerse: 19023001,
+          text: '',
+          format: ParagraphFormat.b,
+        ),
+      ];
+
+      final trimmed = trimPassageLines(lines, 19023001000, 19023001004);
+      expect(trimmed.length, equals(1));
+      expect(trimmed.single.format, equals(ParagraphFormat.q1));
+    });
+
+    test('canonicalizeWordId maps unstripped word IDs to canonical IDs', () {
+      final lines = [
+        UsfmLine(
+          bookChapterVerse: 41012011,
+          text:
+              r'in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?” And they',
+          format: ParagraphFormat.p,
+        ),
+      ];
+
+      // Unstripped: 0='in', 1='our', 2='eyes’', 3='?”', 4='And', 5='they'
+      // Stripped:   0='in', 1='our', 2='eyes’?”', 3='And', 4='they'
+      expect(canonicalizeWordId(lines, 41012011000), equals(41012011000));
+      expect(canonicalizeWordId(lines, 41012011002), equals(41012011002));
+      expect(canonicalizeWordId(lines, 41012011003), equals(41012011002));
+      expect(canonicalizeWordId(lines, 41012011004), equals(41012011003));
+      expect(canonicalizeWordId(lines, 41012011005), equals(41012011004));
+    });
   });
 }

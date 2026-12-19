@@ -6,7 +6,7 @@ import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/annotations/annotation_file_handler.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
-import 'package:bsb/ui/text/note_editor_sheet.dart';
+import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum AnnotationSortOrder {
@@ -36,6 +36,43 @@ class HighlightsAndNotesPage extends StatefulWidget {
 
   const HighlightsAndNotesPage({super.key, this.initialTabIndex = 0});
 
+  @visibleForTesting
+  static String formatAnnotationDate(DateTime dt, {DateTime? now}) {
+    final localDt = dt.toLocal();
+    final localNow = (now ?? DateTime.now()).toLocal();
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
+    final targetDay = DateTime(localDt.year, localDt.month, localDt.day);
+    final dayDiff = today.difference(targetDay).inDays;
+
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+
+    if (dayDiff == 0) {
+      final hour = localDt.hour % 12 == 0 ? 12 : localDt.hour % 12;
+      final period = localDt.hour >= 12 ? 'PM' : 'AM';
+      final minute = localDt.minute.toString().padLeft(2, '0');
+      return 'Today at $hour:$minute $period';
+    } else if (dayDiff == 1) {
+      return 'Yesterday';
+    } else if (localNow.year == localDt.year) {
+      return '${months[localDt.month - 1]} ${localDt.day}';
+    } else {
+      return '${months[localDt.month - 1]} ${localDt.day}, ${localDt.year}';
+    }
+  }
+
   @override
   State<HighlightsAndNotesPage> createState() => _HighlightsAndNotesPageState();
 }
@@ -52,6 +89,8 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
   List<Highlight> _highlights = [];
   List<Note> _notes = [];
   bool _isLoading = true;
+  String? _loadError;
+  int _loadGeneration = 0;
   late AnnotationSortOrder _sortOrder;
 
   bool _isSearching = false;
@@ -103,7 +142,11 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    final generation = ++_loadGeneration;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
 
     try {
       final highlights = await _annotationService.getAllHighlights(
@@ -113,7 +156,7 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
         orderBy: _sortOrder.sqlOrder,
       );
 
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       for (final h in highlights) {
         if (h.text != null && h.text!.isNotEmpty) {
@@ -130,13 +173,17 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
       setState(() {
         _highlights = highlights;
         _notes = notes;
+        _loadError = null;
         _isLoading = false;
       });
 
-      await _fetchSnippets(highlights, notes);
+      await _fetchSnippets(highlights, notes, generation);
     } catch (_) {
-      if (mounted) {
-        setState(() => _isLoading = false);
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _loadError = 'Unable to load highlights and notes.';
+          _isLoading = false;
+        });
       }
     }
   }
@@ -144,66 +191,80 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
   Future<void> _fetchSnippets(
     List<Highlight> highlights,
     List<Note> notes,
+    int generation,
   ) async {
     bool hasNew = false;
+    final writes = <Future<void>>[];
+
+    Future<String?> resolveSnippet(
+      int bookId,
+      int chapter,
+      int startWordId,
+      int endWordId,
+    ) async {
+      final key = _snippetKey(startWordId, endWordId);
+      final cached = _snippetCache[key];
+      if (cached != null) return cached;
+      String? text = await _dbHelper.getTextForRange(
+        bookId: bookId,
+        chapter: chapter,
+        startWordId: startWordId,
+        endWordId: endWordId,
+      );
+      if (text == null || text.isEmpty) {
+        final ref = Reference.fromWordId(
+          packedInt: startWordId,
+          packedIntEnd: endWordId,
+        );
+        text = await _dbHelper.getVerseText(ref.packedVerse);
+      }
+      if (text != null) {
+        _snippetCache[key] = text;
+        hasNew = true;
+      }
+      return text;
+    }
 
     for (final h in highlights) {
-      final key = _snippetKey(h.startWordId, h.endWordId);
-      if (!_snippetCache.containsKey(key)) {
-        String? text = await _dbHelper.getTextForRange(
-          bookId: h.bookId,
-          chapter: h.chapter,
-          startWordId: h.startWordId,
-          endWordId: h.endWordId,
+      if (!mounted || generation != _loadGeneration) return;
+      if (h.text != null && h.text!.isNotEmpty) continue;
+      final text = await resolveSnippet(
+        h.bookId,
+        h.chapter,
+        h.startWordId,
+        h.endWordId,
+      );
+      if (text != null) {
+        writes.add(
+          _annotationService
+              .updateSnippetText(id: h.id, text: text, isNote: false)
+              .catchError((_) {}),
         );
-        if (text == null || text.isEmpty) {
-          final ref = Reference.fromWordId(
-            packedInt: h.startWordId,
-            packedIntEnd: h.endWordId,
-          );
-          text = await _dbHelper.getVerseText(ref.packedVerse);
-        }
-        if (text != null) {
-          _snippetCache[key] = text;
-          _annotationService.updateSnippetText(
-            id: h.id,
-            text: text,
-            isNote: false,
-          );
-          hasNew = true;
-        }
       }
     }
 
     for (final n in notes) {
-      final key = _snippetKey(n.startWordId, n.endWordId);
-      if (!_snippetCache.containsKey(key)) {
-        String? text = await _dbHelper.getTextForRange(
-          bookId: n.bookId,
-          chapter: n.chapter,
-          startWordId: n.startWordId,
-          endWordId: n.endWordId,
+      if (!mounted || generation != _loadGeneration) return;
+      if (n.passageText != null && n.passageText!.isNotEmpty) continue;
+      final text = await resolveSnippet(
+        n.bookId,
+        n.chapter,
+        n.startWordId,
+        n.endWordId,
+      );
+      if (text != null) {
+        writes.add(
+          _annotationService
+              .updateSnippetText(id: n.id, text: text, isNote: true)
+              .catchError((_) {}),
         );
-        if (text == null || text.isEmpty) {
-          final ref = Reference.fromWordId(
-            packedInt: n.startWordId,
-            packedIntEnd: n.endWordId,
-          );
-          text = await _dbHelper.getVerseText(ref.packedVerse);
-        }
-        if (text != null) {
-          _snippetCache[key] = text;
-          _annotationService.updateSnippetText(
-            id: n.id,
-            text: text,
-            isNote: true,
-          );
-          hasNew = true;
-        }
       }
     }
 
-    if (hasNew && mounted) {
+    if (writes.isNotEmpty) {
+      await Future.wait(writes);
+    }
+    if (hasNew && mounted && generation == _loadGeneration) {
       setState(() {});
     }
   }
@@ -278,60 +339,27 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
         note.passageText ??
         _snippetCache[_snippetKey(note.startWordId, note.endWordId)];
 
-    await NoteEditorSheet.show(
+    await NoteViewerSheet.show(
       context: context,
       title: ref.toString(),
       passageText: passageText,
-      initialContent: note.content,
-      isExisting: true,
-      onSave: (content) async {
-        await _annotationService.saveNote(
-          bookId: note.bookId,
-          chapter: note.chapter,
-          startWordId: note.startWordId,
-          endWordId: note.endWordId,
-          content: content,
-          passageText: passageText,
-          existingNoteId: note.id,
-        );
-      },
-      onDelete: () async {
-        await _annotationService.deleteNote(note.id);
-      },
+      content: note.content,
+      initialEditMode: true,
+      onSave: (content) => _annotationService.saveNote(
+        bookId: note.bookId,
+        chapter: note.chapter,
+        startWordId: note.startWordId,
+        endWordId: note.endWordId,
+        content: content,
+        passageText: passageText,
+        existingNoteId: note.id,
+      ),
+      onDelete: () => _annotationService.deleteNote(note.id),
     );
   }
 
-  String _formatDate(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-
-    if (diff.inDays == 0 && now.day == dt.day) {
-      final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-      final period = dt.hour >= 12 ? 'PM' : 'AM';
-      final minute = dt.minute.toString().padLeft(2, '0');
-      return 'Today at $hour:$minute $period';
-    } else if (diff.inDays <= 1 && now.day - dt.day == 1) {
-      return 'Yesterday';
-    } else if (now.year == dt.year) {
-      return '${months[dt.month - 1]} ${dt.day}';
-    } else {
-      return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
-    }
-  }
+  String _formatDate(DateTime dt) =>
+      HighlightsAndNotesPage.formatAnnotationDate(dt);
 
   List<Highlight> get _filteredHighlights {
     if (_searchQuery.isEmpty) return _highlights;
@@ -490,6 +518,23 @@ class _HighlightsAndNotesPageState extends State<HighlightsAndNotesPage>
         top: false,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_loadError!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton.tonal(
+                        onPressed: _loadData,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
             : TabBarView(
                 controller: _tabController,
                 children: [_buildHighlightsTab(), _buildNotesTab()],

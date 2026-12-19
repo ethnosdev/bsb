@@ -7,7 +7,7 @@ import 'package:bsb/ui/annotations/highlights_and_notes_page.dart';
 import 'package:bsb/ui/home/drawer.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
-import 'package:bsb/ui/text/note_editor_sheet.dart';
+import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -436,7 +436,7 @@ void main() {
     await tester.tap(find.byTooltip('Edit note'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(NoteEditorSheet), findsOneWidget);
+    expect(find.byType(NoteViewerSheet), findsOneWidget);
     await tester.enterText(
       find.byType(TextField),
       'Updated insight on John 3:16',
@@ -742,5 +742,31 @@ void main() {
     expect(find.text('Export backup (JSON)'), findsOneWidget);
     expect(find.text('Export as Markdown (.md)'), findsOneWidget);
     expect(find.text('Import backup (JSON)'), findsOneWidget);
+  });
+
+  test('formatAnnotationDate handles month/year boundaries and future dates', () {
+    // March 1 vs Feb 28 (non-leap year)
+    expect(
+      HighlightsAndNotesPage.formatAnnotationDate(
+        DateTime(2026, 2, 28, 12, 0),
+        now: DateTime(2026, 3, 1, 9, 0),
+      ),
+      'Yesterday',
+    );
+    // Jan 1 vs Dec 31
+    expect(
+      HighlightsAndNotesPage.formatAnnotationDate(
+        DateTime(2025, 12, 31, 23, 59),
+        now: DateTime(2026, 1, 1, 0, 5),
+      ),
+      'Yesterday',
+    );
+    // Future date must not be labeled Yesterday
+    final futureFormatted = HighlightsAndNotesPage.formatAnnotationDate(
+      DateTime(2026, 3, 2, 10, 0),
+      now: DateTime(2026, 3, 1, 10, 0),
+    );
+    expect(futureFormatted, isNot('Yesterday'));
+    expect(futureFormatted, 'Mar 2');
   });
 }

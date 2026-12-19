@@ -1,7 +1,7 @@
 import 'package:bsb/infrastructure/annotation_models.dart';
+import 'package:bsb/ui/playlists/widgets/playlist_note_editor_dialog.dart';
 import 'package:bsb/ui/text/annotation_disambiguation_sheet.dart';
 import 'package:bsb/ui/text/highlight_palette_sheet.dart';
-import 'package:bsb/ui/text/note_editor_sheet.dart';
 import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,18 +60,19 @@ void main() {
     });
   });
 
-  group('NoteEditorSheet', () {
+  group('NoteViewerSheet (initialEditMode: true)', () {
     testWidgets('displays title and saves edited content', (tester) async {
       String? savedText;
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: NoteEditorSheet(
+            body: NoteViewerSheet(
               title: 'Genesis 1:1',
               passageText: 'In the beginning...',
-              initialContent: 'My original thought',
-              onSave: (text) => savedText = text,
+              content: 'My original thought',
+              initialEditMode: true,
+              onSave: (text) async => savedText = text,
             ),
           ),
         ),
@@ -89,33 +90,40 @@ void main() {
       expect(savedText, 'Updated note content');
     });
 
-    testWidgets('shows delete icon for existing notes and triggers onDelete', (
-      tester,
-    ) async {
-      bool deleted = false;
+    testWidgets(
+      'shows delete icon for existing notes and confirms before triggering onDelete',
+      (tester) async {
+        bool deleted = false;
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: NoteEditorSheet(
-              title: 'Genesis 1:1',
-              initialContent: 'Existing note',
-              isExisting: true,
-              onSave: (_) {},
-              onDelete: () => deleted = true,
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NoteViewerSheet(
+                title: 'Genesis 1:1',
+                content: 'Existing note',
+                initialEditMode: true,
+                onSave: (_) async {},
+                onDelete: () async => deleted = true,
+              ),
             ),
           ),
-        ),
-      );
+        );
 
-      final deleteIcon = find.byIcon(Icons.delete_outline);
-      expect(deleteIcon, findsOneWidget);
+        final deleteIcon = find.byIcon(Icons.delete_outline);
+        expect(deleteIcon, findsOneWidget);
 
-      await tester.tap(deleteIcon);
-      await tester.pumpAndSettle();
+        await tester.tap(deleteIcon);
+        await tester.pumpAndSettle();
 
-      expect(deleted, isTrue);
-    });
+        expect(find.text('Delete Note'), findsOneWidget);
+        expect(deleted, isFalse);
+
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+
+        expect(deleted, isTrue);
+      },
+    );
   });
 
   group('AnnotationDisambiguationSheet', () {
@@ -185,7 +193,7 @@ void main() {
                 title: 'Psalm 32:2',
                 passageText: 'Blessed is the man...',
                 content: 'This is my personal note.',
-                onSave: (_) {},
+                onSave: (_) async {},
               ),
             ),
           ),
@@ -216,7 +224,7 @@ void main() {
             body: NoteViewerSheet(
               title: 'Psalm 32:2',
               content: 'Initial note',
-              onSave: (val) => savedText = val,
+              onSave: (val) async => savedText = val,
             ),
           ),
         ),
@@ -253,7 +261,7 @@ void main() {
               body: NoteViewerSheet(
                 title: 'Psalm 32:2',
                 content: 'Original note',
-                onSave: (val) => savedText = val,
+                onSave: (val) async => savedText = val,
               ),
             ),
           ),
@@ -263,9 +271,12 @@ void main() {
         await tester.tap(find.byIcon(Icons.edit_outlined));
         await tester.pumpAndSettle();
 
-        // Enter new text but hit Cancel
+        // Enter new text, hit Cancel, and confirm discard
         await tester.enterText(find.byType(TextField), 'Discarded text');
         await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Discard changes?'), findsOneWidget);
+        await tester.tap(find.text('Discard'));
         await tester.pumpAndSettle();
 
         expect(savedText, isNull);
@@ -274,5 +285,182 @@ void main() {
         expect(find.byType(TextField), findsNothing);
       },
     );
+
+    testWidgets(
+      'prompts discard dialog on Cancel when dirty and on system back',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NoteViewerSheet(
+                title: 'Psalm 32:2',
+                content: 'Original note',
+                onSave: (_) async {},
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byIcon(Icons.edit_outlined));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'Unsaved draft');
+        await tester.pumpAndSettle();
+
+        // Cancel with dirty edits -> confirmation dialog appears
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Discard changes?'), findsOneWidget);
+
+        // Keep editing keeps the draft
+        await tester.tap(find.text('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved draft'), findsOneWidget);
+
+        // System back also triggers discard dialog
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Discard changes?'), findsOneWidget);
+
+        await tester.tap(find.text('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets('empty save prompts delete confirmation for existing note', (
+      tester,
+    ) async {
+      bool deleted = false;
+      bool saved = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NoteViewerSheet(
+              title: 'Psalm 32:2',
+              content: 'Existing note',
+              initialEditMode: true,
+              onSave: (_) async => saved = true,
+              onDelete: () async => deleted = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete Note'), findsOneWidget);
+      expect(saved, isFalse);
+      expect(deleted, isFalse);
+
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(deleted, isTrue);
+    });
+
+    testWidgets(
+      'failed async onSave retains edited text and shows inline error without popping',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NoteViewerSheet(
+                title: 'Psalm 32:2',
+                content: 'Original',
+                initialEditMode: true,
+                onSave: (_) async {
+                  throw StateError('DB write failed');
+                },
+              ),
+            ),
+          ),
+        );
+
+        await tester.enterText(find.byType(TextField), 'Edited note');
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(NoteViewerSheet), findsOneWidget);
+        expect(find.text('Edited note'), findsOneWidget);
+        expect(
+          find.text('Failed to save note. Please try again.'),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
+  group('PlaylistNoteEditorDialog', () {
+    testWidgets('prompts discard confirmation when dirty', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => PlaylistNoteEditorDialog.show(
+                  context,
+                  initialTitle: 'Title',
+                  initialText: 'Initial body',
+                  isEditing: true,
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Initial body'),
+        'Changed body',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PlaylistNoteEditorDialog), findsNothing);
+    });
+
+    testWidgets('scrolls cleanly on small 320x300 viewport without overflow', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(320, 300));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => PlaylistNoteEditorDialog.show(
+                  context,
+                  initialTitle: 'Title',
+                  initialText: 'Some text',
+                  isEditing: true,
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+    });
   });
 }

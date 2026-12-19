@@ -49,18 +49,61 @@ class _PlaylistNoteEditorDialogState extends State<PlaylistNoteEditorDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _textController;
 
+  bool get _isDirty =>
+      _titleController.text.trim() != (widget.initialTitle ?? '').trim() ||
+      _textController.text.trim() != (widget.initialText ?? '').trim();
+
   @override
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.initialTitle ?? '');
     _textController = TextEditingController(text: widget.initialText ?? '');
+    _titleController.addListener(_onChanged);
+    _textController.addListener(_onChanged);
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _titleController.removeListener(_onChanged);
+    _textController.removeListener(_onChanged);
     _titleController.dispose();
     _textController.dispose();
     super.dispose();
+  }
+
+  Future<bool> _confirmDiscard() async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text(
+          'You have unsaved changes to this note. Discard them?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep editing'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  Future<void> _handleCancel() async {
+    if (_isDirty) {
+      final discard = await _confirmDiscard();
+      if (!discard || !mounted) return;
+    }
+    Navigator.of(context).pop();
   }
 
   Future<void> _delete() async {
@@ -92,67 +135,71 @@ class _PlaylistNoteEditorDialogState extends State<PlaylistNoteEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.isEditing ? 'Edit Note' : 'Add Note'),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title (optional)',
-                border: OutlineInputBorder(),
+    final isBlank = _textController.text.trim().isEmpty;
+
+    return PopScope(
+      canPop: !_isDirty,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final discard = await _confirmDiscard();
+        if (discard && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(widget.isEditing ? 'Edit Note' : 'Add Note'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title (optional)',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _textController,
-              autofocus: true,
-              maxLines: 6,
-              minLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Note',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _textController,
+                autofocus: true,
+                maxLines: 6,
+                minLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Note',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        if (widget.isEditing)
-          TextButton.icon(
-            icon: const Icon(Icons.delete_outline),
-            label: const Text('Delete'),
-            onPressed: _delete,
+            ],
           ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
         ),
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: _textController,
-          builder: (context, value, _) {
-            final isBlank = value.text.trim().isEmpty;
-            return FilledButton(
-              onPressed: isBlank
-                  ? null
-                  : () {
-                      final text = _textController.text.trim();
-                      final title = _titleController.text.trim().isEmpty
-                          ? null
-                          : _titleController.text.trim();
-                      Navigator.of(
-                        context,
-                      ).pop(PlaylistNoteEditorResult(title: title, text: text));
-                    },
-              child: const Text('Save'),
-            );
-          },
-        ),
-      ],
+        actions: [
+          if (widget.isEditing)
+            TextButton.icon(
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Delete'),
+              onPressed: _delete,
+            ),
+          TextButton(onPressed: _handleCancel, child: const Text('Cancel')),
+          FilledButton(
+            onPressed: isBlank
+                ? null
+                : () {
+                    final text = _textController.text.trim();
+                    final title = _titleController.text.trim().isEmpty
+                        ? null
+                        : _titleController.text.trim();
+                    Navigator.of(
+                      context,
+                    ).pop(PlaylistNoteEditorResult(title: title, text: text));
+                  },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
     );
   }
 }

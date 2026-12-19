@@ -145,21 +145,31 @@ void main() {
     });
 
     test(
-      'resetPlan deletes progress and clears or updates active plan',
+      'resetPlan clears progress in place and keeps the plan active',
       () async {
         await service.startOrResumePlan(
           PlanTrack.newTestament,
           PlanPace.oneChapterADay,
         );
-        expect(service.activeProgressNotifier.value, isNotNull);
+        await service.toggleDayComplete(1);
+        expect(service.activeProgressNotifier.value!.completedDays, {1});
 
         await service.resetPlan('new_testament_one_chapter_a_day');
-        expect(service.activeProgressNotifier.value, isNull);
+        final active = service.activeProgressNotifier.value;
+        expect(active, isNotNull);
+        expect(active!.planId, 'new_testament_one_chapter_a_day');
+        expect(active.isActive, isTrue);
+        expect(active.completedDays, isEmpty);
+        expect(active.completedReadingIds, isEmpty);
+        expect(active.lastReadAt, isNull);
 
         final dbRecord = await fakeDb.getPlanProgress(
           'new_testament_one_chapter_a_day',
         );
-        expect(dbRecord, isNull);
+        expect(dbRecord, isNotNull);
+        expect(dbRecord!.completedDays, isEmpty);
+        expect(dbRecord.completedReadingIds, isEmpty);
+        expect(dbRecord.isActive, isTrue);
       },
     );
 
@@ -245,6 +255,76 @@ void main() {
 
       await throwingService.init();
       expect(throwingService.activeProgressNotifier.value, isNull);
+    });
+
+    test('init migrates legacy through_the_bible_finish_in_year_seq row', () async {
+      await fakeDb.savePlanProgress(
+        UserPlanProgress(
+          planId: 'through_the_bible_finish_in_year_seq',
+          trackId: 'through_the_bible',
+          paceId: 'finish_in_year_seq',
+          totalDays: 365,
+          startedAt: DateTime(2026, 1, 1),
+          completedDays: {1, 2},
+          completedReadingIds: const {},
+          isActive: true,
+        ),
+      );
+
+      await service.init();
+
+      final active = service.activeProgressNotifier.value;
+      expect(active, isNotNull);
+      expect(active!.planId, 'through_the_bible_finish_in_year');
+      expect(active.completedDays, containsAll([1, 2]));
+      expect(
+        await fakeDb.getPlanProgress('through_the_bible_finish_in_year_seq'),
+        isNull,
+      );
+      expect(
+        await fakeDb.getPlanProgress('through_the_bible_finish_in_year'),
+        isNotNull,
+      );
+    });
+
+    test('toggleReadingComplete and toggleDayComplete ignore dayNumber < 1', () async {
+      await service.startOrResumePlan(
+        PlanTrack.throughTheBible,
+        PlanPace.finishInYear,
+      );
+      final day1Reading = service.getActivePlan()!.days.first.readings.first;
+
+      await service.toggleReadingComplete(0, day1Reading);
+      await service.toggleDayComplete(0);
+
+      final active = service.activeProgressNotifier.value!;
+      expect(active.completedDays, isEmpty);
+      expect(active.completedReadingIds, isEmpty);
+    });
+
+    test('resetPlan keeps same plan active even when another plan is saved', () async {
+      await service.startOrResumePlan(
+        PlanTrack.newTestament,
+        PlanPace.finishIn90Days,
+      );
+      await service.toggleDayComplete(1);
+
+      await service.startOrResumePlan(
+        PlanTrack.throughTheBible,
+        PlanPace.finishInYear,
+      );
+      await service.toggleDayComplete(1);
+
+      await service.resetPlan('through_the_bible_finish_in_year');
+
+      final active = service.activeProgressNotifier.value!;
+      expect(active.planId, 'through_the_bible_finish_in_year');
+      expect(active.isActive, isTrue);
+      expect(active.completedDays, isEmpty);
+
+      final nt = await fakeDb.getPlanProgress('new_testament_finish_in_90_days');
+      expect(nt!.isActive, isFalse);
+      expect(nt.completedDays, {1});
     });
   });
 }

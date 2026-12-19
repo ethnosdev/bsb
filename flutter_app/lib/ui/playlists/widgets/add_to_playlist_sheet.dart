@@ -70,11 +70,16 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
   List<Playlist> _playlists = [];
   bool _isLoading = true;
   bool _isCreating = false;
+  bool _isSubmitting = false;
+  int? _canonicalStartWordId;
+  int? _canonicalEndWordId;
   late bool _isTrimmed;
 
   @override
   void initState() {
     super.initState();
+    _canonicalStartWordId = widget.startWordId;
+    _canonicalEndWordId = widget.endWordId;
     _isTrimmed =
         widget.isTrimmed ??
         (widget.startWordId != null || widget.endWordId != null);
@@ -99,11 +104,10 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
   }
 
   Future<void> _checkTrimStatus() async {
-    if (widget.isTrimmed != null) {
-      return;
-    }
     if (widget.startWordId == null && widget.endWordId == null) {
-      if (mounted) setState(() => _isTrimmed = false);
+      if (widget.isTrimmed == null && mounted) {
+        setState(() => _isTrimmed = false);
+      }
       return;
     }
 
@@ -117,14 +121,24 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
         final lines = await db.getRange(widget.reference);
         final words = extractWordsFromLines(lines);
         if (words.isNotEmpty) {
+          final canonicalStart = widget.startWordId != null
+              ? canonicalizeWordId(lines, widget.startWordId!)
+              : null;
+          final canonicalEnd = widget.endWordId != null
+              ? canonicalizeWordId(lines, widget.endWordId!)
+              : null;
           final minWordId = words.first.wordId;
           final maxWordId = words.last.wordId;
           final trimmed =
-              (widget.startWordId != null && widget.startWordId != minWordId) ||
-              (widget.endWordId != null && widget.endWordId != maxWordId);
+              (canonicalStart != null && canonicalStart != minWordId) ||
+              (canonicalEnd != null && canonicalEnd != maxWordId);
           if (mounted) {
             setState(() {
-              _isTrimmed = trimmed;
+              _canonicalStartWordId = canonicalStart;
+              _canonicalEndWordId = canonicalEnd;
+              if (widget.isTrimmed == null) {
+                _isTrimmed = trimmed;
+              }
             });
           }
           return;
@@ -132,7 +146,7 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
       }
     } catch (_) {}
 
-    if (mounted) {
+    if (widget.isTrimmed == null && mounted) {
       setState(() {
         _isTrimmed = widget.startWordId != null || widget.endWordId != null;
       });
@@ -170,19 +184,38 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
   }
 
   Future<void> _addToPlaylist(Playlist playlist) async {
-    if (_playlistService == null) return;
+    if (_isSubmitting) return;
+    if (_playlistService == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to save playlist right now.')),
+        );
+      }
+      return;
+    }
+    setState(() => _isSubmitting = true);
 
     final newItem = PlaylistItem.reference(
       reference: widget.reference,
-      startWordId: _isTrimmed ? widget.startWordId : null,
-      endWordId: _isTrimmed ? widget.endWordId : null,
+      startWordId: _isTrimmed ? _canonicalStartWordId : null,
+      endWordId: _isTrimmed ? _canonicalEndWordId : null,
       orderIndex: playlist.items.length,
     );
     final updatedPlaylist = playlist.copyWith(
       items: [...playlist.items, newItem],
       updatedAt: DateTime.now(),
     );
-    await _playlistService!.savePlaylist(updatedPlaylist);
+    try {
+      await _playlistService!.savePlaylist(updatedPlaylist);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to save to playlist.')),
+        );
+      }
+      return;
+    }
 
     if (mounted) {
       final messenger = ScaffoldMessenger.of(context);
@@ -198,22 +231,39 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
 
   Future<void> _createAndAddToPlaylist() async {
     final title = _newPlaylistController.text.trim();
-    if (title.isEmpty) return;
+    if (title.isEmpty || _isSubmitting) return;
+    if (_playlistService == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to save playlist right now.')),
+        );
+      }
+      return;
+    }
+    setState(() => _isSubmitting = true);
 
     final newPlaylist = Playlist(
       title: title,
       items: [
         PlaylistItem.reference(
           reference: widget.reference,
-          startWordId: _isTrimmed ? widget.startWordId : null,
-          endWordId: _isTrimmed ? widget.endWordId : null,
+          startWordId: _isTrimmed ? _canonicalStartWordId : null,
+          endWordId: _isTrimmed ? _canonicalEndWordId : null,
           orderIndex: 0,
         ),
       ],
     );
 
-    if (_playlistService != null) {
+    try {
       await _playlistService!.savePlaylist(newPlaylist);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to create playlist.')),
+        );
+      }
+      return;
     }
 
     if (mounted) {
@@ -359,7 +409,7 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
                       },
                     ),
                     FilledButton(
-                      onPressed: _createAndAddToPlaylist,
+                      onPressed: _isSubmitting ? null : _createAndAddToPlaylist,
                       child: const Text('Create'),
                     ),
                   ],
@@ -420,7 +470,9 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
                                 ? '1 passage'
                                 : '$passageCount passages',
                           ),
-                          onTap: () => _addToPlaylist(playlist),
+                          onTap: _isSubmitting
+                              ? null
+                              : () => _addToPlaylist(playlist),
                         );
                       },
                     ),

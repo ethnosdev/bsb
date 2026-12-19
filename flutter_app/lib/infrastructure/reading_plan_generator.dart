@@ -453,49 +453,6 @@ abstract final class ReadingPlanGenerator {
     return list;
   }
 
-  /// Groups consecutive chapters belonging to the same book into single PlanReadings.
-  static List<PlanReading> groupContiguousChapters(List<ChapterRef> chapters) {
-    if (chapters.isEmpty) return const [];
-    final readings = <PlanReading>[];
-
-    int? currentBookId;
-    int? startChapter;
-    int? lastChapter;
-
-    for (final ch in chapters) {
-      if (currentBookId == null) {
-        currentBookId = ch.bookId;
-        startChapter = ch.chapter;
-        lastChapter = ch.chapter;
-      } else if (ch.bookId == currentBookId && ch.chapter == lastChapter! + 1) {
-        lastChapter = ch.chapter;
-      } else {
-        readings.add(
-          PlanReading(
-            bookId: currentBookId,
-            startChapter: startChapter!,
-            endChapter: lastChapter!,
-          ),
-        );
-        currentBookId = ch.bookId;
-        startChapter = ch.chapter;
-        lastChapter = ch.chapter;
-      }
-    }
-
-    if (currentBookId != null) {
-      readings.add(
-        PlanReading(
-          bookId: currentBookId,
-          startChapter: startChapter!,
-          endChapter: lastChapter!,
-        ),
-      );
-    }
-
-    return readings;
-  }
-
   /// Partitions a list of items across a given number of days.
   static List<List<T>> partition<T>(List<T> items, int numDays) {
     final total = items.length;

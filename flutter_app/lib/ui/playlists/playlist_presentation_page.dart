@@ -18,44 +18,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:scripture/scripture.dart';
 import 'package:scripture/usfm.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// Strips footnote markup and footnote lines from USFM lines so that footnote
-/// markers are not rendered during presentation.
-List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
-  final footnoteRegex = RegExp(
-    r'\\[fx]e?\s*[+-]?\s*.*?(?:\\[fx]e?\*|$)',
-    dotAll: true,
-  );
-
-  return lines
-      .where((line) => line.format != ParagraphFormat.r)
-      .map((line) {
-        final strippedText = line.text.replaceAllMapped(footnoteRegex, (match) {
-          if (match.end < match.input.length &&
-              RegExp(r'[a-zA-Z\\]').hasMatch(match.input[match.end])) {
-            return ' ';
-          }
-          return '';
-        });
-        return UsfmLine(
-          bookChapterVerse: line.bookChapterVerse,
-          text: strippedText,
-          format: line.format,
-        );
-      })
-      .where(
-        (line) =>
-            line.format == ParagraphFormat.b || line.text.trim().isNotEmpty,
-      )
-      .toList();
-}
+export 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart'
+    show stripFootnotesFromLines;
 
 class PlaylistPresentationPage extends StatefulWidget {
   final Playlist? playlist;
   final String? playlistId;
   final AppState? appState;
   final bool embedded;
-  final bool isDistractionFree;
   final VoidCallback? onToggleDistractionFree;
 
   const PlaylistPresentationPage({
@@ -64,7 +36,6 @@ class PlaylistPresentationPage extends StatefulWidget {
     this.playlistId,
     this.appState,
     this.embedded = false,
-    this.isDistractionFree = false,
     this.onToggleDistractionFree,
   }) : assert(playlist != null || playlistId != null);
 
@@ -132,14 +103,21 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     final id = _playlist?.id ?? widget.playlistId ?? widget.playlist?.id;
     if (id != null && getIt.isRegistered<PlaylistService>()) {
       final updated = await getIt<PlaylistService>().getPlaylist(id);
-      if (updated != null && mounted) {
+      if (!mounted) return;
+      if (updated == null) {
         setState(() {
-          _playlist = updated;
+          _playlist = null;
           _passageCache.clear();
-          _isLoading = true;
+          _isLoading = false;
         });
-        await _loadPassages();
+        return;
       }
+      setState(() {
+        _playlist = updated;
+        _passageCache.clear();
+        _isLoading = true;
+      });
+      await _loadPassages();
     }
   }
 
@@ -192,12 +170,11 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       if (item.isReference && item.reference != null) {
         try {
           final lines = await _dbHelper.getRange(item.reference!);
-          final trimmedLines = trimPassageLines(
+          _passageCache[item.id] = trimPassageLines(
             lines,
             item.startWordId,
             item.endWordId,
           );
-          _passageCache[item.id] = stripFootnotesFromLines(trimmedLines);
         } catch (e) {
           log('Error loading passage for ${item.reference}: $e');
         }
@@ -216,18 +193,6 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         builder: (context) => PlaylistEditorPage(playlist: _playlist!),
       ),
     );
-    if (!mounted) return;
-    if (getIt.isRegistered<PlaylistService>()) {
-      final updated = await getIt<PlaylistService>().getPlaylist(_playlist!.id);
-      if (updated != null && mounted) {
-        setState(() {
-          _playlist = updated;
-          _passageCache.clear();
-          _isLoading = true;
-        });
-        await _loadPassages();
-      }
-    }
   }
 
   void _toggleDistractionFree() {
@@ -268,8 +233,42 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         appState?.wordsOfJesusInRedNotifier.value ?? false;
 
     Widget buildContent(double currentTextSize, bool isRed) {
-      if (_isLoading || _playlist == null) {
+      if (_isLoading) {
         return const Center(child: CircularProgressIndicator());
+      }
+      if (_playlist == null) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.playlist_remove_rounded,
+                  size: 56,
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Playlist not found',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'This playlist may have been deleted.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
       }
       final items = _playlist!.items;
       return items.isEmpty
@@ -367,7 +366,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                     IconButton(
                       icon: const Icon(Icons.edit_outlined),
                       tooltip: 'Edit playlist',
-                      onPressed: _openEditor,
+                      onPressed: _playlist == null ? null : _openEditor,
                     ),
                   ],
                 ),
@@ -494,6 +493,24 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
           ],
           MarkdownBody(
             data: item.noteText ?? '',
+            imageBuilder: (Uri uri, String? title, String? alt) {
+              final fallback = (alt != null && alt.trim().isNotEmpty)
+                  ? alt.trim()
+                  : (title != null && title.trim().isNotEmpty
+                        ? title.trim()
+                        : null);
+              if (fallback == null) return const SizedBox.shrink();
+              return Text(
+                fallback,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: textSize * 0.95,
+                  fontStyle: FontStyle.italic,
+                  color: noteColor,
+                ),
+              );
+            },
+            onTapLink: (String text, String? href, String title) =>
+                _handleNoteLinkTap(context, href),
             styleSheet: markdownStyleSheetFromTheme(theme).copyWith(
               p: theme.textTheme.bodyMedium?.copyWith(
                 fontSize: textSize * 0.95,
@@ -521,5 +538,35 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleNoteLinkTap(BuildContext context, String? href) async {
+    if (href == null || href.trim().isEmpty) return;
+    final uri = Uri.tryParse(href.trim());
+    if (uri == null) return;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Open external link?'),
+        content: Text(uri.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
   }
 }

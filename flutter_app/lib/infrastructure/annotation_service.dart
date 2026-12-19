@@ -95,7 +95,11 @@ class AnnotationService {
         } else if (h.startWordId < currentStart && h.endWordId > currentEnd) {
           // New highlight is inside old highlight: split into two
           await _dbHelper.updateHighlight(
-            h.copyWith(endWordId: currentStart - 1, updatedAt: now),
+            h.copyWith(
+              endWordId: currentStart - 1,
+              clearText: true,
+              updatedAt: now,
+            ),
           );
           await _dbHelper.insertHighlight(
             Highlight(
@@ -112,12 +116,20 @@ class AnnotationService {
         } else if (h.startWordId < currentStart && h.endWordId <= currentEnd) {
           // Overlaps the right tail of old highlight
           await _dbHelper.updateHighlight(
-            h.copyWith(endWordId: currentStart - 1, updatedAt: now),
+            h.copyWith(
+              endWordId: currentStart - 1,
+              clearText: true,
+              updatedAt: now,
+            ),
           );
         } else if (h.startWordId >= currentStart && h.endWordId > currentEnd) {
           // Overlaps the left head of old highlight
           await _dbHelper.updateHighlight(
-            h.copyWith(startWordId: currentEnd + 1, updatedAt: now),
+            h.copyWith(
+              startWordId: currentEnd + 1,
+              clearText: true,
+              updatedAt: now,
+            ),
           );
         }
       }
@@ -163,7 +175,11 @@ class AnnotationService {
       } else if (h.startWordId < startWordId && h.endWordId > endWordId) {
         // Split into two
         await _dbHelper.updateHighlight(
-          h.copyWith(endWordId: startWordId - 1, updatedAt: now),
+          h.copyWith(
+            endWordId: startWordId - 1,
+            clearText: true,
+            updatedAt: now,
+          ),
         );
         await _dbHelper.insertHighlight(
           Highlight(
@@ -179,11 +195,19 @@ class AnnotationService {
         );
       } else if (h.startWordId < startWordId && h.endWordId <= endWordId) {
         await _dbHelper.updateHighlight(
-          h.copyWith(endWordId: startWordId - 1, updatedAt: now),
+          h.copyWith(
+            endWordId: startWordId - 1,
+            clearText: true,
+            updatedAt: now,
+          ),
         );
       } else if (h.startWordId >= startWordId && h.endWordId > endWordId) {
         await _dbHelper.updateHighlight(
-          h.copyWith(startWordId: endWordId + 1, updatedAt: now),
+          h.copyWith(
+            startWordId: endWordId + 1,
+            clearText: true,
+            updatedAt: now,
+          ),
         );
       }
     }

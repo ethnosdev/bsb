@@ -79,6 +79,7 @@ class Highlight {
     int? endWordId,
     HighlightColor? color,
     String? text,
+    bool clearText = false,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -89,7 +90,7 @@ class Highlight {
       startWordId: startWordId ?? this.startWordId,
       endWordId: endWordId ?? this.endWordId,
       color: color ?? this.color,
-      text: text ?? this.text,
+      text: clearText ? null : (text ?? this.text),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

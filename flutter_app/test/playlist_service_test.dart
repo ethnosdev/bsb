@@ -2,7 +2,11 @@ import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/service_locator.dart';
+import 'package:bsb/ui/settings/user_settings.dart';
+import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakePlaylistDbHelper implements AnnotationDatabaseHelper {
   final List<Playlist> _playlists = [];
@@ -140,6 +144,31 @@ void main() {
 
       final reloaded = await service.getPlaylist('p1');
       expect(reloaded?.updatedAt, touched.updatedAt);
+    });
+
+    test('updatePlaylistMetadata updates open TabManager playlist title', () async {
+      SharedPreferences.setMockInitialValues({});
+      await getIt.reset();
+      addTearDown(getIt.reset);
+
+      final userSettings = UserSettings();
+      await userSettings.init();
+      getIt.registerSingleton<UserSettings>(userSettings);
+
+      final tabManager = TabManager();
+      await tabManager.init();
+      getIt.registerSingleton<TabManager>(tabManager);
+
+      final p = Playlist(id: 'p-tab', title: 'Initial Title');
+      await service.savePlaylist(p);
+      tabManager.openPlaylistTab('p-tab', 'Initial Title');
+
+      await service.updatePlaylistMetadata(p.copyWith(title: 'Renamed Title'));
+
+      final playlistTab = tabManager.tabs.firstWhere(
+        (t) => t.isPlaylist && t.playlistId == 'p-tab',
+      );
+      expect(playlistTab.playlistTitle, 'Renamed Title');
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/reading_plan_models.dart';
+import 'package:bsb/infrastructure/reading_plan_service.dart';
 import 'package:bsb/infrastructure/reference.dart';
 
 enum AnnotationImportMode { merge, replace }
@@ -205,7 +206,7 @@ class AnnotationBackup {
         );
         buffer.writeln('### $ref (${h.color.name})');
         if (h.text != null && h.text!.isNotEmpty) {
-          buffer.writeln('> ${h.text}');
+          buffer.writeln(_formatBlockquote(h.text!));
         }
         buffer.writeln();
       }
@@ -221,7 +222,7 @@ class AnnotationBackup {
         );
         buffer.writeln('### $ref');
         if (n.passageText != null && n.passageText!.isNotEmpty) {
-          buffer.writeln('> ${n.passageText}');
+          buffer.writeln(_formatBlockquote(n.passageText!));
           buffer.writeln();
         }
         buffer.writeln(n.content);
@@ -240,7 +241,16 @@ class AnnotationBackup {
           if (item.isReference) {
             buffer.writeln('${i + 1}. **${item.reference}**');
           } else {
-            buffer.writeln('> Note: ${item.noteText}');
+            final hasTitle =
+                item.noteTitle != null && item.noteTitle!.trim().isNotEmpty;
+            final noteBody = item.noteText ?? '';
+            if (hasTitle) {
+              buffer.writeln(
+                _formatBlockquote('**${item.noteTitle!.trim()}**\n$noteBody'),
+              );
+            } else {
+              buffer.writeln(_formatBlockquote('Note: $noteBody'));
+            }
           }
         }
         buffer.writeln();
@@ -251,7 +261,9 @@ class AnnotationBackup {
       buffer.writeln('## Reading Plans (${readingPlans.length})');
       buffer.writeln();
       for (final rp in readingPlans) {
-        buffer.writeln('### ${rp.planId}');
+        final planDef = ReadingPlanService.resolvePlanDefinition(rp.planId);
+        final heading = planDef?.title ?? rp.planId;
+        buffer.writeln('### $heading');
         buffer.writeln(
           '- Completed Days: ${rp.completedDays.length} / ${rp.totalDays} (${(rp.progressPercentage * 100).toStringAsFixed(1)}%)',
         );
@@ -264,6 +276,11 @@ class AnnotationBackup {
     }
 
     return buffer.toString();
+  }
+
+  static String _formatBlockquote(String text) {
+    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    return '> ${normalized.replaceAll('\n', '\n> ')}';
   }
 
   static String _formatDate(DateTime dt) {

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:app_links/app_links.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
@@ -14,16 +13,29 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 class PlaylistShareHandler {
-  final PlaylistService? _playlistService;
-  AppLinks? _appLinks;
-  StreamSubscription<Uri>? _sub;
+  static const MethodChannel _contentUriChannel = MethodChannel(
+    'dev.ethnos.bsb/content_uri',
+  );
+  static const int maxPlaylistFileBytes = 2 * 1024 * 1024;
 
-  PlaylistShareHandler({PlaylistService? playlistService})
-    : _playlistService =
-          playlistService ??
-          (getIt.isRegistered<PlaylistService>()
-              ? getIt<PlaylistService>()
-              : null);
+  final PlaylistService? _playlistService;
+  final Future<Uint8List?> Function(Uri uri, int maxBytes)? _readContentUri;
+
+  PlaylistShareHandler({
+    PlaylistService? playlistService,
+    this._readContentUri,
+  }) : _playlistService =
+           playlistService ??
+           (getIt.isRegistered<PlaylistService>()
+               ? getIt<PlaylistService>()
+               : null);
+
+  static Future<Uint8List?> _defaultReadContentUri(Uri uri, int maxBytes) {
+    return _contentUriChannel.invokeMethod<Uint8List>('readContentUri', {
+      'uri': uri.toString(),
+      'maxBytes': maxBytes,
+    });
+  }
 
   static Rect? _getSharePositionOrigin(BuildContext context) {
     final box = context.findRenderObject() as RenderBox?;
@@ -191,10 +203,6 @@ class PlaylistShareHandler {
     }
   }
 
-  @Deprecated('Use copyShareCode instead')
-  Future<void> copyShareLink(BuildContext context, Playlist playlist) =>
-      copyShareCode(context, playlist);
-
   // --- Import File ---
 
   Future<void> importPlaylistFromFile(BuildContext context) async {
@@ -265,68 +273,86 @@ class PlaylistShareHandler {
     await _showImportConfirmationDialog(context, playlist);
   }
 
-  // --- App Links (Deep link & File Association listener) ---
-
-  void initDeepLinks(BuildContext context) async {
-    _appLinks = AppLinks();
-
-    // Check initial link on app start
-    try {
-      final initialUri = await _appLinks?.getInitialLink();
-      if (initialUri != null && context.mounted) {
-        _handleIncomingUri(context, initialUri);
-      }
-    } catch (_) {}
-
-    // Listen to stream while running
-    _sub?.cancel();
-    _sub = _appLinks?.uriLinkStream.listen((uri) {
-      if (context.mounted) {
-        _handleIncomingUri(context, uri);
-      }
-    });
-  }
-
-  void dispose() {
-    _sub?.cancel();
-  }
-
-  void _handleIncomingUri(BuildContext context, Uri uri) async {
-    if (uri.scheme == 'bsb' && uri.host == 'playlist') {
-      await handlePlaylistUri(context, uri);
-    } else if (uri.isScheme('file') || uri.isScheme('content')) {
-      await handleFileUri(context, uri);
-    }
-  }
+  void dispose() {}
 
   Future<void> handlePlaylistUri(BuildContext context, Uri uri) async {
     final playlist = decodePlaylistFromUrl(uri.toString());
-    if (playlist != null && context.mounted) {
-      await _showImportConfirmationDialog(context, playlist);
+    if (!context.mounted) return;
+    if (playlist == null) {
+      _showErrorDialog(
+        context,
+        'This link does not contain a valid BSB playlist.',
+      );
+      return;
     }
+    await _showImportConfirmationDialog(context, playlist);
   }
 
   Future<void> handleFileUri(BuildContext context, Uri uri) async {
+    Uint8List? bytes;
     try {
-      final file = File(uri.toFilePath());
-      if (await file.exists()) {
+      if (uri.isScheme('content')) {
+        final reader = _readContentUri ?? _defaultReadContentUri;
+        bytes = await reader(uri, maxPlaylistFileBytes);
+        if (bytes == null) {
+          if (context.mounted) {
+            _showErrorDialog(context, 'Unable to open the playlist file.');
+          }
+          return;
+        }
+      } else if (uri.isScheme('file')) {
+        final file = File(uri.toFilePath());
+        if (!await file.exists()) {
+          if (context.mounted) {
+            _showErrorDialog(context, 'The playlist file could not be found.');
+          }
+          return;
+        }
         final length = await file.length();
-        if (length > maxInflatedBytes) {
+        if (length > maxPlaylistFileBytes) {
           if (context.mounted) {
             _showErrorDialog(
               context,
-              'The selected playlist file is too large.',
+              'This playlist file is too large to import (max 2 MB).',
             );
           }
           return;
         }
-        final content = await file.readAsString();
-        final playlist = Playlist.fromJson(content);
+        bytes = await file.readAsBytes();
+      } else {
         if (context.mounted) {
-          await _showImportConfirmationDialog(context, playlist);
+          _showErrorDialog(context, 'Unsupported playlist file link.');
         }
+        return;
       }
-    } catch (_) {}
+    } on PlatformException catch (e) {
+      if (context.mounted) {
+        final msg = e.code == 'FILE_TOO_LARGE'
+            ? 'This playlist file is too large to import (max 2 MB).'
+            : (e.message ?? 'Unable to read the playlist file.');
+        _showErrorDialog(context, msg);
+      }
+      return;
+    } catch (_) {
+      if (context.mounted) {
+        _showErrorDialog(context, 'Unable to read the playlist file.');
+      }
+      return;
+    }
+
+    Playlist playlist;
+    try {
+      final content = utf8.decode(bytes);
+      playlist = Playlist.fromJson(content);
+    } catch (_) {
+      if (context.mounted) {
+        _showErrorDialog(context, 'The file is not a valid BSB playlist.');
+      }
+      return;
+    }
+
+    if (!context.mounted) return;
+    await _showImportConfirmationDialog(context, playlist);
   }
 
   /// Persists an imported [playlist] under brand-new playlist and item UUIDs

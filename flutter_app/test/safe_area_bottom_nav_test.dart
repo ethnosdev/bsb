@@ -16,7 +16,6 @@ import 'package:bsb/ui/settings/theme/app_color_picker.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/text/chapter/chapter_text.dart';
-import 'package:bsb/ui/text/note_editor_sheet.dart';
 import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:bsb/ui/text/text_screen.dart';
 import 'package:scripture/scripture.dart';
@@ -79,7 +78,7 @@ void main() {
   });
 
   group('SafeArea Bottom Navigation Tests', () {
-    testWidgets('NoteEditorSheet respects bottom safe area insets', (
+    testWidgets('NoteViewerSheet in edit mode respects bottom safe area insets', (
       tester,
     ) async {
       const bottomInset = 48.0;
@@ -100,7 +99,11 @@ void main() {
           ),
           child: MaterialApp(
             home: Scaffold(
-              body: NoteEditorSheet(title: 'Genesis 1:1', onSave: (_) {}),
+              body: NoteViewerSheet(
+                title: 'Genesis 1:1',
+                initialEditMode: true,
+                onSave: (_) async {},
+              ),
             ),
           ),
         ),
@@ -108,7 +111,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final safeAreaFinder = find.descendant(
-        of: find.byType(NoteEditorSheet),
+        of: find.byType(NoteViewerSheet),
         matching: find.byType(SafeArea),
       );
       expect(safeAreaFinder, findsOneWidget);
@@ -147,7 +150,7 @@ void main() {
               body: NoteViewerSheet(
                 title: 'Genesis 1:1',
                 content: 'Test note',
-                onSave: (_) {},
+                onSave: (_) async {},
               ),
             ),
           ),

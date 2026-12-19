@@ -80,6 +80,7 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
 
   String? _previewText;
   bool _isLoadingPreview = false;
+  int _previewRequestId = 0;
 
   late final DatabaseHelper _dbHelper;
 
@@ -100,7 +101,10 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
       _startChapter = init.chapter;
       _startVerse = init.verse ?? 1;
       _endChapter = init.endChapter ?? init.chapter;
-      _endVerse = init.endVerse ?? init.verse ?? 1;
+      _endVerse =
+          init.endVerse ??
+          init.verse ??
+          getVerseCountForBookAndChapter(init.bookId, _endChapter!);
       _loadPreview();
     }
   }
@@ -140,6 +144,7 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
   }
 
   void _loadPreview() async {
+    final requestId = ++_previewRequestId;
     final ref = _buildCurrentReference();
     if (ref == null) {
       if (mounted) {
@@ -155,17 +160,16 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
     setState(() => _isLoadingPreview = true);
     try {
       final lines = await _dbHelper.getRange(ref);
-      if (mounted) {
-        _rawLines = lines;
-        final trimmed = trimPassageLines(lines, _startWordId, _endWordId);
-        final text = cleanPassagePreview(trimmed);
-        setState(() {
-          _previewText = text.isEmpty ? null : text;
-          _isLoadingPreview = false;
-        });
-      }
+      if (!mounted || requestId != _previewRequestId) return;
+      _rawLines = lines;
+      final trimmed = trimPassageLines(lines, _startWordId, _endWordId);
+      final text = cleanPassagePreview(trimmed);
+      setState(() {
+        _previewText = text.isEmpty ? null : text;
+        _isLoadingPreview = false;
+      });
     } catch (_) {
-      if (mounted) {
+      if (mounted && requestId == _previewRequestId) {
         setState(() => _isLoadingPreview = false);
       }
     }
@@ -194,6 +198,17 @@ class _PassageRangePickerDialogState extends State<PassageRangePickerDialog> {
       setState(() {
         _startWordId = result.startWordId;
         _endWordId = result.endWordId;
+        final adjusted = result.adjustedReference;
+        if (adjusted != null) {
+          _bookId = adjusted.bookId;
+          _startChapter = adjusted.chapter;
+          _startVerse = adjusted.verse ?? 1;
+          _endChapter = adjusted.endChapter ?? adjusted.chapter;
+          _endVerse =
+              adjusted.endVerse ??
+              adjusted.verse ??
+              getVerseCountForBookAndChapter(adjusted.bookId, _endChapter!);
+        }
       });
       _loadPreview();
     }

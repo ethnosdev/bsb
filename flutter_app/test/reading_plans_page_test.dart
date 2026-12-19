@@ -330,8 +330,9 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
     await tester.pumpAndSettle();
 
-    // Now no active plan, returns to catalog view
-    expect(find.text('Available Plans'), findsOneWidget);
+    // Stays on active plan dashboard with progress reset to 0
+    expect(find.text('0 of 365 days completed'), findsOneWidget);
+    expect(find.text('Available Plans'), findsNothing);
   });
 
   testWidgets('Jump to current button jumps to current uncompleted day', (
@@ -402,4 +403,31 @@ void main() {
 
     expect(day111TileInAllDays, findsOneWidget);
   });
+
+  testWidgets(
+    'ActivePlanDashboard shows singular 1 day remaining and keeps All Days header when finished',
+    (tester) async {
+      await planService.startOrResumePlan(
+        PlanTrack.newTestament,
+        PlanPace.finishIn90Days,
+      );
+      final plan = planService.getActivePlan()!;
+      for (int day = 1; day < plan.totalDays; day++) {
+        await planService.toggleDayComplete(day);
+      }
+
+      await tester.pumpWidget(const MaterialApp(home: ReadingPlansPage()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 day remaining'), findsOneWidget);
+      expect(find.text('1 days remaining'), findsNothing);
+
+      // Complete final day
+      await planService.toggleDayComplete(plan.totalDays);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plan Completed!'), findsOneWidget);
+      expect(find.text('All Days'), findsOneWidget);
+    },
+  );
 }

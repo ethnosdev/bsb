@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
@@ -26,6 +28,8 @@ class FakeDatabaseHelper implements DatabaseHelper {
 
 class FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
   final List<Playlist> playlists = [];
+  int savePlaylistCalls = 0;
+  Completer<void>? saveGate;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -35,6 +39,10 @@ class FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
 
   @override
   Future<void> savePlaylist(Playlist playlist) async {
+    savePlaylistCalls++;
+    if (saveGate != null) {
+      await saveGate!.future;
+    }
     playlists.removeWhere((p) => p.id == playlist.id);
     playlists.add(playlist);
   }
@@ -413,5 +421,50 @@ void main() {
     expect(item.isTrimmed, isFalse);
     expect(item.startWordId, isNull);
     expect(item.endWordId, isNull);
+  });
+
+  testWidgets('AddToPlaylistSheet ignores double-taps while save is in flight', (
+    tester,
+  ) async {
+    final existing = Playlist(id: 'p-dbl', title: 'Double Tap Test');
+    await playlistService.savePlaylist(existing);
+    dbHelper.savePlaylistCalls = 0;
+    dbHelper.saveGate = Completer<void>();
+
+    final ref = Reference(bookId: 43, chapter: 3, verse: 16);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => AddToPlaylistSheet.show(
+                context: context,
+                reference: ref,
+                playlistService: playlistService,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    // Tap twice while first save is blocked on saveGate
+    await tester.tap(find.text('Double Tap Test'));
+    await tester.pump();
+    await tester.tap(find.text('Double Tap Test'), warnIfMissed: false);
+    await tester.pump();
+
+    expect(dbHelper.savePlaylistCalls, 1);
+
+    dbHelper.saveGate!.complete();
+    await tester.pumpAndSettle();
+
+    final playlists = await playlistService.getPlaylists();
+    expect(playlists.single.items.length, 1);
   });
 }

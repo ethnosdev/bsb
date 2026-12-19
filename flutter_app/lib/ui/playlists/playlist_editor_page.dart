@@ -30,6 +30,13 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
   final Map<String, String> _snippetCache = {};
   Timer? _titleDebounceTimer;
   late String _lastSavedTitle;
+  Future<void> _saveQueue = Future<void>.value();
+
+  Future<void> _enqueueSave(Future<void> Function() task) {
+    final next = _saveQueue.then((_) => task());
+    _saveQueue = next.catchError((_) {});
+    return next;
+  }
 
   @override
   void initState() {
@@ -51,6 +58,7 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
       _saveTitle();
     }
     _titleController.dispose();
+    _shareHandler.dispose();
     super.dispose();
   }
 
@@ -110,14 +118,14 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
     }
     _lastSavedTitle = _titleController.text;
     final updated = _buildPlaylist();
-    await _playlistService.updatePlaylistMetadata(updated);
+    await _enqueueSave(() => _playlistService.updatePlaylistMetadata(updated));
   }
 
   Future<void> _savePlaylist() async {
     _titleDebounceTimer?.cancel();
     _lastSavedTitle = _titleController.text;
     final updated = _buildPlaylist();
-    await _playlistService.savePlaylist(updated);
+    await _enqueueSave(() => _playlistService.savePlaylist(updated));
   }
 
   void _onReorderItem(int oldIndex, int newIndex) {
@@ -202,6 +210,7 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
         setState(() {
           _items[index] = item.copyWith(
             noteTitle: result.title,
+            clearTitle: result.title == null,
             noteText: result.text,
           );
         });

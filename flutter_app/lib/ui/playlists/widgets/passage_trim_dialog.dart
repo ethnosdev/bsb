@@ -1,5 +1,4 @@
 import 'package:bsb/infrastructure/reference.dart';
-import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
 import 'package:bsb/ui/shared/scripture_paragraph_style.dart';
 import 'package:material_ui/material_ui.dart';
@@ -73,13 +72,21 @@ class _PassageTrimDialogState extends State<PassageTrimDialog> {
   void initState() {
     super.initState();
     _cleanLines = stripFootnotesFromLines(widget.lines);
-    _allWords = extractWordsFromLines(widget.lines);
+    _allWords = extractWordsFromLines(_cleanLines);
 
     if (_allWords.isNotEmpty) {
       _minWordId = _allWords.first.wordId;
       _maxWordId = _allWords.last.wordId;
-      _currentStart = widget.initialStartWordId ?? _minWordId;
-      _currentEnd = widget.initialEndWordId ?? _maxWordId;
+      final initialStart = (widget.initialStartWordId ?? _minWordId).clamp(
+        _minWordId,
+        _maxWordId,
+      );
+      final initialEnd = (widget.initialEndWordId ?? _maxWordId).clamp(
+        initialStart,
+        _maxWordId,
+      );
+      _currentStart = initialStart;
+      _currentEnd = initialEnd;
     } else {
       _minWordId = 0;
       _maxWordId = 0;

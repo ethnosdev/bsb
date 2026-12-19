@@ -978,4 +978,93 @@ void main() {
       },
     );
   });
+
+  group('W3B SQLite integrity & merge reconciliation', () {
+    test('PRAGMA foreign_keys is enabled and concurrent database init returns same instance', () async {
+      final dir = Directory.systemTemp.createTempSync('bsb_ann_w3b_');
+      final dbPath = p.join(dir.path, 'user_annotations.db');
+      final helper = AnnotationDatabaseHelper(
+        databasePath: dbPath,
+        databaseFactory: databaseFactoryFfi,
+      );
+      addTearDown(() async {
+        await helper.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      final dbs = await Future.wait([
+        helper.database,
+        helper.database,
+        helper.database,
+      ]);
+      expect(identical(dbs[0], dbs[1]), isTrue);
+      expect(identical(dbs[1], dbs[2]), isTrue);
+
+      final fkRows = await dbs[0].rawQuery('PRAGMA foreign_keys');
+      expect(fkRows.single['foreign_keys'], 1);
+    });
+
+    test('restoreBackupTransaction merge reconciles completedDays and strips out-of-range days', () async {
+      final ctx = await openTempDb();
+      final db = ctx.helper;
+
+      final plan = ReadingPlanService.resolvePlanDefinition(
+        'through_the_bible_finish_in_year',
+      )!;
+      final day1 = plan.days.first;
+      expect(day1.readings.length, greaterThanOrEqualTo(2));
+
+      // Seed existing progress with all readings of Day 1 except the last
+      final localReadings = {
+        for (int i = 0; i < day1.readings.length - 1; i++)
+          '${day1.dayNumber}_${day1.readings[i].id}',
+      };
+      await db.savePlanProgress(
+        UserPlanProgress(
+          planId: plan.id,
+          trackId: plan.track.id,
+          paceId: plan.pace.id,
+          totalDays: plan.totalDays,
+          startedAt: DateTime(2026, 1, 2),
+          completedDays: const {},
+          completedReadingIds: localReadings,
+          isActive: true,
+        ),
+      );
+
+      // Incoming backup uses legacy ID, contains final reading of Day 1, and out-of-range days (0, 999)
+      final lastReading = day1.readings.last;
+      final backup = AnnotationBackup(
+        exportedAt: DateTime(2026, 1, 3),
+        highlights: const [],
+        notes: const [],
+        readingPlans: [
+          UserPlanProgress(
+            planId: 'through_the_bible_finish_in_year_seq',
+            trackId: 'through_the_bible',
+            paceId: 'finish_in_year_seq',
+            totalDays: plan.totalDays,
+            startedAt: DateTime(2026, 1, 1),
+            completedDays: {0, 999},
+            completedReadingIds: {'${day1.dayNumber}_${lastReading.id}'},
+            isActive: false,
+          ),
+        ],
+      );
+
+      await db.restoreBackupTransaction(
+        backup,
+        mode: AnnotationImportMode.merge,
+      );
+
+      final all = await db.getAllPlanProgress();
+      expect(all.length, 1);
+      final merged = all.single;
+      expect(merged.planId, plan.id);
+      expect(merged.completedDays, contains(1));
+      expect(merged.completedDays, isNot(contains(0)));
+      expect(merged.completedDays, isNot(contains(999)));
+      expect(merged.isActive, isTrue);
+    });
+  });
 }

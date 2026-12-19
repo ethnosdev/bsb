@@ -1,3 +1,4 @@
+import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:flutter/foundation.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
@@ -20,11 +21,17 @@ class PlaylistService {
 
   Future<void> savePlaylist(Playlist playlist) async {
     await _dbHelper.savePlaylist(playlist);
+    if (getIt.isRegistered<TabManager>()) {
+      getIt<TabManager>().updatePlaylistTitle(playlist.id, playlist.title);
+    }
     changeNotifier.value++;
   }
 
   Future<void> updatePlaylistMetadata(Playlist playlist) async {
     await _dbHelper.updatePlaylistMetadata(playlist);
+    if (getIt.isRegistered<TabManager>()) {
+      getIt<TabManager>().updatePlaylistTitle(playlist.id, playlist.title);
+    }
     changeNotifier.value++;
   }
 

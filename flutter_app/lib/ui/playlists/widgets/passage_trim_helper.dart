@@ -24,14 +24,97 @@ class ScriptureWordInfo {
       'Word($word, id: $wordId, $bookId $chapter:$verse#$wordIndex)';
 }
 
+final _footnoteStripRegex = RegExp(
+  r'\\[fx]e?\s*[+-]?\s*.*?(?:\\[fx]e?\*|$)',
+  dotAll: true,
+);
+final _wordStartAfterFootnoteRegex = RegExp(r'[a-zA-Z\\]');
+
+/// Strips footnote markup and footnote lines (`ParagraphFormat.r`) from USFM
+/// lines so footnote markers are omitted and punctuation adjacent to footnotes
+/// attaches cleanly to the preceding word.
+List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
+  return lines
+      .where((line) => line.format != ParagraphFormat.r)
+      .map((line) {
+        final strippedText = line.text.replaceAllMapped(_footnoteStripRegex, (
+          match,
+        ) {
+          if (match.end < match.input.length &&
+              _wordStartAfterFootnoteRegex.hasMatch(match.input[match.end])) {
+            return ' ';
+          }
+          return '';
+        });
+        return UsfmLine(
+          bookChapterVerse: line.bookChapterVerse,
+          text: strippedText,
+          format: line.format,
+        );
+      })
+      .where(
+        (line) =>
+            line.format == ParagraphFormat.b || line.text.trim().isNotEmpty,
+      )
+      .toList();
+}
+
+/// Maps a [rawWordId] (BBCCCVVVWWW) produced from unstripped USFM [rawLines]
+/// (such as `ChapterText` selection) to the canonical footnote-stripped word ID
+/// used by [extractWordsFromLines] and [trimPassageLines].
+int canonicalizeWordId(List<UsfmLine> rawLines, int rawWordId) {
+  final targetBcv = rawWordId ~/ 1000;
+  int rawOffset = 0;
+  int strippedOffset = 0;
+  bool foundVerse = false;
+
+  for (final line in rawLines) {
+    if (!line.format.isBiblicalText || line.verse <= 0) continue;
+    if (line.bookChapterVerse != targetBcv) {
+      if (foundVerse) break;
+      continue;
+    }
+    foundVerse = true;
+    final elements = UsfmParser.getWords(line, rawOffset);
+    bool prevWasFootnote = false;
+    for (final element in elements) {
+      if (element is Footnote) {
+        prevWasFootnote = true;
+        continue;
+      }
+      if (element is UsfmWord) {
+        final mergedIntoPrev =
+            prevWasFootnote &&
+            isPunctuation(element.text) &&
+            strippedOffset > 0;
+        prevWasFootnote = false;
+        final mappedIndex = mergedIntoPrev
+            ? strippedOffset - 1
+            : strippedOffset;
+        if (element.id == rawWordId) {
+          return targetBcv * 1000 + mappedIndex;
+        }
+        rawOffset++;
+        if (!mergedIntoPrev) {
+          strippedOffset++;
+        }
+      } else {
+        prevWasFootnote = false;
+      }
+    }
+  }
+  return rawWordId;
+}
+
 /// Extracts all biblical words from [lines] with their exact packed word IDs (BBCCCVVVWWW).
-/// The word IDs match those assigned by [UsfmParser.getWords].
+/// Operates on footnote-stripped lines so IDs match [UsfmWidget] and [trimPassageLines] 1:1.
 List<ScriptureWordInfo> extractWordsFromLines(List<UsfmLine> lines) {
+  final cleanLines = stripFootnotesFromLines(lines);
   final result = <ScriptureWordInfo>[];
   int currentVerseNum = -1;
   int currentWordOffset = 0;
 
-  for (final line in lines) {
+  for (final line in cleanLines) {
     if (!line.format.isBiblicalText || line.verse <= 0) continue;
 
     if (line.verse != currentVerseNum) {
@@ -147,8 +230,13 @@ List<UsfmLine> trimPassageLines(
   int? startWordId,
   int? endWordId,
 ) {
+  final cleanLines = stripFootnotesFromLines(lines);
   if (startWordId == null && endWordId == null) {
-    return lines;
+    final result = List<UsfmLine>.from(cleanLines);
+    while (result.isNotEmpty && result.last.format == ParagraphFormat.b) {
+      result.removeLast();
+    }
+    return result;
   }
 
   final effectiveStart = startWordId ?? 0;
@@ -158,7 +246,7 @@ List<UsfmLine> trimPassageLines(
   int currentVerseNum = -1;
   int currentWordOffset = 0;
 
-  for (final line in lines) {
+  for (final line in cleanLines) {
     // Drop footnote lines
     if (line.format == ParagraphFormat.r) continue;
 
@@ -222,6 +310,10 @@ List<UsfmLine> trimPassageLines(
     );
   }
 
+  while (trimmedLines.isNotEmpty &&
+      trimmedLines.last.format == ParagraphFormat.b) {
+    trimmedLines.removeLast();
+  }
   return trimmedLines;
 }
 

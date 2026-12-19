@@ -393,6 +393,73 @@ void main() {
       expect(find.byType(VerseNumberWidget), findsNothing);
     },
   );
+
+  testWidgets(
+    'PlaylistPresentationPage shows Playlist not found for nonexistent playlistId',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: PlaylistPresentationPage(playlistId: 'nonexistent'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Playlist not found'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PlaylistPresentationPage transitions to Playlist not found when active playlist is deleted',
+    (tester) async {
+      final playlist = Playlist(
+        id: 'p-live-delete',
+        title: 'Soon Deleted',
+        items: [
+          PlaylistItem.note(id: 'n1', text: 'Temporary note', orderIndex: 0),
+        ],
+      );
+      await fakePlaylistDb.savePlaylist(playlist);
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistPresentationPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Soon Deleted'), findsOneWidget);
+
+      await playlistService.deletePlaylist('p-live-delete');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Playlist not found'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'PlaylistPresentationPage blocks remote markdown images and shows alt label',
+    (tester) async {
+      final playlist = Playlist(
+        id: 'p-md-img',
+        title: 'Image Block Test',
+        items: [
+          PlaylistItem.note(
+            id: 'n-img',
+            text: 'Before ![Alt label](https://evil.example/track.png) After',
+            orderIndex: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistPresentationPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('Alt label'), findsOneWidget);
+    },
+  );
 }
 
 class FakeDatabaseHelperWithFootnotes implements DatabaseHelper {

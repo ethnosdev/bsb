@@ -634,5 +634,59 @@ void main() {
       final notes = await service.getAllNotes();
       expect(notes.first.passageText, 'Blessed is the man whose iniquity');
     });
+
+    test(
+      'overriding or clearing middle or tail of highlight clears stale text',
+      () async {
+        await service.addHighlight(
+          bookId: 1,
+          chapter: 1,
+          startWordId: 1001001000,
+          endWordId: 1001001004,
+          color: HighlightColor.yellow,
+          text: 'In the beginning God created',
+        );
+
+        // Override middle with different color -> splits into head + middle + tail
+        await service.addHighlight(
+          bookId: 1,
+          chapter: 1,
+          startWordId: 1001001002,
+          endWordId: 1001001002,
+          color: HighlightColor.green,
+          text: 'beginning',
+        );
+
+        final afterSplit = await service.getAllHighlights();
+        afterSplit.sort((a, b) => a.startWordId.compareTo(b.startWordId));
+        expect(afterSplit.length, 3);
+        expect(afterSplit[0].text, isNull);
+        expect(afterSplit[1].text, 'beginning');
+        expect(afterSplit[2].text, isNull);
+
+        // Add fresh highlight with text and clear its tail
+        await service.addHighlight(
+          bookId: 1,
+          chapter: 2,
+          startWordId: 1002001000,
+          endWordId: 1002001004,
+          color: HighlightColor.blue,
+          text: 'Thus the heavens and earth',
+        );
+        await service.clearHighlightsInRange(
+          bookId: 1,
+          chapter: 2,
+          startWordId: 1002001003,
+          endWordId: 1002001004,
+        );
+
+        final ch2 = (await service.getAllHighlights())
+            .where((h) => h.chapter == 2)
+            .toList();
+        expect(ch2.length, 1);
+        expect(ch2.single.endWordId, 1002001002);
+        expect(ch2.single.text, isNull);
+      },
+    );
   });
 }

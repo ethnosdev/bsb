@@ -3,26 +3,13 @@ import 'dart:convert';
 import 'package:database_builder/database_builder.dart';
 
 enum PlanTrack {
-  throughTheBible(
-    'through_the_bible',
-    'Through the Bible',
-    'Read the entire Bible in biblical order from Genesis to Revelation.',
-  ),
-  chronological(
-    'chronological',
-    'Chronological Bible',
-    'Read the entire Bible in the historical order of events.',
-  ),
-  newTestament(
-    'new_testament',
-    'New Testament',
-    'Read through the New Testament covering the life of Christ and the early church.',
-  );
+  throughTheBible('through_the_bible', 'Through the Bible'),
+  chronological('chronological', 'Chronological Bible'),
+  newTestament('new_testament', 'New Testament');
 
   final String id;
   final String title;
-  final String description;
-  const PlanTrack(this.id, this.title, this.description);
+  const PlanTrack(this.id, this.title);
 
   List<PlanPace> get availablePaces {
     switch (this) {
