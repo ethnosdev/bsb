@@ -172,6 +172,48 @@ void main() {
   );
 
   testWidgets(
+    'ChapterText renders lighter default verse numbers for preset themes matching ScriptureThemePreviewCard',
+    (tester) async {
+      final sepiaLight = AppThemePreset.findById('sepia').lightScheme;
+      final expectedVerseColor = ScriptureTheme.defaultVerseNumberColor(
+        sepiaLight,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appState.lightThemeData,
+          home: const Scaffold(body: ChapterText(bookId: 40, chapter: 5)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final verseWidget = tester.widget<VerseNumberWidget>(
+        find.byType(VerseNumberWidget),
+      );
+      expect(verseWidget.style.color, equals(expectedVerseColor));
+      expect(verseWidget.style.color, isNot(equals(sepiaLight.onSurface)));
+      expect(
+        verseWidget.style.color,
+        isNot(equals(sepiaLight.onSurfaceVariant)),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ScriptureThemePreviewCard(colorScheme: sepiaLight),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final previewVerseWidget = tester.widget<VerseNumberWidget>(
+        find.byType(VerseNumberWidget),
+      );
+      expect(previewVerseWidget.style.color, equals(expectedVerseColor));
+    },
+  );
+
+  testWidgets(
     'Words of Jesus are styled in soft coral when setting is enabled in Dark Mode',
     (tester) async {
       await appState.setWordsOfJesusInRed(true);

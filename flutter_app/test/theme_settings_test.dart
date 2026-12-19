@@ -349,7 +349,7 @@ void main() {
       expect(appState.customTheme.textColor, equals(oceanDark.onSurface));
       expect(
         appState.customTheme.verseNumberColor,
-        equals(oceanDark.onSurfaceVariant),
+        equals(ScriptureTheme.defaultVerseNumberColor(oceanDark)),
       );
       expect(
         appState.customTheme.wordsOfJesusColor,

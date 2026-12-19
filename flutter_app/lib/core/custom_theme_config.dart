@@ -44,7 +44,7 @@ class CustomThemeConfig {
       wordsOfJesusColor:
           wordsOfJesusColor ??
           ScriptureTheme.defaultWordsOfJesusColor(scheme.brightness),
-      verseNumberColor: scheme.onSurfaceVariant,
+      verseNumberColor: ScriptureTheme.defaultVerseNumberColor(scheme),
       primaryColor: scheme.primary,
       basePresetId: basePresetId,
       basePresetIsDark: basePresetIsDark,
@@ -97,7 +97,10 @@ class CustomThemeConfig {
       }
     }
 
-    final verseNumber = Color.lerp(text, bg, 0.38)!;
+    final verseNumber = ScriptureTheme.defaultVerseNumberColorFor(
+      textColor: text,
+      backgroundColor: bg,
+    );
 
     final (lightAccent, darkAccent) = _deriveAccentPair(HSVColor.fromColor(bg));
     Color accent = dark ? darkAccent : lightAccent;
@@ -354,7 +357,10 @@ class CustomThemeConfig {
     final verseNumberRaw = map['verseNumberColor'] ?? map['secondaryTextColor'];
     final verseNumber = verseNumberRaw != null
         ? Color(verseNumberRaw as int)
-        : Color.lerp(text, bg, 0.38)!;
+        : ScriptureTheme.defaultVerseNumberColorFor(
+            textColor: text,
+            backgroundColor: bg,
+          );
     final primary = map['primaryColor'] != null
         ? Color(map['primaryColor'] as int)
         : fallback.primaryColor;

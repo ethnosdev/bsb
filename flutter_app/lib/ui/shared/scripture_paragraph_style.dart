@@ -15,7 +15,8 @@ UsfmParagraphStyle buildScriptureParagraphStyle(
   final theme = Theme.of(context);
   final scriptureTheme = theme.extension<ScriptureTheme>();
   final verseNumberColor =
-      scriptureTheme?.verseNumberColor ?? theme.colorScheme.onSurfaceVariant;
+      scriptureTheme?.verseNumberColor ??
+      ScriptureTheme.defaultVerseNumberColor(theme.colorScheme);
 
   final base = UsfmParagraphStyle.usfmDefaults(
     format: format == ParagraphFormat.p ? ParagraphFormat.m : format,

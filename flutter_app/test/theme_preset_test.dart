@@ -63,6 +63,37 @@ void main() {
         }
       },
     );
+
+    test(
+      'all presets derive lighter yet readable default verse numbers without altering onSurfaceVariant',
+      () {
+        for (final preset in AppThemePreset.all) {
+          for (final scheme in [preset.lightScheme, preset.darkScheme]) {
+            final theme = MaterialTheme.buildTheme(colorScheme: scheme);
+            final verseColor = theme
+                .extension<ScriptureTheme>()!
+                .verseNumberColor;
+            expect(
+              verseColor,
+              equals(ScriptureTheme.defaultVerseNumberColor(scheme)),
+            );
+            expect(verseColor.a, equals(1.0));
+            expect(theme.colorScheme.onSurfaceVariant, equals(scheme.onSurfaceVariant));
+
+            final bodyContrast = CustomThemeConfig.calculateContrastRatio(
+              scheme.onSurface,
+              scheme.surface,
+            );
+            final verseContrast = CustomThemeConfig.calculateContrastRatio(
+              verseColor,
+              scheme.surface,
+            );
+            expect(verseContrast, lessThan(bodyContrast));
+            expect(verseContrast, greaterThanOrEqualTo(3.5));
+          }
+        }
+      },
+    );
   });
 
   group('CustomThemeConfig Tests', () {
@@ -180,7 +211,7 @@ void main() {
       expect(light.primaryColor, equals(preset.lightScheme.primary));
       expect(
         light.verseNumberColor,
-        equals(preset.lightScheme.onSurfaceVariant),
+        equals(ScriptureTheme.defaultVerseNumberColor(preset.lightScheme)),
       );
       expect(light.wordsOfJesusColor, equals(const Color(0xFFB71C1C)));
 
@@ -188,7 +219,10 @@ void main() {
       expect(dark.backgroundColor, equals(preset.darkScheme.surface));
       expect(dark.textColor, equals(preset.darkScheme.onSurface));
       expect(dark.primaryColor, equals(preset.darkScheme.primary));
-      expect(dark.verseNumberColor, equals(preset.darkScheme.onSurfaceVariant));
+      expect(
+        dark.verseNumberColor,
+        equals(ScriptureTheme.defaultVerseNumberColor(preset.darkScheme)),
+      );
       expect(dark.wordsOfJesusColor, equals(const Color(0xFFFF8A80)));
       expect(dark.basePresetId, equals('stone'));
       expect(dark.basePresetIsDark, isTrue);

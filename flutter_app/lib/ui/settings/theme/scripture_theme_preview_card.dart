@@ -34,7 +34,8 @@ class ScriptureThemePreviewCard extends StatelessWidget {
         wordsOfJesusColor ??
         ScriptureTheme.defaultWordsOfJesusColor(colorScheme.brightness);
     final resolvedVerseNumberColor =
-        verseNumberColor ?? colorScheme.onSurfaceVariant;
+        verseNumberColor ??
+        ScriptureTheme.defaultVerseNumberColor(colorScheme);
 
     return IgnorePointer(
       child: Container(

@@ -353,7 +353,7 @@ class MaterialTheme {
         wordsOfJesusColor: ScriptureTheme.defaultWordsOfJesusColor(
           colorScheme.brightness,
         ),
-        verseNumberColor: colorScheme.onSurfaceVariant,
+        verseNumberColor: ScriptureTheme.defaultVerseNumberColor(colorScheme),
       ),
     ],
     scaffoldBackgroundColor: colorScheme.surface,
@@ -370,7 +370,7 @@ class MaterialTheme {
         wordsOfJesusColor ??
         ScriptureTheme.defaultWordsOfJesusColor(colorScheme.brightness);
     final effectiveVerseNumberColor =
-        verseNumberColor ?? colorScheme.onSurfaceVariant;
+        verseNumberColor ?? ScriptureTheme.defaultVerseNumberColor(colorScheme);
 
     final baseTextTheme = colorScheme.brightness == Brightness.dark
         ? ThemeData.dark().textTheme
@@ -454,7 +454,7 @@ class ScriptureTheme extends ThemeExtension<ScriptureTheme> {
 
   const ScriptureTheme({
     required this.wordsOfJesusColor,
-    this.verseNumberColor = const Color(0xFF534538),
+    this.verseNumberColor = const Color(0xFF7E756B),
   });
 
   /// Standard red / soft-coral color used for Words of Jesus when not customized.
@@ -462,6 +462,24 @@ class ScriptureTheme extends ThemeExtension<ScriptureTheme> {
     return brightness == Brightness.dark
         ? const Color(0xFFFF8A80)
         : const Color(0xFFB71C1C);
+  }
+
+  /// Default subtle color for verse numbers derived from [colorScheme].
+  static Color defaultVerseNumberColor(ColorScheme colorScheme) {
+    return defaultVerseNumberColorFor(
+      textColor: colorScheme.onSurface,
+      backgroundColor: colorScheme.surface,
+    );
+  }
+
+  /// Computes the default subtle verse number color by blending [textColor]
+  /// 40% toward [backgroundColor] (matching 60% text opacity on an opaque
+  /// surface while remaining an opaque color for custom palettes).
+  static Color defaultVerseNumberColorFor({
+    required Color textColor,
+    required Color backgroundColor,
+  }) {
+    return Color.lerp(textColor, backgroundColor, 0.40)!;
   }
 
   @override
