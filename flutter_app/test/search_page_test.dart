@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
@@ -683,6 +685,319 @@ void main() {
       },
     );
   });
+
+  group('AUD-25, AUD-26, AUD-47: races, errors, lazy highlights, and UX', () {
+    test('ignores stale async search response when newer exact search completes first', () async {
+      final slowNonExact = Completer<List<SearchResult>>();
+      final fastExact = Completer<List<SearchResult>>();
+      final controlledDb = _ControlledSearchDatabaseHelper(
+        handler: ({required query, required isExact}) {
+          return isExact ? fastExact.future : slowNonExact.future;
+        },
+      );
+      final manager = SearchManager(
+        searchService: BibleSearchService(dbHelper: controlledDb),
+        userSettings: userSettings,
+      );
+
+      final firstFuture = manager.launchSearch('faith', isExact: false);
+      expect(manager.isLoadingNotifier.value, isTrue);
+
+      // Toggle Exact ON (starts fast search B)
+      manager.setExactMatch(true);
+
+      final exactResult = SearchResult(
+        reference: Reference(bookId: 45, chapter: 1, verse: 17),
+        text: 'Exact match verse.',
+      );
+      fastExact.complete([exactResult]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(manager.isLoadingNotifier.value, isFalse);
+      expect(manager.resultsNotifier.value, equals([exactResult]));
+
+      // Now complete stale slow search A; must NOT overwrite exact results
+      final staleResult = SearchResult(
+        reference: Reference(bookId: 1, chapter: 1, verse: 1),
+        text: 'Stale non-exact verse.',
+      );
+      slowNonExact.complete([staleResult]);
+      await firstFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(manager.resultsNotifier.value, equals([exactResult]));
+      expect(manager.isLoadingNotifier.value, isFalse);
+    });
+
+    testWidgets('DB error clears loading, shows Search failed, and Retry recovers', (
+      tester,
+    ) async {
+      bool shouldThrow = true;
+      final controlledDb = _ControlledSearchDatabaseHelper(
+        handler: ({required query, required isExact}) async {
+          if (shouldThrow) {
+            throw StateError('Simulated SQLite failure');
+          }
+          return [
+            SearchResult(
+              reference: Reference(bookId: 45, chapter: 1, verse: 17),
+              text: 'Recovered by faith.',
+            ),
+          ];
+        },
+      );
+      final manager = SearchManager(
+        searchService: BibleSearchService(dbHelper: controlledDb),
+        userSettings: userSettings,
+      );
+      getIt.unregister<SearchManager>();
+      getIt.registerSingleton<SearchManager>(manager);
+
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'faith');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(manager.isLoadingNotifier.value, isFalse);
+      expect(manager.searchErrorNotifier.value, isNotNull);
+      expect(find.text('Search failed'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+
+      shouldThrow = false;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pumpAndSettle();
+
+      expect(manager.searchErrorNotifier.value, isNull);
+      expect(find.text('Romans 1:17'), findsOneWidget);
+    });
+
+    test('submitSearch deduplicates concurrent identical in-flight search', () async {
+      final completer = Completer<List<SearchResult>>();
+      int calls = 0;
+      final controlledDb = _ControlledSearchDatabaseHelper(
+        handler: ({required query, required isExact}) {
+          calls++;
+          return completer.future;
+        },
+      );
+      final manager = SearchManager(
+        searchService: BibleSearchService(dbHelper: controlledDb),
+        userSettings: userSettings,
+      );
+
+      manager.onQueryChanged('faith');
+      final f1 = manager.submitSearch('faith');
+      final f2 = manager.submitSearch('faith');
+      expect(calls, equals(1));
+
+      completer.complete([
+        SearchResult(
+          reference: Reference(bookId: 45, chapter: 1, verse: 17),
+          text: 'For by faith.',
+        ),
+      ]);
+      await Future.wait([f1, f2]);
+      expect(calls, equals(1));
+      expect(manager.resultsNotifier.value.length, equals(1));
+    });
+
+    testWidgets('lazily highlights visible tiles when SearchResult.matchSpans is empty', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'faith');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final richTexts = tester.widgetList<Text>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              w.textSpan is TextSpan &&
+              (w.textSpan as TextSpan).children != null,
+        ),
+      );
+      expect(richTexts, isNotEmpty);
+
+      final hasBoldFaithSpan = richTexts.any((t) {
+        final root = t.textSpan! as TextSpan;
+        return root.children!.any(
+          (child) =>
+              child is TextSpan &&
+              child.text?.toLowerCase() == 'faith' &&
+              child.style?.fontWeight == FontWeight.bold,
+        );
+      });
+      expect(hasBoldFaithSpan, isTrue);
+    });
+
+    testWidgets('uses onDrag keyboardDismissBehavior on recents and results lists', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      final recentsList = tester.widget<ListView>(find.byType(ListView));
+      expect(
+        recentsList.keyboardDismissBehavior,
+        equals(ScrollViewKeyboardDismissBehavior.onDrag),
+      );
+
+      await tester.enterText(find.byType(TextField), 'faith');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final resultsList = tester.widget<ListView>(find.byType(ListView));
+      expect(
+        resultsList.keyboardDismissBehavior,
+        equals(ScrollViewKeyboardDismissBehavior.onDrag),
+      );
+    });
+
+    testWidgets('shows helpful empty prompt when recentSearches is empty', (
+      tester,
+    ) async {
+      await userSettings.clearRecentSearches();
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Search the Bible'), findsOneWidget);
+      expect(
+        find.text('Type words or a phrase to search across all 66 books.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows Type at least 2 characters for 1-char non-exact query', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'a');
+      await tester.pump();
+
+      expect(find.text('Type at least 2 characters'), findsOneWidget);
+      expect(find.text('No verses found'), findsNothing);
+    });
+
+    testWidgets('tapping a recent search executes immediately without 250ms debounce', (
+      tester,
+    ) async {
+      fakeDbHelper.searchResultsToReturn.add(
+        SearchResult(
+          reference: Reference(bookId: 49, chapter: 2, verse: 8),
+          text: 'For it is by grace you have been saved.',
+        ),
+      );
+
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('grace'));
+      // Advance a single frame (well under the 250ms debounce window)
+      await tester.pump();
+
+      expect(fakeDbHelper.lastSearchedQuery, equals('grace'));
+      expect(find.text('Ephesians 2:8'), findsOneWidget);
+    });
+
+    testWidgets('tapping a 1-char recent search auto-enables Exact and executes immediately', (
+      tester,
+    ) async {
+      await userSettings.addRecentSearch('I');
+      fakeDbHelper.searchResultsToReturn.add(
+        SearchResult(
+          reference: Reference(bookId: 19, chapter: 23, verse: 1),
+          text: 'The LORD is my shepherd; I shall not want.',
+        ),
+      );
+
+      await tester.pumpWidget(buildTestableWidget());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('I'));
+      await tester.pump();
+
+      expect(getIt<SearchManager>().isExactNotifier.value, isTrue);
+      expect(fakeDbHelper.lastSearchedQuery, equals('I'));
+      expect(fakeDbHelper.lastSearchedExact, isTrue);
+      expect(find.text('Psalm 23:1'), findsOneWidget);
+    });
+
+    testWidgets('navigating to a verse records recent search at most once', (
+      tester,
+    ) async {
+      final countingSettings = _CountingUserSettings();
+      await countingSettings.init();
+      getIt.unregister<UserSettings>();
+      getIt.registerSingleton<UserSettings>(countingSettings);
+
+      final searchService = BibleSearchService(dbHelper: fakeDbHelper);
+      final manager = SearchManager(
+        searchService: searchService,
+        userSettings: countingSettings,
+      );
+      getIt.unregister<SearchManager>();
+      getIt.registerSingleton<SearchManager>(manager);
+
+      await tester.pumpWidget(buildTestableApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Search'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'faith');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Hebrews 11:1'));
+      await tester.pumpAndSettle();
+
+      expect(countingSettings.addRecentSearchCalls, equals(1));
+    });
+  });
+}
+
+class _ControlledSearchDatabaseHelper implements DatabaseHelper {
+  _ControlledSearchDatabaseHelper({required this.handler});
+
+  final Future<List<SearchResult>> Function({
+    required String query,
+    required bool isExact,
+  })
+  handler;
+
+  @override
+  bool get useBritishSpelling => false;
+
+  @override
+  Future<List<SearchResult>> searchVerses({
+    required String query,
+    SearchScope scope = SearchScope.all,
+    int? specificBookId,
+    int? limit,
+    bool isExact = false,
+  }) {
+    return handler(query: query, isExact: isExact);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CountingUserSettings extends UserSettings {
+  int addRecentSearchCalls = 0;
+
+  @override
+  Future<void> addRecentSearch(String query) async {
+    addRecentSearchCalls++;
+    await super.addRecentSearch(query);
+  }
 }
 
 class _CountingSearchDatabaseHelper implements DatabaseHelper {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
+import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
@@ -21,16 +22,31 @@ class SearchManager {
   final isExactNotifier = ValueNotifier<bool>(false);
   final matchingBooksNotifier = ValueNotifier<List<BookMatch>>([]);
   final selectedBookIdNotifier = ValueNotifier<int?>(null);
+  final searchErrorNotifier = ValueNotifier<String?>(null);
+  final compiledQueryNotifier = ValueNotifier<CompiledSearchQuery?>(null);
 
   List<SearchResult> _allResults = [];
   String _currentQuery = '';
   String get currentQuery => _currentQuery;
   String? _lastCompletedQuery;
+  bool? _lastCompletedExact;
   bool? _lastSearchUseBritishSpelling;
+
+  int _searchId = 0;
+  Future<void>? _inFlightFuture;
+  ({String query, bool isExact, bool useBritish})? _inFlightKey;
 
   double scrollOffset = 0.0;
   double bookFilterScrollOffset = 0.0;
   Timer? _debounceTimer;
+
+  /// True when the user has typed a non-empty query that is too short for
+  /// non-exact search (1 character with Exact OFF).
+  bool get isQueryTooShort {
+    if (isExactNotifier.value) return false;
+    final trimmed = _currentQuery.trim();
+    return trimmed.isNotEmpty && trimmed.length < 2;
+  }
 
   static bool _meetsMinQueryLength(String query, {required bool isExact}) {
     if (isExact) {
@@ -67,6 +83,23 @@ class SearchManager {
     }
   }
 
+  void _cancelPendingAndResetResults() {
+    _debounceTimer?.cancel();
+    _searchId++;
+    _inFlightKey = null;
+    _inFlightFuture = null;
+    _allResults = [];
+    _lastCompletedQuery = null;
+    _lastCompletedExact = null;
+    _lastSearchUseBritishSpelling = null;
+    compiledQueryNotifier.value = null;
+    searchErrorNotifier.value = null;
+    resultsNotifier.value = [];
+    matchingBooksNotifier.value = [];
+    selectedBookIdNotifier.value = null;
+    isLoadingNotifier.value = false;
+  }
+
   void setExactMatch(bool isExact) {
     if (isExactNotifier.value == isExact) return;
     isExactNotifier.value = isExact;
@@ -74,14 +107,7 @@ class SearchManager {
     if (_meetsMinQueryLength(_currentQuery, isExact: isExact)) {
       _executeSearch(_currentQuery);
     } else {
-      _debounceTimer?.cancel();
-      _allResults = [];
-      _lastCompletedQuery = null;
-      _lastSearchUseBritishSpelling = null;
-      resultsNotifier.value = [];
-      matchingBooksNotifier.value = [];
-      selectedBookIdNotifier.value = null;
-      isLoadingNotifier.value = false;
+      _cancelPendingAndResetResults();
     }
   }
 
@@ -94,18 +120,13 @@ class SearchManager {
     final shouldRecordPrev =
         _meetsMinQueryLength(prevQuery, isExact: prevExact) &&
         _lastCompletedQuery == prevQuery &&
+        _lastCompletedExact == prevExact &&
         _allResults.isNotEmpty;
 
-    _debounceTimer?.cancel();
+    _cancelPendingAndResetResults();
     isExactNotifier.value = isExact;
-    selectedBookIdNotifier.value = null;
     scrollOffset = 0.0;
     bookFilterScrollOffset = 0.0;
-    _allResults = [];
-    resultsNotifier.value = [];
-    matchingBooksNotifier.value = [];
-    _lastCompletedQuery = null;
-    _lastSearchUseBritishSpelling = _searchService.useBritishSpelling;
     _currentQuery = query;
 
     if (shouldRecordPrev) {
@@ -114,8 +135,36 @@ class SearchManager {
 
     if (_meetsMinQueryLength(query, isExact: isExact)) {
       await _executeSearch(query);
-    } else {
-      isLoadingNotifier.value = false;
+    }
+  }
+
+  /// Executes a tapped recent search immediately without the 250ms debounce.
+  /// Automatically enables Exact mode for 1-character recent queries (which can
+  /// only be searched in Exact mode).
+  Future<void> selectRecentSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+
+    _cancelPendingAndResetResults();
+    scrollOffset = 0.0;
+    bookFilterScrollOffset = 0.0;
+    _currentQuery = query;
+
+    if (trimmed.length < 2 &&
+        !isExactNotifier.value &&
+        ParsedExactQuery.parse(query) != null) {
+      isExactNotifier.value = true;
+    }
+
+    if (_meetsMinQueryLength(query, isExact: isExactNotifier.value)) {
+      await _executeSearch(query);
+    }
+  }
+
+  /// Retries the current search after an error.
+  Future<void> retrySearch() async {
+    if (_meetsMinQueryLength(_currentQuery, isExact: isExactNotifier.value)) {
+      await _executeSearch(_currentQuery);
     }
   }
 
@@ -133,34 +182,73 @@ class SearchManager {
     scrollOffset = 0.0;
     bookFilterScrollOffset = 0.0;
 
+    if (isQueryTooShort) {
+      _cancelPendingAndResetResults();
+      return;
+    }
+
     // Debounce text search by 250ms
     _debounceTimer = Timer(const Duration(milliseconds: 250), () {
       if (_meetsMinQueryLength(query, isExact: isExactNotifier.value)) {
         _executeSearch(query);
       } else {
-        _allResults = [];
-        resultsNotifier.value = [];
-        matchingBooksNotifier.value = [];
-        selectedBookIdNotifier.value = null;
-        isLoadingNotifier.value = false;
+        _cancelPendingAndResetResults();
       }
     });
   }
 
   Future<void> _executeSearch(String query) async {
-    isLoadingNotifier.value = true;
+    final isExact = isExactNotifier.value;
     final usedBritish = _searchService.useBritishSpelling;
-    final results = await _searchService.searchVerses(
-      query: query,
-      isExact: isExactNotifier.value,
-      // No limit: return all matching results across the Bible
-    );
+    final key = (query: query, isExact: isExact, useBritish: usedBritish);
 
-    // Only update if query hasn't changed while searching
-    if (_currentQuery == query) {
+    if (_inFlightKey == key && _inFlightFuture != null) {
+      return _inFlightFuture!;
+    }
+
+    final requestId = ++_searchId;
+    searchErrorNotifier.value = null;
+    isLoadingNotifier.value = true;
+
+    final future = _runSearchRequest(
+      requestId: requestId,
+      query: query,
+      isExact: isExact,
+      usedBritish: usedBritish,
+    );
+    _inFlightKey = key;
+    _inFlightFuture = future;
+    try {
+      await future;
+    } finally {
+      if (_searchId == requestId) {
+        _inFlightKey = null;
+        _inFlightFuture = null;
+      }
+    }
+  }
+
+  Future<void> _runSearchRequest({
+    required int requestId,
+    required String query,
+    required bool isExact,
+    required bool usedBritish,
+  }) async {
+    try {
+      final compiled = CompiledSearchQuery.compile(query, isExact: isExact);
+      final results = await _searchService.searchVerses(
+        query: query,
+        isExact: isExact,
+        compiledQuery: compiled,
+      );
+
+      if (_searchId != requestId) return;
+
       _lastCompletedQuery = query;
+      _lastCompletedExact = isExact;
       _lastSearchUseBritishSpelling = usedBritish;
       _allResults = results;
+      compiledQueryNotifier.value = compiled;
 
       final counts = <int, int>{};
       for (final res in results) {
@@ -187,60 +275,86 @@ class SearchManager {
       }
 
       _updateFilteredResults();
-      isLoadingNotifier.value = false;
+    } catch (e, st) {
+      debugPrint('Search failed for "$query": $e\n$st');
+      if (_searchId != requestId) return;
+      _lastCompletedQuery = null;
+      _lastCompletedExact = null;
+      _allResults = [];
+      compiledQueryNotifier.value = null;
+      resultsNotifier.value = [];
+      matchingBooksNotifier.value = [];
+      selectedBookIdNotifier.value = null;
+      searchErrorNotifier.value = 'Unable to search verses right now.';
+    } finally {
+      if (_searchId == requestId) {
+        isLoadingNotifier.value = false;
+      }
     }
   }
 
   void clearSearch() {
-    _debounceTimer?.cancel();
+    _cancelPendingAndResetResults();
     _currentQuery = '';
-    _allResults = [];
-    _lastCompletedQuery = null;
-    _lastSearchUseBritishSpelling = null;
     scrollOffset = 0.0;
     bookFilterScrollOffset = 0.0;
-    isLoadingNotifier.value = false;
-    resultsNotifier.value = [];
-    matchingBooksNotifier.value = [];
-    selectedBookIdNotifier.value = null;
   }
 
   /// Submits [query], executing immediately if pending, and records it if it
   /// produces at least one matching verse.
   Future<void> submitSearch(String query) async {
-    if (!_meetsMinQueryLength(query, isExact: isExactNotifier.value)) return;
+    final isExact = isExactNotifier.value;
+    if (!_meetsMinQueryLength(query, isExact: isExact)) return;
 
-    if ((_debounceTimer?.isActive ?? false) ||
-        isLoadingNotifier.value ||
-        _lastCompletedQuery != query) {
+    final usedBritish = _searchService.useBritishSpelling;
+    final alreadyCompleted =
+        !(_debounceTimer?.isActive ?? false) &&
+        _inFlightFuture == null &&
+        _lastCompletedQuery == query &&
+        _lastCompletedExact == isExact &&
+        _lastSearchUseBritishSpelling == usedBritish &&
+        searchErrorNotifier.value == null;
+
+    if (!alreadyCompleted) {
       _debounceTimer?.cancel();
       await _executeSearch(query);
     }
 
-    if (_currentQuery == query && _allResults.isNotEmpty) {
-      await recordSearch(query);
+    if (_currentQuery == query &&
+        isExactNotifier.value == isExact &&
+        _allResults.isNotEmpty) {
+      await recordSearch(query, isExact: isExact);
     }
   }
 
   /// Records the active search when it has already produced at least one match.
   Future<void> recordCurrentSearchIfHasResults() async {
-    if (!_meetsMinQueryLength(_currentQuery, isExact: isExactNotifier.value)) {
+    final isExact = isExactNotifier.value;
+    if (!_meetsMinQueryLength(_currentQuery, isExact: isExact)) {
       return;
     }
-    if (_lastCompletedQuery == _currentQuery && _allResults.isNotEmpty) {
-      await recordSearch(_currentQuery);
+    if (_lastCompletedQuery == _currentQuery &&
+        _lastCompletedExact == isExact &&
+        _allResults.isNotEmpty) {
+      await recordSearch(_currentQuery, isExact: isExact);
     }
   }
 
   Future<void> recordSearch(String query, {bool? isExact}) async {
     final trimmed = query.trim();
-    if (_meetsMinQueryLength(
+    if (!_meetsMinQueryLength(
       query,
       isExact: isExact ?? isExactNotifier.value,
     )) {
-      await _userSettings.addRecentSearch(trimmed);
-      recentSearchesNotifier.value = _userSettings.recentSearches;
+      return;
     }
+    final existing = _userSettings.recentSearches;
+    if (existing.isNotEmpty && existing.first == trimmed) {
+      recentSearchesNotifier.value = existing;
+      return;
+    }
+    await _userSettings.addRecentSearch(trimmed);
+    recentSearchesNotifier.value = _userSettings.recentSearches;
   }
 
   Future<void> removeRecentSearch(String query) async {
@@ -263,5 +377,7 @@ class SearchManager {
     isExactNotifier.dispose();
     matchingBooksNotifier.dispose();
     selectedBookIdNotifier.dispose();
+    searchErrorNotifier.dispose();
+    compiledQueryNotifier.dispose();
   }
 }

@@ -1,4 +1,5 @@
 import '../reference.dart';
+import 'search_query_parser.dart';
 
 enum SearchScope { all, ot, nt, book }
 
@@ -18,10 +19,14 @@ class ParsedExactQuery {
   final List<String> words;
   final bool allowLastWordPrefix;
 
-  static final RegExp _possessiveEnding = RegExp(r"['’]\w$");
-
   /// Parses [query] for exact-mode search, or returns `null` if it contains no
   /// searchable word characters.
+  ///
+  /// Strips FTS4 metacharacters (`*`, `:`, `^`, `(`, `)`) and non-word
+  /// punctuation while preserving internal apostrophes (`'` / `’`) and hyphens
+  /// (`-`). Disables last-word prefix matching if the input ended with
+  /// whitespace, a closing quote, trailing punctuation/metacharacters (e.g.
+  /// `god*`, `in the.`), or a possessive ending (`'s`/`’s`).
   static ParsedExactQuery? parse(String query) {
     final hasTrailingWhitespace =
         query.isNotEmpty && RegExp(r'\s$').hasMatch(query);
@@ -35,19 +40,23 @@ class ParsedExactQuery {
       clean = clean.substring(1, clean.length - 1).trim();
     }
     clean = clean.replaceAll('"', '').trim();
-    clean = clean.replaceAll(RegExp(r'\s+'), ' ');
-    if (clean.isEmpty || !RegExp(r'\w').hasMatch(clean)) return null;
+    if (clean.isEmpty) return null;
 
-    final words = clean.split(' ').where((w) => w.isNotEmpty).toList();
+    final endsOnWordChar = SearchQueryParser.endsWithWordChar(clean);
+    final tokens = SearchQueryParser.extractTokens(clean);
+    if (tokens.isEmpty) return null;
+
+    final words = tokens.map((t) => t.raw).toList(growable: false);
+    final phrase = words.join(' ');
     final allowLastWordPrefix =
         words.length > 1 &&
         !hasTrailingWhitespace &&
         !hasClosingQuote &&
-        RegExp(r'\w$').hasMatch(clean) &&
-        !_possessiveEnding.hasMatch(words.last);
+        endsOnWordChar &&
+        !tokens.last.isShortApostropheSuffix;
 
     return ParsedExactQuery(
-      phrase: clean,
+      phrase: phrase,
       words: words,
       allowLastWordPrefix: allowLastWordPrefix,
     );

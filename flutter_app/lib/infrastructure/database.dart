@@ -6,6 +6,7 @@ import 'package:bsb/infrastructure/audio/verse_timings.dart';
 import 'package:bsb/infrastructure/bsb_text_localizer.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
+import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:bsb/infrastructure/section_heading.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:bsb/infrastructure/word_cluster.dart';
@@ -36,6 +37,7 @@ class DatabaseHelper {
   late Database _database;
   bool _isDatabaseOpen = false;
   bool _useBritishSpelling = false;
+  bool _searchTableEnsured = false;
   final Map<int, Map<int, int>> _audioChapterSizesCache = {};
 
   DatabaseHelper({
@@ -74,6 +76,7 @@ class DatabaseHelper {
     if (_isDatabaseOpen) {
       await _database.close();
       _isDatabaseOpen = false;
+      _searchTableEnsured = false;
     }
   }
 
@@ -89,6 +92,7 @@ class DatabaseHelper {
   void setDatabaseForTesting(Database db) {
     _database = db;
     _isDatabaseOpen = true;
+    _searchTableEnsured = false;
     _chapterWordsCache.clear();
     _audioChapterSizesCache.clear();
   }
@@ -147,6 +151,7 @@ class DatabaseHelper {
   }
 
   Future<void> init() async {
+    _searchTableEnsured = false;
     final databasesPath = await _resolveDatabasesPath();
     final path = join(databasesPath, _databaseName);
     await _deleteStaleTempFile(path);
@@ -658,6 +663,7 @@ class DatabaseHelper {
   }
 
   Future<void> ensureSearchTableExists() async {
+    if (_searchTableEnsured) return;
     final tables = await _database.rawQuery(
       "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
       [Schema.verseSearchTable],
@@ -666,6 +672,7 @@ class DatabaseHelper {
       log("Creating and populating verse search table");
       await _populateSearchTable();
     }
+    _searchTableEnsured = true;
   }
 
   Future<void> _populateSearchTable() async {
@@ -698,126 +705,6 @@ class DatabaseHelper {
     log("Verse search table populated with ${verses.length} verses");
   }
 
-  static const Set<String> _ftsOperatorKeywords = {'AND', 'OR', 'NOT', 'NEAR'};
-
-  static String _sanitizeFtsQuery(String query, {bool isExact = false}) {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return '';
-
-    if (isExact) {
-      final parsed = ParsedExactQuery.parse(query);
-      if (parsed == null) return '';
-      return parsed.allowLastWordPrefix
-          ? '"${parsed.phrase}*"'
-          : '"${parsed.phrase}"';
-    }
-
-    final tokens = <String>[];
-    final tokenRegex = RegExp(r'"([^"]+)"|(\S+)');
-    for (final match in tokenRegex.allMatches(trimmed)) {
-      final quoted = match.group(1);
-      final unquoted = match.group(2);
-
-      if (quoted != null && quoted.trim().isNotEmpty) {
-        final clean = quoted.replaceAll('"', '""').trim();
-        tokens.add('"$clean"');
-      } else if (unquoted != null) {
-        final clean = unquoted.replaceAll(RegExp(r'[^\w]'), '');
-        if (clean.isNotEmpty) {
-          tokens.add('$clean*');
-        }
-      }
-    }
-
-    if (tokens.isEmpty) return '';
-    return tokens.join(' AND ');
-  }
-
-  static List<String> _expandPhraseToGroups(
-    String rawPhrase, {
-    bool allowLastWordPrefix = false,
-  }) {
-    final clean = rawPhrase
-        .replaceAll('"', '')
-        .trim()
-        .replaceAll(RegExp(r'\s+'), ' ');
-    if (!RegExp(r'\w').hasMatch(clean)) return const [];
-
-    final rawWords = clean.split(RegExp(r'\s+'));
-    var didAnyExpand = false;
-    for (var i = 0; i < rawWords.length; i++) {
-      final rawWord = rawWords[i];
-      final isLastPrefixWord = allowLastWordPrefix && i == rawWords.length - 1;
-      for (final m in RegExp(r'\w+').allMatches(rawWord)) {
-        final w = m.group(0)!.toLowerCase();
-        final expanded = BsbTextLocalizer.expandFtsToken(
-          w,
-          isPrefix: isLastPrefixWord,
-        );
-        if (expanded.length != 1 || expanded.first != w) {
-          didAnyExpand = true;
-          break;
-        }
-      }
-      if (didAnyExpand) break;
-    }
-
-    if (!didAnyExpand) {
-      return [allowLastWordPrefix ? '"$clean*"' : '"$clean"'];
-    }
-
-    final groups = <String>[];
-    for (var i = 0; i < rawWords.length; i++) {
-      final rawWord = rawWords[i];
-      final isLastPrefixWord = allowLastWordPrefix && i == rawWords.length - 1;
-      final parts = RegExp(r'\w+')
-          .allMatches(rawWord)
-          .map((m) => m.group(0)!)
-          .toList();
-      if (parts.isEmpty) continue;
-
-      if (parts.length == 1) {
-        final word = parts.first;
-        if (_ftsOperatorKeywords.contains(word.toUpperCase())) continue;
-        final terms = BsbTextLocalizer.expandFtsToken(
-          word.toLowerCase(),
-          isPrefix: isLastPrefixWord,
-        );
-        if (terms.isNotEmpty) {
-          groups.add(
-            isLastPrefixWord
-                ? terms.map((t) => '$t*').join(' OR ')
-                : terms.join(' OR '),
-          );
-        }
-      } else if (parts.length == 2 && parts[1].length == 1) {
-        // Possessive such as "King's" or "God’s": prefix-match stem in FTS4
-        // so curly apostrophes indexed inside a single token still match.
-        final stem = parts.first;
-        if (_ftsOperatorKeywords.contains(stem.toUpperCase())) continue;
-        final terms = BsbTextLocalizer.expandFtsToken(
-          stem.toLowerCase(),
-          isPrefix: true,
-        );
-        if (terms.isNotEmpty) {
-          groups.add(terms.map((t) => '$t*').join(' OR '));
-        }
-      } else {
-        for (final part in parts) {
-          if (_ftsOperatorKeywords.contains(part.toUpperCase())) continue;
-          final terms = BsbTextLocalizer.expandFtsToken(
-            part.toLowerCase(),
-            isPrefix: true,
-          );
-          if (terms.isNotEmpty) {
-            groups.add(terms.map((t) => '$t*').join(' OR '));
-          }
-        }
-      }
-    }
-    return groups;
-  }
-
   /// Builds parenthesis-free FTS4 `MATCH` clauses for [query].
   @visibleForTesting
   static List<String> buildFtsCandidateClauses(
@@ -825,52 +712,11 @@ class DatabaseHelper {
     bool isExact = false,
     bool useBritishSpelling = false,
   }) {
-    if (!useBritishSpelling) {
-      final legacy = _sanitizeFtsQuery(query, isExact: isExact);
-      return legacy.isEmpty ? const [] : [legacy];
-    }
-
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return const [];
-
-    if (isExact) {
-      final parsed = ParsedExactQuery.parse(query);
-      if (parsed == null) return const [];
-      return _expandPhraseToGroups(
-        parsed.phrase,
-        allowLastWordPrefix: parsed.allowLastWordPrefix,
-      );
-    }
-
-    final groups = <String>[];
-    final tokenRegex = RegExp(r'"([^"]+)"|(\S+)');
-    for (final match in tokenRegex.allMatches(trimmed)) {
-      final quoted = match.group(1);
-      final unquoted = match.group(2);
-      if (quoted != null && quoted.trim().isNotEmpty) {
-        groups.addAll(_expandPhraseToGroups(quoted));
-      } else if (unquoted != null) {
-        final parts = RegExp(r'\w+')
-            .allMatches(unquoted)
-            .map((m) => m.group(0)!)
-            .toList();
-        if (parts.isEmpty) continue;
-        final targetParts = (parts.length == 2 && parts[1].length == 1)
-            ? [parts.first]
-            : parts;
-        for (final part in targetParts) {
-          if (_ftsOperatorKeywords.contains(part.toUpperCase())) continue;
-          final terms = BsbTextLocalizer.expandFtsToken(
-            part.toLowerCase(),
-            isPrefix: true,
-          );
-          if (terms.isNotEmpty) {
-            groups.add(terms.map((t) => '$t*').join(' OR '));
-          }
-        }
-      }
-    }
-    return groups;
+    return SearchQueryParser.buildFtsCandidateClauses(
+      query,
+      isExact: isExact,
+      useBritishSpelling: useBritishSpelling,
+    );
   }
 
   Future<List<SearchResult>> searchVerses({
@@ -960,7 +806,7 @@ class DatabaseHelper {
       log(
         'Error during search (useBritishSpelling=$_useBritishSpelling, clauses=$clauses): $e',
       );
-      return [];
+      rethrow;
     }
   }
 

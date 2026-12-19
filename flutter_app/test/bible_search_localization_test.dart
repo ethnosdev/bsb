@@ -5,6 +5,7 @@ import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
+import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:bsb/infrastructure/verse_element.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -68,7 +69,7 @@ void main() {
           isExact: true,
           useBritishSpelling: true,
         ),
-        equals(['king*', 'favor']),
+        equals(['"king s"', 'favor']),
       );
       expect(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -77,7 +78,7 @@ void main() {
           useBritishSpelling: true,
         ),
         equals([
-          'king*',
+          '"king s"',
           'favour* OR favor* OR favorable* OR favorably* OR favored* OR favorite* OR favoritism* OR favors*',
         ]),
       );
@@ -103,7 +104,7 @@ void main() {
           isExact: false,
           useBritishSpelling: true,
         ),
-        isEmpty,
+        equals(['and*', 'or*', 'not*', 'near*']),
       );
 
       for (final query in [
@@ -239,20 +240,37 @@ void main() {
     test('single 1:1 British query returns converted rows and excludes American', () async {
       final ukResults = await searchService.searchVerses(query: 'favour');
       expect(ukResults, isNotEmpty);
+      final favourCompiled = CompiledSearchQuery.compile('favour');
       for (final result in ukResults) {
-        expect(result.matchSpans, isNotEmpty);
-        final matched = result.matchSpans
+        expect(result.matchSpans, isEmpty);
+        final spans = favourCompiled.computeSpans(result.text);
+        expect(spans, isNotEmpty);
+        final matched = spans
             .map((s) => result.text.substring(s.$1, s.$2).toLowerCase())
             .toList();
         expect(matched.every((m) => m.startsWith('favour')), isTrue);
       }
 
+      // Opt-in eager span computation remains available when requested
+      final eagerResults = await searchService.searchVerses(
+        query: 'favour',
+        includeMatchSpans: true,
+        limit: 5,
+      );
+      expect(eagerResults.length, equals(5));
+      expect(eagerResults.every((r) => r.matchSpans.isNotEmpty), isTrue);
+
       final judgementResults = await searchService.searchVerses(
         query: 'judgements',
       );
       expect(judgementResults, isNotEmpty);
+      final judgementCompiled = CompiledSearchQuery.compile('judgements');
       expect(
-        judgementResults.every((r) => r.matchSpans.isNotEmpty),
+        judgementResults.every(
+          (r) =>
+              r.matchSpans.isEmpty &&
+              judgementCompiled.computeSpans(r.text).isNotEmpty,
+        ),
         isTrue,
       );
 
@@ -313,10 +331,12 @@ void main() {
     test('partial prefix queries return British-localized results', () async {
       final honouResults = await searchService.searchVerses(query: 'honou');
       expect(honouResults, isNotEmpty);
+      final honouCompiled = CompiledSearchQuery.compile('honou');
       expect(
         honouResults.every(
           (r) =>
-              r.matchSpans.isNotEmpty &&
+              r.matchSpans.isEmpty &&
+              honouCompiled.computeSpans(r.text).isNotEmpty &&
               RegExp(r'\bhonou', caseSensitive: false).hasMatch(r.text),
         ),
         isTrue,
@@ -324,8 +344,13 @@ void main() {
 
       final enquiResults = await searchService.searchVerses(query: 'enqui');
       expect(enquiResults, isNotEmpty);
+      final enquiCompiled = CompiledSearchQuery.compile('enqui');
       expect(
-        enquiResults.every((r) => r.matchSpans.isNotEmpty),
+        enquiResults.every(
+          (r) =>
+              r.matchSpans.isEmpty &&
+              enquiCompiled.computeSpans(r.text).isNotEmpty,
+        ),
         isTrue,
       );
     });
@@ -528,12 +553,15 @@ void main() {
           isTrue,
           reason: 'Failed faith hope and love for isBritish=$isBritish',
         );
-        expect(
-          faithHopeLove
-              .firstWhere((r) => r.reference.packedVerse == 46013013)
-              .matchSpans,
-          isNotEmpty,
+        final faithCompiled = CompiledSearchQuery.compile(
+          'faith hope and love ',
+          isExact: true,
         );
+        final cor1313 = faithHopeLove.firstWhere(
+          (r) => r.reference.packedVerse == 46013013,
+        );
+        expect(cor1313.matchSpans, isEmpty);
+        expect(faithCompiled.computeSpans(cor1313.text), isNotEmpty);
 
         final exactSingleI = await searchService.searchVerses(
           query: 'I',
@@ -541,8 +569,266 @@ void main() {
           limit: 5,
         );
         expect(exactSingleI, isNotEmpty);
-        expect(exactSingleI.every((r) => r.matchSpans.isNotEmpty), isTrue);
+        final iCompiled = CompiledSearchQuery.compile('I', isExact: true);
+        expect(
+          exactSingleI.every(
+            (r) =>
+                r.matchSpans.isEmpty &&
+                iCompiled.computeSpans(r.text).isNotEmpty,
+          ),
+          isTrue,
+        );
       }
+    });
+
+    test('AUD-23: British non-exact search matches near, not, and, or', () async {
+      dbHelper.setUseBritishSpelling(true);
+
+      final near = await searchService.searchVerses(query: 'near');
+      expect(near.length, equals(326));
+
+      final notRes = await searchService.searchVerses(query: 'not');
+      expect(notRes.length, equals(5244));
+
+      final andRes = await searchService.searchVerses(query: 'and');
+      expect(andRes.length, greaterThan(19000));
+
+      final orRes = await searchService.searchVerses(query: 'or');
+      expect(orRes.length, greaterThan(2000));
+
+      final drawNear = await searchService.searchVerses(query: 'draw near');
+      expect(drawNear, isNotEmpty);
+
+      final fearNot = await searchService.searchVerses(query: 'fear not');
+      expect(fearNot, isNotEmpty);
+
+      final allKeywords = await searchService.searchVerses(
+        query: 'AND OR NOT NEAR',
+      );
+      expect(allKeywords, isA<List<SearchResult>>());
+    });
+
+    test('AUD-24: hyphenated words, contractions, and possessives match accurately in US and UK', () async {
+      for (final isBritish in [false, true]) {
+        dbHelper.setUseBritishSpelling(isBritish);
+        final label = 'isBritish=$isBritish';
+
+        // Hyphenated: self-control (13 non-exact, 8 exact)
+        final selfControlNonExact = await searchService.searchVerses(
+          query: 'self-control',
+          isExact: false,
+        );
+        expect(selfControlNonExact.length, equals(13), reason: label);
+        final scCompiled = CompiledSearchQuery.compile('self-control');
+        expect(
+          selfControlNonExact.every(
+            (r) => scCompiled.computeSpans(r.text).isNotEmpty,
+          ),
+          isTrue,
+          reason: label,
+        );
+
+        final selfControlExact = await searchService.searchVerses(
+          query: 'self-control',
+          isExact: true,
+        );
+        expect(selfControlExact.length, equals(8), reason: label);
+
+        // Ben-oni -> Gen 35:18 (1035018)
+        final benOni = await searchService.searchVerses(query: 'Ben-oni');
+        expect(
+          benOni.map((r) => r.reference.packedVerse).toList(),
+          equals([1035018]),
+          reason: label,
+        );
+        final benOniSpans = CompiledSearchQuery.compile(
+          'Ben-oni',
+        ).computeSpans(benOni.first.text);
+        expect(benOniSpans, isNotEmpty, reason: label);
+        expect(
+          benOni.first.text
+              .substring(benOniSpans.first.$1, benOniSpans.first.$2),
+          equals('Ben-oni'),
+          reason: label,
+        );
+
+        // twenty-two -> 12 verses
+        final twentyTwo = await searchService.searchVerses(query: 'twenty-two');
+        expect(twentyTwo.length, equals(12), reason: label);
+        final ttCompiled = CompiledSearchQuery.compile('twenty-two');
+        expect(
+          twentyTwo.every((r) => ttCompiled.computeSpans(r.text).isNotEmpty),
+          isTrue,
+          reason: label,
+        );
+
+        // Contraction: don't -> 12 verses
+        final dont = await searchService.searchVerses(query: "don't");
+        expect(dont.length, equals(12), reason: label);
+        final dontCompiled = CompiledSearchQuery.compile("don't");
+        expect(
+          dont.every((r) {
+            final spans = dontCompiled.computeSpans(r.text);
+            return spans.isNotEmpty &&
+                r.text.substring(spans.first.$1, spans.first.$2).toLowerCase() ==
+                    'don’t';
+          }),
+          isTrue,
+          reason: label,
+        );
+
+        // Possessive: God's and God’s both return the exact same 134 verses
+        final godsAscii = await searchService.searchVerses(query: "God's");
+        final godsCurly = await searchService.searchVerses(query: 'God’s');
+        expect(godsAscii.length, equals(134), reason: label);
+        expect(
+          godsAscii.map((r) => r.reference.packedVerse).toList(),
+          equals(godsCurly.map((r) => r.reference.packedVerse).toList()),
+          reason: label,
+        );
+        final godsCompiled = CompiledSearchQuery.compile("God's");
+        expect(
+          godsAscii.every((r) {
+            final spans = godsCompiled.computeSpans(r.text);
+            return spans.isNotEmpty &&
+                r.text.substring(spans.first.$1, spans.first.$2).toLowerCase() ==
+                    'god’s';
+          }),
+          isTrue,
+          reason: label,
+        );
+
+        // God's favour / favor -> Mal 1:9 (39001009)
+        final favorWord = isBritish ? 'favour' : 'favor';
+        for (final isExact in [false, true]) {
+          final phraseQuery = "God's $favorWord";
+          final res = await searchService.searchVerses(
+            query: phraseQuery,
+            isExact: isExact,
+          );
+          expect(
+            res.any((r) => r.reference.packedVerse == 39001009),
+            isTrue,
+            reason: '$label isExact=$isExact query=$phraseQuery',
+          );
+          final mal = res.firstWhere((r) => r.reference.packedVerse == 39001009);
+          final spans = CompiledSearchQuery.compile(
+            phraseQuery,
+            isExact: isExact,
+          ).computeSpans(mal.text);
+          expect(spans, isNotEmpty, reason: '$label isExact=$isExact');
+        }
+      }
+
+      // neighbour's (UK ASCII apostrophe) -> 22 verses including Exod 20:17
+      dbHelper.setUseBritishSpelling(true);
+      for (final isExact in [false, true]) {
+        final neighbours = await searchService.searchVerses(
+          query: "neighbour's",
+          isExact: isExact,
+        );
+        expect(neighbours.length, equals(22), reason: 'isExact=$isExact');
+        expect(
+          neighbours.any((r) => r.reference.packedVerse == 2020017),
+          isTrue,
+          reason: 'isExact=$isExact',
+        );
+        final nCompiled = CompiledSearchQuery.compile(
+          "neighbour's",
+          isExact: isExact,
+        );
+        expect(
+          neighbours.every((r) => nCompiled.computeSpans(r.text).isNotEmpty),
+          isTrue,
+          reason: 'isExact=$isExact',
+        );
+      }
+    });
+
+    test('AUD-47: FTS4 metacharacters, punctuation, and unbalanced quotes are safe', () async {
+      for (final isBritish in [false, true]) {
+        dbHelper.setUseBritishSpelling(isBritish);
+        final label = 'isBritish=$isBritish';
+
+        // Exact 'god*' -> 3916 whole-word God/god (not 4130 god*)
+        final godStar = await searchService.searchVerses(
+          query: 'god*',
+          isExact: true,
+        );
+        expect(godStar.length, equals(3916), reason: label);
+        final godStarCompiled = CompiledSearchQuery.compile(
+          'god*',
+          isExact: true,
+        );
+        expect(
+          godStarCompiled.computeSpans(godStar.first.text),
+          isNotEmpty,
+          reason: label,
+        );
+
+        // 'foo:bar' must not throw SQLite FTS4 column-filter error.
+        // Non-exact splits into foo* AND bar* (matching food+barren,
+        // barefoot+fools, food+barley); exact searches adjacent "foo bar*".
+        final fooBarNonExact = await searchService.searchVerses(
+          query: 'foo:bar',
+          isExact: false,
+        );
+        expect(fooBarNonExact.length, equals(3), reason: label);
+        final fooBarCompiled = CompiledSearchQuery.compile(
+          'foo:bar',
+          isExact: false,
+        );
+        expect(
+          fooBarNonExact.every(
+            (r) => fooBarCompiled.computeSpans(r.text).length >= 2,
+          ),
+          isTrue,
+          reason: label,
+        );
+        expect(
+          await searchService.searchVerses(query: 'foo:bar', isExact: true),
+          isEmpty,
+          reason: label,
+        );
+
+        // 'God, the' exact matches verses with highlights
+        final godThe = await searchService.searchVerses(
+          query: 'God, the',
+          isExact: true,
+        );
+        expect(godThe, isNotEmpty, reason: label);
+        final gtCompiled = CompiledSearchQuery.compile('God, the', isExact: true);
+        expect(
+          gtCompiled.computeSpans(godThe.first.text),
+          isNotEmpty,
+          reason: label,
+        );
+
+        // Unbalanced quotes execute without error
+        for (final q in ['"in the', 'faith"', '""']) {
+          for (final isExact in [false, true]) {
+            final res = await searchService.searchVerses(
+              query: q,
+              isExact: isExact,
+            );
+            expect(res, isA<List<SearchResult>>(), reason: '$label $q');
+          }
+        }
+      }
+    });
+
+    test('AUD-59: ensureSearchTableExists memoizes and resets on setDatabaseForTesting', () async {
+      final freshHelper = DatabaseHelper()..setDatabaseForTesting(db);
+      await freshHelper.ensureSearchTableExists();
+      await freshHelper.ensureSearchTableExists();
+      final res = await freshHelper.searchVerses(query: 'beginning');
+      expect(res, isNotEmpty);
+
+      // Re-assigning database resets memoization flag cleanly
+      freshHelper.setDatabaseForTesting(db);
+      await freshHelper.ensureSearchTableExists();
+      final res2 = await freshHelper.searchVerses(query: 'beginning');
+      expect(res2.length, equals(res.length));
     });
   });
 }

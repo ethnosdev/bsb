@@ -17,6 +17,7 @@ import 'package:bsb/infrastructure/audio/audio_playback_manager.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
+import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/search/search_manager.dart';
 import 'package:bsb/ui/settings/settings_page.dart';
@@ -57,6 +58,8 @@ class _CountingSearchService extends BibleSearchService {
     int? specificBookId,
     int? limit,
     bool isExact = false,
+    CompiledSearchQuery? compiledQuery,
+    bool includeMatchSpans = false,
   }) async {
     searchCallCount++;
     return const [];

@@ -1,4 +1,6 @@
 import 'package:bsb/infrastructure/search/bible_search_service.dart';
+import 'package:bsb/infrastructure/search/search_models.dart';
+import 'package:bsb/infrastructure/search/search_query_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -182,6 +184,94 @@ void main() {
         isExact: true,
       );
       expect(aSpans, equals([(29, 30)]));
+    });
+
+    test('AUD-47: enforces word-initial boundary in non-exact mode (no mid-word highlights)', () {
+      const text = 'My beloved, love one another.';
+      final spans = BibleSearchService.computeMatchSpans(text, 'love');
+      expect(spans, equals([(12, 16)]));
+      expect(text.substring(spans.first.$1, spans.first.$2), equals('love'));
+    });
+
+    test('AUD-24: treats straight and curly apostrophes as equivalent', () {
+      expect(
+        BibleSearchService.matchesLocalizedText(
+          'In God’s favour there is life.',
+          "God's favour",
+          isExact: true,
+        ),
+        isTrue,
+      );
+      expect(
+        BibleSearchService.matchesLocalizedText(
+          'Do not say, I don’t know.',
+          "don't",
+          isExact: false,
+        ),
+        isTrue,
+      );
+      final spans = CompiledSearchQuery.compile(
+        "God's favour",
+        isExact: true,
+      ).computeSpans('In God’s favour there is life.');
+      expect(spans, equals([(3, 15)]));
+    });
+
+    test('AUD-24: hyphenated tokens match accurately in non-exact and exact modes', () {
+      final nonExact = CompiledSearchQuery.compile('self-control');
+      expect(nonExact.matches('He showed self-control.'), isTrue);
+      expect(nonExact.matches('A self-controlled man.'), isTrue);
+
+      final exact = CompiledSearchQuery.compile('self-control', isExact: true);
+      expect(exact.matches('He showed self-control.'), isTrue);
+      expect(exact.matches('A self-controlled man.'), isFalse);
+    });
+
+    test('AUD-47: ParsedExactQuery strips metacharacters and disables prefix on trailing non-word or possessive', () {
+      final godStar = ParsedExactQuery.parse('god*');
+      expect(godStar, isNotNull);
+      expect(godStar!.words, equals(['god']));
+      expect(godStar.allowLastWordPrefix, isFalse);
+
+      final inTheStar = ParsedExactQuery.parse('in the*');
+      expect(inTheStar, isNotNull);
+      expect(inTheStar!.words, equals(['in', 'the']));
+      expect(inTheStar.allowLastWordPrefix, isFalse);
+
+      final theKings = ParsedExactQuery.parse("the King's");
+      expect(theKings, isNotNull);
+      expect(theKings!.words, equals(['the', "King's"]));
+      expect(theKings.allowLastWordPrefix, isFalse);
+
+      final godThe = ParsedExactQuery.parse('God, the');
+      expect(godThe, isNotNull);
+      expect(godThe!.words, equals(['God', 'the']));
+      expect(godThe.phrase, equals('God the'));
+      expect(godThe.allowLastWordPrefix, isTrue);
+
+      final fooBar = ParsedExactQuery.parse('foo:bar');
+      expect(fooBar, isNotNull);
+      expect(fooBar!.words, equals(['foo', 'bar']));
+      expect(fooBar.allowLastWordPrefix, isTrue);
+
+      expect(ParsedExactQuery.parse('???'), isNull);
+      expect(ParsedExactQuery.parse('***'), isNull);
+      expect(ParsedExactQuery.parse('""'), isNull);
+    });
+
+    test('AUD-26: CompiledSearchQuery reuses compiled patterns across verses', () {
+      final compiled = CompiledSearchQuery.compile('faith love');
+      expect(compiled.matchPatterns.length, equals(2));
+      expect(compiled.matches('Now faith, hope, and love remain.'), isTrue);
+      expect(compiled.matches('Only faith is here.'), isFalse);
+      expect(
+        compiled.computeSpans('Now faith, hope, and love remain.'),
+        equals([(4, 9), (21, 25)]),
+      );
+      expect(
+        compiled.computeSpans('Love is patient; faith endures.'),
+        equals([(0, 4), (17, 22)]),
+      );
     });
   });
 
