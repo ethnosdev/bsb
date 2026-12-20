@@ -694,5 +694,44 @@ void main() {
       // Sheet should be dismissed
       expect(find.text('Open Chapters'), findsNothing);
     });
+
+    testWidgets('respects bottom system navigation padding', (tester) async {
+      const navBarHeight = 48.0;
+      await tabManager.init();
+      tabManager.openTab(1, 1);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => ChapterTabsSheet.show(context, tabManager),
+                child: const Text('Open Sheet'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final dpr = tester.view.devicePixelRatio;
+      tester.view.padding = FakeViewPadding(bottom: navBarHeight * dpr);
+      tester.view.viewPadding = FakeViewPadding(bottom: navBarHeight * dpr);
+      addTearDown(() {
+        tester.view.resetPadding();
+        tester.view.resetViewPadding();
+      });
+
+      await tester.tap(find.text('Open Sheet'));
+      await tester.pumpAndSettle();
+
+      final screenHeight = tester.view.physicalSize.height / dpr;
+      final listRect = tester.getRect(
+        find.descendant(
+          of: find.byType(ChapterTabsSheet),
+          matching: find.byType(ReorderableListView),
+        ),
+      );
+      expect(listRect.bottom, equals(screenHeight - navBarHeight));
+    });
   });
 }

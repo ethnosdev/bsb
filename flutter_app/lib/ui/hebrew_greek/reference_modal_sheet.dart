@@ -491,101 +491,104 @@ class _VerseReferenceModalState extends State<VerseReferenceModal> {
       maxChildSize: 0.95,
       expand: false,
       builder: (context, scrollController) {
-        return Column(
-          children: [
-            // Drag handle
-            Center(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withAlpha(100),
-                  borderRadius: BorderRadius.circular(2),
+        return SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              // Drag handle
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurfaceVariant.withAlpha(100),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-            // Header
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16.0,
-                vertical: 4.0,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.auto_stories,
-                    size: 22,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.reference.toString(),
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
+              // Header
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 4.0,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.auto_stories,
+                      size: 22,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.reference.toString(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                  if (widget.onOpenInReader != null)
+                    if (widget.onOpenInReader != null)
+                      IconButton(
+                        icon: const Icon(Icons.menu_book_outlined),
+                        tooltip: 'Open in Bible',
+                        onPressed: () {
+                          Navigator.pop(context);
+                          widget.onOpenInReader!.call();
+                        },
+                      ),
                     IconButton(
-                      icon: const Icon(Icons.menu_book_outlined),
-                      tooltip: 'Open in Bible',
-                      onPressed: () {
-                        Navigator.pop(context);
-                        widget.onOpenInReader!.call();
-                      },
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(context),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 1),
+              const Divider(height: 1),
 
-            // Content
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      controller: scrollController,
-                      padding: const EdgeInsets.all(16.0),
-                      children: [
-                        EnglishPassageCard(
-                          words: englishWords,
-                          selectedWord: _selectedWord,
-                          onWordSelected: _onWordSelected,
-                          fallbackText: _englishText,
-                          baseTextSize: baseTextSize,
-                        ),
-                        const SizedBox(height: 12),
-                        OriginalPassageCard(
-                          language: derived.language,
-                          languageLabel: derived.label,
-                          words: originalWords,
-                          selectedWord: _selectedWord,
-                          onWordSelected: _onWordSelected,
-                          baseTextSize: baseTextSize,
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Word Details & Lexicon Section
-                        if (_selectedWord != null)
-                          WordDetailsCard(
-                            word: _selectedWord!,
+              // Content
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(16.0),
+                        children: [
+                          EnglishPassageCard(
+                            words: englishWords,
+                            selectedWord: _selectedWord,
+                            onWordSelected: _onWordSelected,
+                            fallbackText: _englishText,
                             baseTextSize: baseTextSize,
-                            isLoadingLexicon: _loadingLexicon,
-                            lexiconContent: _lexiconContent,
-                            dbHelper: _db,
-                            compact: true,
                           ),
-                      ],
-                    ),
-            ),
-          ],
+                          const SizedBox(height: 12),
+                          OriginalPassageCard(
+                            language: derived.language,
+                            languageLabel: derived.label,
+                            words: originalWords,
+                            selectedWord: _selectedWord,
+                            onWordSelected: _onWordSelected,
+                            baseTextSize: baseTextSize,
+                          ),
+                          const SizedBox(height: 16),
+
+                          // Word Details & Lexicon Section
+                          if (_selectedWord != null)
+                            WordDetailsCard(
+                              word: _selectedWord!,
+                              baseTextSize: baseTextSize,
+                              isLoadingLexicon: _loadingLexicon,
+                              lexiconContent: _lexiconContent,
+                              dbHelper: _db,
+                              compact: true,
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -649,86 +652,89 @@ class _LexiconEntryModalState extends State<LexiconEntryModal> {
       maxChildSize: 0.95,
       expand: false,
       builder: (context, scrollController) {
-        return Column(
-          children: [
-            Center(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withAlpha(100),
-                  borderRadius: BorderRadius.circular(2),
+        return SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurfaceVariant.withAlpha(100),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16.0,
-                vertical: 4.0,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.menu_book,
-                    size: 22,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.lemma,
-                      textDirection:
-                          (widget.language ?? Language.hebrew) == Language.greek
-                          ? TextDirection.ltr
-                          : TextDirection.rtl,
-                      style: TextStyle(
-                        fontFamily: fontFamily,
-                        fontSize: FontScale.sheetRootLemma(baseTextSize),
-                        fontWeight: FontWeight.bold,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 4.0,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.menu_book,
+                      size: 22,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.lemma,
+                        textDirection:
+                            (widget.language ?? Language.hebrew) == Language.greek
+                            ? TextDirection.ltr
+                            : TextDirection.rtl,
+                        style: TextStyle(
+                          fontFamily: fontFamily,
+                          fontSize: FontScale.sheetRootLemma(baseTextSize),
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      controller: scrollController,
-                      padding: const EdgeInsets.all(16.0),
-                      children: [
-                        if (_content != null && _content!.isNotEmpty)
-                          LexiconMarkdownView(
-                            content: _content!,
-                            baseTextSize: baseTextSize,
-                            defaultLanguage: widget.language,
-                            dbHelper: _db,
-                          )
-                        else
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24.0),
-                            child: Center(
-                              child: Text(
-                                'No lexicon entry found for "${widget.lemma}".',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontStyle: FontStyle.italic,
-                                  color: theme.colorScheme.onSurfaceVariant,
+              const Divider(height: 1),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(16.0),
+                        children: [
+                          if (_content != null && _content!.isNotEmpty)
+                            LexiconMarkdownView(
+                              content: _content!,
+                              baseTextSize: baseTextSize,
+                              defaultLanguage: widget.language,
+                              dbHelper: _db,
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24.0),
+                              child: Center(
+                                child: Text(
+                                  'No lexicon entry found for "${widget.lemma}".',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontStyle: FontStyle.italic,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
+                        ],
+                      ),
+              ),
+            ],
+          ),
         );
       },
     );

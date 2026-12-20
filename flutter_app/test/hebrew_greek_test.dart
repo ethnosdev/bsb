@@ -1544,6 +1544,113 @@ void main() {
         equals(customPrimary),
       );
     });
+
+    testWidgets(
+      'VerseReferenceModal respects bottom system navigation padding',
+      (tester) async {
+        const navBarHeight = 48.0;
+        final ref = Reference(bookId: 18, chapter: 8, verse: 12);
+        fakeDb.verseTexts[ref.packedVerse] = 'Test verse text.';
+        fakeDb.words.clear();
+        fakeDb.words.add(
+          OriginalWord(
+            id: 10,
+            originalId: 1001,
+            language: Language.hebrew,
+            word: 'עֹדֶנּוּ',
+            transliteration: "'ō·ḏen·nū",
+            englishGloss: 'While yet',
+            strongsNumber: 5750,
+            partOfSpeech: 'Adv',
+            bsbSort: 1,
+          ),
+        );
+        fakeDb.lexicons[5750] = 'Lexicon entry line';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showVerseReferenceModal(
+                    context: context,
+                    reference: ref,
+                    dbHelper: fakeDb,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final dpr = tester.view.devicePixelRatio;
+        tester.view.padding = FakeViewPadding(bottom: navBarHeight * dpr);
+        tester.view.viewPadding = FakeViewPadding(bottom: navBarHeight * dpr);
+        addTearDown(() {
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+        });
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final screenHeight = tester.view.physicalSize.height / dpr;
+        final listViewRect = tester.getRect(
+          find.descendant(
+            of: find.byType(VerseReferenceModal),
+            matching: find.byType(ListView),
+          ),
+        );
+        expect(listViewRect.bottom, equals(screenHeight - navBarHeight));
+      },
+    );
+
+    testWidgets(
+      'LexiconEntryModal respects bottom system navigation padding',
+      (tester) async {
+        const navBarHeight = 48.0;
+        fakeDb.lemmaLexicons['בֵּין'] = '**בֵּין** between';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showReferenceModal(
+                    context: context,
+                    href: 'lex:בֵּין',
+                    defaultLanguage: Language.hebrew,
+                    dbHelper: fakeDb,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final dpr = tester.view.devicePixelRatio;
+        tester.view.padding = FakeViewPadding(bottom: navBarHeight * dpr);
+        tester.view.viewPadding = FakeViewPadding(bottom: navBarHeight * dpr);
+        addTearDown(() {
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+        });
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final screenHeight = tester.view.physicalSize.height / dpr;
+        final listViewRect = tester.getRect(
+          find.descendant(
+            of: find.byType(LexiconEntryModal),
+            matching: find.byType(ListView),
+          ),
+        );
+        expect(listViewRect.bottom, equals(screenHeight - navBarHeight));
+      },
+    );
   });
 
   group('VersePageManager.findMatchingEnglishWord & HebrewGreekScreen pre-selection', () {
