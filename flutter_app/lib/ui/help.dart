@@ -78,7 +78,7 @@ class HelpPage extends StatelessWidget {
                       'Long press a verse to select it. Use the bottom toolbar to highlight '
                       'in multiple colors, attach a personal note, copy with the reference, '
                       'or explore the original Hebrew and Greek. '
-                      'Tap the note icon in the text to view or edit an existing note.',
+                      'Continue long pressing to highlight a single word, which is then searchable.',
                   titleStyle: titleStyle,
                   contentStyle: contentStyle,
                 ),
@@ -88,7 +88,8 @@ class HelpPage extends StatelessWidget {
                   content:
                       'Search for words or phrases across the entire Bible, or filter by the current book. '
                       'Use the "Exact" filter to match exact phrases or words, '
-                      'and tap any result to open it in a new chapter tab.',
+                      'and tap any result to open it in a new chapter tab. '
+                      'You can also search for Hebrew or Greek words by tapping the ABC language switcher button.',
                   titleStyle: titleStyle,
                   contentStyle: contentStyle,
                 ),
@@ -112,7 +113,7 @@ class HelpPage extends StatelessWidget {
                       'or passage, tap "More", and choose "Play Audio". Chapters download locally for offline listening '
                       'and can be managed in Settings -> Audio Downloads. The text highlights and follows along verse by verse. '
                       'Tap the player bar to open controls for playback speed, Pause After Verse memorization delays, '
-                      'and repeat modes.',
+                      'audio voices, and repeat modes.',
                   titleStyle: titleStyle,
                   contentStyle: contentStyle,
                 ),

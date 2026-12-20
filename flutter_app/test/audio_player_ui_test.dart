@@ -33,6 +33,9 @@ class FakeDatabaseHelper implements DatabaseHelper {
   List<UsfmLine> chapterLines = const [];
 
   @override
+  bool get useBritishSpelling => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
