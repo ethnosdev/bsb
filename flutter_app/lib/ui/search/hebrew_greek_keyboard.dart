@@ -20,6 +20,7 @@ class HebrewGreekKeyboard extends StatefulWidget {
   final Color backgroundColor;
   final Color keyColor;
   final Color keyTextColor;
+  final Color? keyBorderColor;
 
   /// A notifier that the keyboard listens to for candidate word updates.
   /// Only the candidate row rebuilds when its value changes.
@@ -36,6 +37,7 @@ class HebrewGreekKeyboard extends StatefulWidget {
     this.backgroundColor = const Color(0xFFD1D5DB),
     this.keyColor = Colors.white,
     this.keyTextColor = Colors.black,
+    this.keyBorderColor,
     this.candidatesNotifier,
     this.onCandidateTapped,
   });
@@ -276,6 +278,7 @@ class _HebrewGreekKeyboardState extends State<HebrewGreekKeyboard> {
               onKeyPressed: () => _onKeyPressed(letter),
               keyColor: widget.keyColor,
               textColor: widget.keyTextColor,
+              borderColor: widget.keyBorderColor,
             ),
           )
           .toList(),
@@ -346,6 +349,7 @@ class _HebrewGreekKeyboardState extends State<HebrewGreekKeyboard> {
             onKeyPressed: () => _onKeyPressed(' '),
             keyColor: widget.keyColor,
             textColor: widget.keyTextColor,
+            borderColor: widget.keyBorderColor,
             flex: 4,
           ),
 
@@ -360,6 +364,7 @@ class _HebrewGreekKeyboardState extends State<HebrewGreekKeyboard> {
                   foregroundColor: widget.keyTextColor,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8.0),
+                    side: _keyBorderSide(widget.keyBorderColor),
                   ),
                   padding: const EdgeInsets.symmetric(
                     vertical: _innerKeyVerticalPadding + 3,
@@ -403,6 +408,7 @@ class _HebrewGreekKeyboardState extends State<HebrewGreekKeyboard> {
             minimumSize: Size.zero,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8.0),
+              side: _keyBorderSide(widget.keyBorderColor),
             ),
             padding: const EdgeInsets.symmetric(
               vertical: _innerKeyVerticalPadding + 3,
@@ -420,12 +426,16 @@ class _HebrewGreekKeyboardState extends State<HebrewGreekKeyboard> {
   }
 }
 
+BorderSide _keyBorderSide(Color? borderColor) =>
+    borderColor == null ? BorderSide.none : BorderSide(color: borderColor);
+
 class _KeyboardKey extends StatelessWidget {
   final String text;
   final String fontFamily;
   final VoidCallback onKeyPressed;
   final Color keyColor;
   final Color textColor;
+  final Color? borderColor;
   final int flex;
 
   const _KeyboardKey({
@@ -434,6 +444,7 @@ class _KeyboardKey extends StatelessWidget {
     required this.onKeyPressed,
     this.keyColor = Colors.white,
     this.textColor = Colors.black,
+    this.borderColor,
     this.flex = 1,
   });
 
@@ -449,6 +460,7 @@ class _KeyboardKey extends StatelessWidget {
             foregroundColor: textColor,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8.0),
+              side: _keyBorderSide(borderColor),
             ),
             padding: const EdgeInsets.symmetric(
               vertical: _innerKeyVerticalPadding,

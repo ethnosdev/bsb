@@ -171,18 +171,22 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
             itemBuilder: (context) => [
               const PopupMenuItem(
                 value: 'import_file',
-                child: ListTile(
-                  leading: Icon(Icons.file_open_outlined),
-                  title: Text('Import from File'),
-                  contentPadding: EdgeInsets.zero,
+                child: Row(
+                  children: [
+                    Icon(Icons.file_open_outlined),
+                    SizedBox(width: 12),
+                    Expanded(child: Text('Import from File')),
+                  ],
                 ),
               ),
               const PopupMenuItem(
                 value: 'import_clipboard',
-                child: ListTile(
-                  leading: Icon(Icons.paste_outlined),
-                  title: Text('Import from Clipboard'),
-                  contentPadding: EdgeInsets.zero,
+                child: Row(
+                  children: [
+                    Icon(Icons.paste_outlined),
+                    SizedBox(width: 12),
+                    Expanded(child: Text('Import from Clipboard')),
+                  ],
                 ),
               ),
             ],
@@ -292,50 +296,62 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                       itemBuilder: (context) => [
                         const PopupMenuItem(
                           value: 'present',
-                          child: ListTile(
-                            leading: Icon(Icons.play_circle_outline),
-                            title: Text('Present'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.play_circle_outline),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Present')),
+                            ],
                           ),
                         ),
                         const PopupMenuItem(
                           value: 'edit',
-                          child: ListTile(
-                            leading: Icon(Icons.edit_outlined),
-                            title: Text('Edit'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_outlined),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Edit')),
+                            ],
                           ),
                         ),
                         const PopupMenuItem(
                           value: 'duplicate',
-                          child: ListTile(
-                            leading: Icon(Icons.copy_outlined),
-                            title: Text('Duplicate'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.copy_outlined),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Duplicate')),
+                            ],
                           ),
                         ),
                         const PopupMenuItem(
                           value: 'share_file',
-                          child: ListTile(
-                            leading: Icon(Icons.share_outlined),
-                            title: Text('Share File (.bsbplaylist)'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.share_outlined),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Share File (.bsbplaylist)')),
+                            ],
                           ),
                         ),
                         const PopupMenuItem(
                           value: 'share_code',
-                          child: ListTile(
-                            leading: Icon(Icons.copy_outlined),
-                            title: Text('Copy Share Code'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.copy_outlined),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Copy Share Code')),
+                            ],
                           ),
                         ),
                         const PopupMenuItem(
                           value: 'delete',
-                          child: ListTile(
-                            leading: Icon(Icons.delete_outline),
-                            title: Text('Delete'),
-                            contentPadding: EdgeInsets.zero,
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline),
+                              SizedBox(width: 12),
+                              Expanded(child: Text('Delete')),
+                            ],
                           ),
                         ),
                       ],

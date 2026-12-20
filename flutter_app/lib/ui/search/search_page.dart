@@ -327,13 +327,14 @@ class _SearchPageState extends State<SearchPage> {
                 if (inputMode.isOriginal && _focusNode.hasFocus)
                   HebrewGreekKeyboard(
                     controller: _textController,
-                    backgroundColor: Color.lerp(
-                      theme.scaffoldBackgroundColor,
-                      colorScheme.surface,
-                      0.5,
-                    )!,
-                    keyColor: colorScheme.surface,
+                    backgroundColor: colorScheme.brightness == Brightness.dark
+                        ? colorScheme.surfaceContainerLow
+                        : colorScheme.surfaceContainerHigh,
+                    keyColor: colorScheme.brightness == Brightness.dark
+                        ? colorScheme.surfaceContainerHigh
+                        : colorScheme.surfaceContainerLowest,
                     keyTextColor: colorScheme.onSurface,
+                    keyBorderColor: colorScheme.outlineVariant,
                     isHebrew: inputMode == SearchMode.hebrew,
                     fixFinalForms: fixFinalForms,
                     candidatesNotifier: _manager.candidatesNotifier,

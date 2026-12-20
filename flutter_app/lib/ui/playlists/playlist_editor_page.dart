@@ -258,18 +258,22 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
               itemBuilder: (context) => [
                 const PopupMenuItem(
                   value: 'share',
-                  child: ListTile(
-                    leading: Icon(Icons.share),
-                    title: Text('Share File (.bsbplaylist)'),
-                    contentPadding: EdgeInsets.zero,
+                  child: Row(
+                    children: [
+                      Icon(Icons.share),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('Share File (.bsbplaylist)')),
+                    ],
                   ),
                 ),
                 const PopupMenuItem(
                   value: 'code',
-                  child: ListTile(
-                    leading: Icon(Icons.copy_outlined),
-                    title: Text('Copy Share Code'),
-                    contentPadding: EdgeInsets.zero,
+                  child: Row(
+                    children: [
+                      Icon(Icons.copy_outlined),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('Copy Share Code')),
+                    ],
                   ),
                 ),
               ],

@@ -120,25 +120,45 @@ class MaterialTheme {
     return theme(darkScheme());
   }
 
-  ThemeData theme(ColorScheme colorScheme) => ThemeData(
-    useMaterial3: true,
-    brightness: colorScheme.brightness,
-    colorScheme: colorScheme,
-    textTheme: textTheme.apply(
+  static PopupMenuThemeData _popupMenuTheme(
+    TextTheme textTheme,
+    ColorScheme colorScheme,
+  ) {
+    final baseStyle = textTheme.labelLarge ?? const TextStyle();
+    final menuTextStyle = baseStyle.copyWith(
+      fontSize: 20.0,
+      fontWeight: FontWeight.w400,
+      color: colorScheme.onSurface,
+    );
+    return PopupMenuThemeData(
+      textStyle: menuTextStyle,
+      labelTextStyle: WidgetStatePropertyAll(menuTextStyle),
+    );
+  }
+
+  ThemeData theme(ColorScheme colorScheme) {
+    final appliedTextTheme = textTheme.apply(
       bodyColor: colorScheme.onSurface,
       displayColor: colorScheme.onSurface,
-    ),
-    extensions: [
-      ScriptureTheme(
-        wordsOfJesusColor: ScriptureTheme.defaultWordsOfJesusColor(
-          colorScheme.brightness,
+    );
+    return ThemeData(
+      useMaterial3: true,
+      brightness: colorScheme.brightness,
+      colorScheme: colorScheme,
+      textTheme: appliedTextTheme,
+      popupMenuTheme: _popupMenuTheme(appliedTextTheme, colorScheme),
+      extensions: [
+        ScriptureTheme(
+          wordsOfJesusColor: ScriptureTheme.defaultWordsOfJesusColor(
+            colorScheme.brightness,
+          ),
+          verseNumberColor: ScriptureTheme.defaultVerseNumberColor(colorScheme),
         ),
-        verseNumberColor: ScriptureTheme.defaultVerseNumberColor(colorScheme),
-      ),
-    ],
-    scaffoldBackgroundColor: colorScheme.surface,
-    canvasColor: colorScheme.surface,
-  );
+      ],
+      scaffoldBackgroundColor: colorScheme.surface,
+      canvasColor: colorScheme.surface,
+    );
+  }
 
   static ThemeData buildTheme({
     required ColorScheme colorScheme,
@@ -166,6 +186,7 @@ class MaterialTheme {
       brightness: colorScheme.brightness,
       colorScheme: colorScheme,
       textTheme: textTheme,
+      popupMenuTheme: _popupMenuTheme(textTheme, colorScheme),
       extensions: [
         ScriptureTheme(
           wordsOfJesusColor: effectiveWordsOfJesusColor,
