@@ -32,38 +32,43 @@ class LexiconMarkdownView extends StatelessWidget {
     final theme = Theme.of(context);
     final bodySize = FontScale.lexiconBody(baseTextSize);
 
-    return MarkdownBody(
-      data: content,
-      selectable: true,
-      styleSheet: markdownStyleSheetFromTheme(theme).copyWith(
-        a: TextStyle(
-          color: theme.colorScheme.primary,
-          decoration: TextDecoration.underline,
-          decorationColor: theme.colorScheme.primary,
+    // Wrap in material_ui's SelectionArea instead of MarkdownBody(selectable: true)
+    // so text selection, handles, magnifier, and the context menu use material_ui's
+    // Theme and MaterialLocalizations rather than package:flutter/material.dart's
+    // (which throws No MaterialLocalizations found inside material_ui's MaterialApp).
+    return SelectionArea(
+      child: MarkdownBody(
+        data: content,
+        styleSheet: markdownStyleSheetFromTheme(theme).copyWith(
+          a: TextStyle(
+            color: theme.colorScheme.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: theme.colorScheme.primary,
+          ),
+          h3: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: theme.colorScheme.primary,
+          ),
+          p: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: bodySize,
+            height: 1.5,
+          ),
+          listBullet: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: bodySize,
+          ),
         ),
-        h3: theme.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.bold,
-          color: theme.colorScheme.primary,
-        ),
-        p: theme.textTheme.bodyMedium?.copyWith(
-          fontSize: bodySize,
-          height: 1.5,
-        ),
-        listBullet: theme.textTheme.bodyMedium?.copyWith(
-          fontSize: bodySize,
-        ),
+        onTapLink: (text, href, title) {
+          if (href != null) {
+            showReferenceModal(
+              context: context,
+              href: href,
+              defaultLanguage: defaultLanguage,
+              targetStrongs: targetStrongs,
+              dbHelper: dbHelper,
+            );
+          }
+        },
       ),
-      onTapLink: (text, href, title) {
-        if (href != null) {
-          showReferenceModal(
-            context: context,
-            href: href,
-            defaultLanguage: defaultLanguage,
-            targetStrongs: targetStrongs,
-            dbHelper: dbHelper,
-          );
-        }
-      },
     );
   }
 }
