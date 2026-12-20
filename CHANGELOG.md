@@ -1,4 +1,4 @@
-# 2.10.0 - [unpublished]
+# 2.10.0 - 2026.12.19
 
 - New offline audio narration with a choice of Female or Male voices.
 - Hear a quick sample before choosing a voice, and switch voices anytime from the audio player or Settings.
