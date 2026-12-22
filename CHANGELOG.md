@@ -2,6 +2,7 @@
 
 - Add settings toggle to show translator-added words in italics. Default off.
 - Fix footnote reference bug.
+- Fix clash between book-chooser swipe up/down shortcuts and full book labels.
 
 # 2.10.0 - 2026.12.19
 

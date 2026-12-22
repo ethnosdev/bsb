@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:bsb/app_state.dart';
@@ -5,6 +6,8 @@ import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/home/chapter_chooser.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:database_builder/database_builder.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum ChapterSelectionState { start, selecting, end }
@@ -168,10 +171,14 @@ class BookChooser extends StatefulWidget {
 }
 
 class _BookChooserState extends State<BookChooser> {
+  static const _scrubActivationDelay = Duration(milliseconds: 300);
+
   final _chapterNotifier = ValueNotifier<(int, int)?>(null);
   final _overlayController = OverlayPortalController();
   final _gridKey = GlobalKey();
 
+  Timer? _longPressTimer;
+  bool _isScrubbing = false;
   _BookData? _activeBook;
   Rect? _activeBookRect;
   Offset? _pointerDownPosition;
@@ -306,12 +313,36 @@ class _BookChooserState extends State<BookChooser> {
     return (book, rect);
   }
 
+  void _cancelLongPressTimer() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
+  }
+
+  void _activateScrubbing() {
+    _longPressTimer = null;
+    if (!mounted ||
+        _chapterNotifier.value != null ||
+        _startBook == null ||
+        _activeBook == null) {
+      return;
+    }
+    _isScrubbing = true;
+    HapticFeedback.selectionClick();
+    if (!_overlayController.isShowing) {
+      _overlayController.show();
+    }
+  }
+
   void _handlePointerDown(
     PointerDownEvent event,
     double fallbackWidth,
     double fallbackHeight,
+    bool useFullName,
   ) {
     if (_chapterNotifier.value != null) return;
+    _cancelLongPressTimer();
+    _isScrubbing = false;
+
     final (totalWidth, totalHeight) = _getGridSize(
       fallbackWidth,
       fallbackHeight,
@@ -323,8 +354,8 @@ class _BookChooserState extends State<BookChooser> {
 
     final (book, rect) = _getBookAndRectAt(localPos, totalWidth, totalHeight);
     _startBook = book;
-    if (book != null && !_overlayController.isShowing) {
-      _overlayController.show();
+    if (book != null && !useFullName) {
+      _longPressTimer = Timer(_scrubActivationDelay, _activateScrubbing);
     }
     setState(() {
       _activeBook = book;
@@ -343,6 +374,21 @@ class _BookChooserState extends State<BookChooser> {
       fallbackHeight,
     );
     final localPos = _getLocalPosition(event.position, event.localPosition);
+
+    if (!_isScrubbing) {
+      final downPos = _pointerDownPosition;
+      if (downPos != null && (localPos - downPos).distance > kTouchSlop) {
+        _cancelLongPressTimer();
+      }
+      final (book, _) = _getBookAndRectAt(localPos, totalWidth, totalHeight);
+      if (book != _startBook && _activeBook != null) {
+        setState(() {
+          _activeBook = null;
+          _activeBookRect = null;
+        });
+      }
+      return;
+    }
 
     if (localPos.dx < -50 ||
         localPos.dx > totalWidth + 50 ||
@@ -379,17 +425,23 @@ class _BookChooserState extends State<BookChooser> {
   }
 
   void _handlePointerUp(PointerUpEvent event) {
+    _cancelLongPressTimer();
     if (_overlayController.isShowing) {
       _overlayController.hide();
     }
-    if (_chapterNotifier.value != null) return;
+    if (_chapterNotifier.value != null) {
+      _isScrubbing = false;
+      return;
+    }
     final localPos = _getLocalPosition(event.position, event.localPosition);
 
+    final wasScrubbing = _isScrubbing;
     final startBook = _startBook;
     final activeBook = _activeBook;
     final downPos = _pointerDownPosition;
     final downTime = _pointerDownTime;
 
+    _isScrubbing = false;
     _pointerDownPosition = null;
     _pointerDownTime = null;
     _startBook = null;
@@ -399,6 +451,13 @@ class _BookChooserState extends State<BookChooser> {
     });
 
     if (startBook == null || downPos == null || downTime == null) return;
+
+    if (wasScrubbing) {
+      if (activeBook != null) {
+        _onBookSelected(activeBook.bookId, activeBook.chapterCount);
+      }
+      return;
+    }
 
     final delta = localPos - downPos;
     final duration = event.timeStamp - downTime;
@@ -418,12 +477,14 @@ class _BookChooserState extends State<BookChooser> {
       } else {
         _goToLastChapter(startBook.bookId, startBook.chapterCount);
       }
-    } else if (activeBook != null) {
-      _onBookSelected(activeBook.bookId, activeBook.chapterCount);
+    } else if (activeBook != null && activeBook == startBook) {
+      _onBookSelected(startBook.bookId, startBook.chapterCount);
     }
   }
 
   void _handlePointerCancel(PointerCancelEvent event) {
+    _cancelLongPressTimer();
+    _isScrubbing = false;
     if (_overlayController.isShowing) {
       _overlayController.hide();
     }
@@ -439,7 +500,7 @@ class _BookChooserState extends State<BookChooser> {
   }
 
   Widget _buildPopup(BuildContext context) {
-    if (_activeBook == null || _activeBookRect == null) {
+    if (!_isScrubbing || _activeBook == null || _activeBookRect == null) {
       return const SizedBox.shrink();
     }
     final renderBox = _gridKey.currentContext?.findRenderObject() as RenderBox?;
@@ -570,6 +631,7 @@ class _BookChooserState extends State<BookChooser> {
 
   @override
   void dispose() {
+    _cancelLongPressTimer();
     if (_overlayController.isShowing) {
       _overlayController.hide();
     }
@@ -600,7 +662,8 @@ class _BookChooserState extends State<BookChooser> {
                 Listener(
                   key: _gridKey,
                   behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) => _handlePointerDown(e, width, height),
+                  onPointerDown: (e) =>
+                      _handlePointerDown(e, width, height, useFullName),
                   onPointerMove: (e) => _handlePointerMove(e, width, height),
                   onPointerUp: _handlePointerUp,
                   onPointerCancel: _handlePointerCancel,

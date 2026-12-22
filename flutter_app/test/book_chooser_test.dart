@@ -1,5 +1,6 @@
 import 'package:bsb/ui/home/book_chooser.dart';
 import 'package:bsb/ui/home/chapter_chooser.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -326,6 +327,12 @@ void main() {
         );
         await tester.pump();
 
+        // Popup should not appear immediately on touch down
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+
+        // Hold past the 300ms threshold
+        await tester.pump(const Duration(milliseconds: 300));
+
         // Popup should appear with "Genesis"
         final popupFinder = find.byKey(const ValueKey('book_chooser_popup'));
         expect(popupFinder, findsOneWidget);
@@ -350,11 +357,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Touch 'Psa' -> popup "Psalms"
+      // Touch and hold 'Psa' -> popup "Psalms"
       final gesturePsa = await tester.startGesture(
         tester.getCenter(find.text('Psa')),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       final popupFinder = find.byKey(const ValueKey('book_chooser_popup'));
       expect(popupFinder, findsOneWidget);
@@ -374,11 +381,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Touch 'Song' -> popup "Song of Solomon"
+      // Touch and hold 'Song' -> popup "Song of Solomon"
       final gestureSong = await tester.startGesture(
         tester.getCenter(find.text('Song')),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       final popupFinder = find.byKey(const ValueKey('book_chooser_popup'));
       expect(popupFinder, findsOneWidget);
@@ -404,11 +411,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Start gesture on 'Gen'
+        // Start gesture on 'Gen' and hold to activate scrubbing
         final gesture = await tester.startGesture(
           tester.getCenter(find.text('Gen')),
         );
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         final popupFinder = find.byKey(const ValueKey('book_chooser_popup'));
         expect(
@@ -493,11 +500,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Touch down on 'Gen'
+      // Touch and hold on 'Gen'
       final gesture = await tester.startGesture(
         tester.getCenter(find.text('Gen')),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byKey(const ValueKey('book_chooser_popup')), findsOneWidget);
 
@@ -533,11 +540,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Touch down on 'Gen' in row 0
+        // Touch and hold on 'Gen' in row 0
         final gesture = await tester.startGesture(
           tester.getCenter(find.text('Gen')),
         );
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         final popupFinder = find.byKey(const ValueKey('book_chooser_popup'));
         expect(popupFinder, findsOneWidget);
@@ -554,6 +561,190 @@ void main() {
 
         // The popup top should be within the AppBar area (less than kToolbarHeight)
         expect(popupRect.top, lessThan(kToolbarHeight));
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'vertical swipe does not show popup or highlight neighbor tiles',
+      (tester) async {
+        setNarrowScreen(tester);
+        int? selectedBookId;
+        int? selectedChapter;
+
+        await tester.pumpWidget(
+          createTestApp(
+            BookChooser(
+              onSelected: (bookId, chapter, [section]) {
+                selectedBookId = bookId;
+                selectedChapter = chapter;
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Start on 'Josh' (row 1, book 6) and drag quickly up into 'Gen' (row 0, book 1)
+        final start = tester.getCenter(find.text('Josh'));
+        final neighbor = tester.getCenter(find.text('Gen'));
+        final gesture = await tester.startGesture(start);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+
+        await gesture.moveTo(
+          neighbor,
+          timeStamp: const Duration(milliseconds: 50),
+        );
+        await tester.pump();
+
+        // Neither popup nor neighbor highlight should appear
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+        final genItem = tester.widget<BookItem>(
+          find.ancestor(
+            of: find.text('Gen'),
+            matching: find.byType(BookItem),
+          ),
+        );
+        expect(genItem.isHighlighted, isFalse);
+
+        await gesture.up(timeStamp: const Duration(milliseconds: 60));
+        await tester.pumpAndSettle();
+
+        expect(selectedBookId, equals(6));
+        expect(selectedChapter, equals(1));
+      },
+    );
+
+    testWidgets(
+      'moving past touch slop before 300ms cancels popup and slide-off cancels selection',
+      (tester) async {
+        setNarrowScreen(tester);
+        int? selectedBookId;
+
+        await tester.pumpWidget(
+          createTestApp(
+            BookChooser(
+              onSelected: (bookId, chapter, [section]) {
+                selectedBookId = bookId;
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Start on 'Gen' and move sideways to 'Exo' before 300ms
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Gen')),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        await gesture.moveTo(tester.getCenter(find.text('Exo')));
+        // Wait well past 300ms total hold time
+        await tester.pump(const Duration(milliseconds: 400));
+
+        // Popup must never appear and neighbor must not highlight
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+        final exoItem = tester.widget<BookItem>(
+          find.ancestor(
+            of: find.text('Exo'),
+            matching: find.byType(BookItem),
+          ),
+        );
+        expect(exoItem.isHighlighted, isFalse);
+
+        // Release after slow horizontal slide -> cancelled (no book selected)
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(selectedBookId, isNull);
+        expect(find.byType(ChapterChooser), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'wide screens do not show popup or activate scrubbing on long press',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        int? selectedBookId;
+
+        await tester.pumpWidget(
+          createTestApp(
+            BookChooser(
+              onSelected: (bookId, chapter, [section]) {
+                selectedBookId = bookId;
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Genesis')),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+
+        // Drag onto Exodus -> should NOT highlight Exodus or open it on release
+        await gesture.moveTo(tester.getCenter(find.text('Exodus')));
+        await tester.pump();
+
+        expect(find.byKey(const ValueKey('book_chooser_popup')), findsNothing);
+        final exodusItem = tester.widget<BookItem>(
+          find.ancestor(
+            of: find.text('Exodus'),
+            matching: find.byType(BookItem),
+          ),
+        );
+        expect(exodusItem.isHighlighted, isFalse);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(selectedBookId, isNull);
+        expect(find.byType(ChapterChooser), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'triggers haptic selectionClick when long-press scrubbing activates',
+      (tester) async {
+        setNarrowScreen(tester);
+        final hapticCalls = <String?>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              hapticCalls.add(call.arguments as String?);
+            }
+            return null;
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          );
+        });
+
+        await tester.pumpWidget(
+          createTestApp(BookChooser(onSelected: (_, _, [_]) {})),
+        );
+        await tester.pumpAndSettle();
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Gen')),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(hapticCalls, isEmpty);
+
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(hapticCalls, equals(['HapticFeedbackType.selectionClick']));
 
         await gesture.up();
         await tester.pumpAndSettle();
