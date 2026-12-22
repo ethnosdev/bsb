@@ -300,6 +300,39 @@ void main() {
         manager.dispose();
       },
     );
+
+    test(
+      'lookupFootnoteDetails excludes section cross-reference (r) lines',
+      () async {
+        fakeDb.returnLines = [
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text:
+                r'For God, who said, “\add Let\add* light shine out of darkness,”\f + \fr 4:6 \ft \ref Genesis 1:3|GEN 1:3\ref*\f* made His light shine in our hearts to give us \add the\add* light of the knowledge of the glory of God in \add the\add* face of Jesus Christ.\f + \fr 4:6 \ft SBL, NE, and WH \fqa in the face of Christ\f*',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text: 'Treasure in Jars of Clay',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text: 'Romans 6:1–14',
+            format: ParagraphFormat.r,
+          ),
+        ];
+
+        final manager = ChapterManager();
+        final lines = await manager.lookupFootnoteDetails('2 Corinthians 4:6');
+
+        expect(lines, isNotNull);
+        expect(lines!.any((line) => line.format == ParagraphFormat.r), isFalse);
+        expect(lines.any((line) => line.text.contains('Romans 6:1–14')), isFalse);
+        expect(lines.any((line) => line.format == ParagraphFormat.p), isTrue);
+        manager.dispose();
+      },
+    );
   });
 
   group('formatFootnote with chapter references', () {
@@ -651,6 +684,77 @@ void main() {
         // Contains the cross reference text
         expect(textSpan.toPlainText(), contains('John 1:1–5'));
         expect(textSpan.toPlainText(), contains('Hebrews 11:1–3'));
+      },
+    );
+
+    testWidgets(
+      'Cross-reference dialog for 2 Corinthians 4:6 does not include following section reference footnote',
+      (tester) async {
+        fakeDb.chapterLines = [
+          UsfmLine(
+            bookChapterVerse: 1001003,
+            text:
+                r'And God said, “Let there be light,”\f + \fr 1:3 \ft Cited in 2 Corinthians 4:6\f* and there was light.',
+            format: ParagraphFormat.p,
+          ),
+        ];
+        fakeDb.returnLines = [
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text:
+                r'For God, who said, “\add Let\add* light shine out of darkness,”\f + \fr 4:6 \ft \ref Genesis 1:3|GEN 1:3\ref*\f* made His light shine in our hearts to give us \add the\add* light of the knowledge of the glory of God in \add the\add* face of Jesus Christ.\f + \fr 4:6 \ft SBL, NE, and WH \fqa in the face of Christ\f*',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text: 'Treasure in Jars of Clay',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 47004006,
+            text: 'Romans 6:1–14',
+            format: ParagraphFormat.r,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: ChapterText(bookId: 1, chapter: 1)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap Gen 1:3 footnote marker
+        await tester.tap(find.byType(FootnoteWidget));
+        await tester.pumpAndSettle();
+
+        // Tap '2 Corinthians 4:6' in the footnote dialog
+        final selectableWidget = tester.widget<SelectableText>(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(SelectableText),
+          ),
+        );
+        final rootSpan = selectableWidget.textSpan!;
+        TextSpan? refSpan;
+        rootSpan.visitChildren((span) {
+          if (span is TextSpan && span.text == '2 Corinthians 4:6') {
+            refSpan = span;
+            return false;
+          }
+          return true;
+        });
+        expect(refSpan, isNotNull);
+        (refSpan!.recognizer as TapGestureRecognizer).onTap!();
+        await tester.pumpAndSettle();
+
+        // Details dialog should show only the 2 verse footnotes, not Romans 6:1–14
+        expect(find.byType(Dialog), findsOneWidget);
+        final dialogFootnotes = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(FootnoteWidget),
+        );
+        expect(dialogFootnotes, findsNWidgets(2));
       },
     );
   });

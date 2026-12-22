@@ -243,7 +243,8 @@ class ChapterManager {
   Future<List<UsfmLine>?> lookupFootnoteDetails(String keyword) async {
     final reference = Reference.tryParse(keyword);
     if (reference != null) {
-      return await _dbHelper.getRange(reference);
+      final lines = await _dbHelper.getRange(reference);
+      return lines.where((line) => line.format != ParagraphFormat.r).toList();
     }
 
     if (sourceTexts.containsKey(keyword)) {
