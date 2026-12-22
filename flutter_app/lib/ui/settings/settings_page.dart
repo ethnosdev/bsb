@@ -250,6 +250,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   },
                 ),
                 SwitchListTile(
+                  title: const Text('Translator-Added Words in Italics'),
+                  value: appState.addedWordsInItalics,
+                  onChanged: (bool value) {
+                    appState.setAddedWordsInItalics(value);
+                  },
+                ),
+                SwitchListTile(
                   title: const Text('Keep Screen Awake'),
                   subtitle: const Text(
                     'Prevent screen from turning off while reading',

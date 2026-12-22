@@ -167,6 +167,7 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(find.text('Chapter Chooser'), 100);
       expect(find.text('Chapter Chooser'), findsOneWidget);
       expect(find.text('Keypad'), findsOneWidget);
 
@@ -263,6 +264,57 @@ void main() {
     final updatedSwitch = tester.widget<SwitchListTile>(switchFinder);
     expect(updatedSwitch.value, isTrue);
   });
+
+  testWidgets(
+    'SettingsPage allows toggling Translator-Added Words in Italics below Words of Jesus in Color',
+    (tester) async {
+      final userSettings = getIt<UserSettings>();
+      expect(userSettings.addedWordsInItalics, isFalse);
+
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpAndSettle();
+
+      final wjFinder = find.widgetWithText(
+        SwitchListTile,
+        'Words of Jesus in Color',
+      );
+      final switchFinder = find.widgetWithText(
+        SwitchListTile,
+        'Translator-Added Words in Italics',
+      );
+      expect(switchFinder, findsOneWidget);
+      expect(
+        tester.getTopLeft(switchFinder).dy,
+        greaterThan(tester.getTopLeft(wjFinder).dy),
+      );
+
+      final keepAwakeFinder = find.widgetWithText(
+        SwitchListTile,
+        'Keep Screen Awake',
+      );
+      expect(
+        tester.getTopLeft(switchFinder).dy,
+        lessThan(tester.getTopLeft(keepAwakeFinder).dy),
+      );
+
+      final switchWidget = tester.widget<SwitchListTile>(switchFinder);
+      expect(switchWidget.value, isFalse);
+      expect(switchWidget.subtitle, isNull);
+
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      expect(userSettings.addedWordsInItalics, isTrue);
+      final updatedSwitch = tester.widget<SwitchListTile>(switchFinder);
+      expect(updatedSwitch.value, isTrue);
+
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      expect(userSettings.addedWordsInItalics, isFalse);
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+    },
+  );
 
   testWidgets('SettingsPage allows toggling Keep Screen Awake', (tester) async {
     final userSettings = getIt<UserSettings>();
@@ -444,18 +496,16 @@ void main() {
         await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
         await tester.pumpAndSettle();
 
+        final captionText =
+            'The Berean Standard Bible text uses American spelling. This setting replaces the American spellings with their British equivalents within the app.';
         await tester.scrollUntilVisible(
           find.text('British English Spelling'),
           150,
         );
+        await tester.scrollUntilVisible(find.text(captionText), 100);
         expect(find.text('Bible Text'), findsOneWidget);
         expect(find.text('British English Spelling'), findsOneWidget);
-        expect(
-          find.text(
-            'The Berean Standard Bible text uses American spelling. This setting replaces the American spellings with their British equivalents within the app.',
-          ),
-          findsOneWidget,
-        );
+        expect(find.text(captionText), findsOneWidget);
 
         final switchFinder = find.widgetWithText(
           SwitchListTile,

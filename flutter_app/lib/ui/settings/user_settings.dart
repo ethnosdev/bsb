@@ -288,6 +288,19 @@ class UserSettings {
     }
   }
 
+  static const _addedWordsInItalicsKey = 'addedWordsInItalics';
+
+  bool get addedWordsInItalics =>
+      _prefs.getBool(_addedWordsInItalicsKey) ?? false;
+
+  Future<void> setAddedWordsInItalics(bool value) async {
+    if (!value) {
+      await _prefs.remove(_addedWordsInItalicsKey);
+    } else {
+      await _prefs.setBool(_addedWordsInItalicsKey, true);
+    }
+  }
+
   static const _useBritishSpellingKey = 'useBritishSpelling';
 
   bool get useBritishSpelling =>

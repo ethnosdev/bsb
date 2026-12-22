@@ -114,7 +114,7 @@ void main() {
 
   group('Real Database UI & Query Integration Tests', () {
     testWidgets(
-      r'Matthew 5:15 renders nested \wj + \add in red italics in ChapterText',
+      r'Matthew 5:15 renders nested \wj + \add in red italics only when setting is enabled',
       (tester) async {
         await appState.setWordsOfJesusInRed(true);
 
@@ -126,32 +126,59 @@ void main() {
         );
         await pumpUntilWordsLoaded(tester);
 
-        // Verse 15 word IDs: 40005015000 = "Neither", 001 = "do", 002 = "people" (\add)
-        final neither = tester.widget<WordWidget>(
+        // Default: addedWordsInItalics is false -> "people" stays upright in red
+        var neither = tester.widget<WordWidget>(
           find.byWidgetPredicate(
             (w) => w is WordWidget && w.id == 40005015000,
           ),
         );
-        final people = tester.widget<WordWidget>(
+        var people = tester.widget<WordWidget>(
           find.byWidgetPredicate(
             (w) => w is WordWidget && w.id == 40005015002,
           ),
         );
-        final light = tester.widget<WordWidget>(
+        var light = tester.widget<WordWidget>(
           find.byWidgetPredicate(
             (w) => w is WordWidget && w.id == 40005015003,
           ),
         );
 
         expect(neither.text, equals('Neither'));
-        expect(neither.style.color, isNot(equals(ThemeData.light().colorScheme.onSurface)));
+        expect(
+          neither.style.color,
+          isNot(equals(ThemeData.light().colorScheme.onSurface)),
+        );
         expect(neither.style.fontStyle, isNot(FontStyle.italic));
-
         expect(people.text, equals('people'));
         expect(people.style.color, equals(neither.style.color));
-        expect(people.style.fontStyle, equals(FontStyle.italic));
-
+        expect(people.style.fontStyle, isNot(FontStyle.italic));
         expect(light.text, equals('light'));
+        expect(light.style.color, equals(neither.style.color));
+        expect(light.style.fontStyle, isNot(FontStyle.italic));
+
+        // Enable translator-added words in italics dynamically
+        await appState.setAddedWordsInItalics(true);
+        await tester.pump();
+
+        neither = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015000,
+          ),
+        );
+        people = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015002,
+          ),
+        );
+        light = tester.widget<WordWidget>(
+          find.byWidgetPredicate(
+            (w) => w is WordWidget && w.id == 40005015003,
+          ),
+        );
+
+        expect(neither.style.fontStyle, isNot(FontStyle.italic));
+        expect(people.style.color, equals(neither.style.color));
+        expect(people.style.fontStyle, equals(FontStyle.italic));
         expect(light.style.color, equals(neither.style.color));
         expect(light.style.fontStyle, isNot(FontStyle.italic));
       },
@@ -160,6 +187,8 @@ void main() {
     testWidgets(
       '1 Samuel 13:1 renders forty-two as one WordWidget with italic/upright spans',
       (tester) async {
+        await appState.setAddedWordsInItalics(true);
+
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData.light(),
@@ -183,7 +212,7 @@ void main() {
     );
 
     testWidgets(
-      r'Psalm 9:1 \d title reverses italics on \add words in ChapterText',
+      r'Psalm 9:1 \d title stays italic when setting is off and reverses italics on \add words when on',
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -193,13 +222,29 @@ void main() {
         );
         await pumpUntilWordsLoaded(tester);
 
-        final wordWidgets = tester
+        var wordWidgets = tester
             .widgetList<WordWidget>(find.byType(WordWidget))
             .toList();
         // Title starts with: "For the choirmaster. To \add the tune of\add* “The Death of the Son.”"
-        final tune = wordWidgets.firstWhere((w) => w.text == 'tune');
-        final death = wordWidgets.firstWhere((w) => w.text == 'Death');
-        final son = wordWidgets.firstWhere((w) => w.text == 'Son.”');
+        var tune = wordWidgets.firstWhere((w) => w.text == 'tune');
+        var death = wordWidgets.firstWhere((w) => w.text == 'Death');
+        var son = wordWidgets.firstWhere((w) => w.text == 'Son.”');
+
+        // Default OFF: entire \d title stays italic
+        expect(tune.style.fontStyle, equals(FontStyle.italic));
+        expect(death.style.fontStyle, equals(FontStyle.italic));
+        expect(son.style.fontStyle, equals(FontStyle.italic));
+
+        // Enable ON: \add words reverse to upright inside \d title
+        await appState.setAddedWordsInItalics(true);
+        await tester.pump();
+
+        wordWidgets = tester
+            .widgetList<WordWidget>(find.byType(WordWidget))
+            .toList();
+        tune = wordWidgets.firstWhere((w) => w.text == 'tune');
+        death = wordWidgets.firstWhere((w) => w.text == 'Death');
+        son = wordWidgets.firstWhere((w) => w.text == 'Son.”');
 
         expect(tune.style.fontStyle, equals(FontStyle.normal));
         expect(death.style.fontStyle, equals(FontStyle.italic));
@@ -210,6 +255,8 @@ void main() {
     testWidgets(
       '1 Corinthians 3:5 renders italic "role" with upright "." in a single WordWidget',
       (tester) async {
+        await appState.setAddedWordsInItalics(true);
+
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData.light(),
@@ -323,6 +370,7 @@ void main() {
       r'British spelling mode converts \add words while preserving italic styling',
       (tester) async {
         await appState.setUseBritishSpelling(true);
+        await appState.setAddedWordsInItalics(true);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -346,7 +394,7 @@ void main() {
     );
 
     testWidgets(
-      r'PlaylistPresentationPage renders real Matthew 5:14-16 with \add italics and stripped footnotes',
+      r'PlaylistPresentationPage renders real Matthew 5:14-16 with \add italics toggled by setting and stripped footnotes',
       (tester) async {
         await appState.setWordsOfJesusInRed(true);
 
@@ -379,18 +427,27 @@ void main() {
         );
         await pumpUntilWordsLoaded(tester);
 
-        final words = tester
+        var words = tester
             .widgetList<WordWidget>(find.byType(WordWidget))
             .toList();
         expect(
           words.map((w) => w.text).toList(),
           equals(['Neither', 'do', 'people', 'light', 'a', 'lamp']),
         );
-        expect(words[2].style.fontStyle, equals(FontStyle.italic));
+        expect(words[2].style.fontStyle, isNot(FontStyle.italic));
         expect(
           words[0].style.color,
           isNot(equals(ThemeData.light().colorScheme.onSurface)),
         );
+        expect(words[0].style.color, equals(words[2].style.color));
+
+        await appState.setAddedWordsInItalics(true);
+        await tester.pump();
+
+        words = tester
+            .widgetList<WordWidget>(find.byType(WordWidget))
+            .toList();
+        expect(words[2].style.fontStyle, equals(FontStyle.italic));
         expect(words[0].style.color, equals(words[2].style.color));
       },
     );
@@ -399,6 +456,7 @@ void main() {
       r'PlaylistPresentationPage retains red-letter \wj and \add italics on mid-verse trimmed passage (verse == 0 / id == -1)',
       (tester) async {
         await appState.setWordsOfJesusInRed(true);
+        await appState.setAddedWordsInItalics(true);
 
         final playlist = Playlist(
           id: 'real-db-mid-verse-test',

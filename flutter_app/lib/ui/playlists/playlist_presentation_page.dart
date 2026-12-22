@@ -231,8 +231,14 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         appState?.textSizeNotifier.value ?? FontScale.defaultBaseSize;
     final bool defaultIsRed =
         appState?.wordsOfJesusInRedNotifier.value ?? false;
+    final bool defaultAddedItalics =
+        appState?.addedWordsInItalicsNotifier.value ?? false;
 
-    Widget buildContent(double currentTextSize, bool isRed) {
+    Widget buildContent(
+      double currentTextSize,
+      bool isRed,
+      bool addedWordsInItalics,
+    ) {
       if (_isLoading) {
         return const Center(child: CircularProgressIndicator());
       }
@@ -295,6 +301,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                     item: item,
                     textSize: currentTextSize,
                     isRed: isRed,
+                    addedWordsInItalics: addedWordsInItalics,
                   );
                 } else {
                   return _buildNoteView(context, item, currentTextSize);
@@ -311,21 +318,31 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
           return ValueListenableBuilder<bool>(
             valueListenable: appState.wordsOfJesusInRedNotifier,
             builder: (context, isRed, _) {
-              return ZoomWrapper(
-                initialScale: currentSize,
-                minScale: FontScale.minBaseSize,
-                maxScale: FontScale.maxBaseSize,
-                onScaleChanged: (newScale) {
-                  appState.setTextSize(newScale);
+              return ValueListenableBuilder<bool>(
+                valueListenable: appState.addedWordsInItalicsNotifier,
+                builder: (context, addedWordsInItalics, _) {
+                  return ZoomWrapper(
+                    initialScale: currentSize,
+                    minScale: FontScale.minBaseSize,
+                    maxScale: FontScale.maxBaseSize,
+                    onScaleChanged: (newScale) {
+                      appState.setTextSize(newScale);
+                    },
+                    builder: (context, scale) =>
+                        buildContent(scale, isRed, addedWordsInItalics),
+                  );
                 },
-                builder: (context, scale) => buildContent(scale, isRed),
               );
             },
           );
         },
       );
     } else {
-      contentBody = buildContent(baseTextSize, defaultIsRed);
+      contentBody = buildContent(
+        baseTextSize,
+        defaultIsRed,
+        defaultAddedItalics,
+      );
     }
 
     final bodyContent = GestureDetector(
@@ -387,6 +404,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     required PlaylistItem item,
     required double textSize,
     required bool isRed,
+    required bool addedWordsInItalics,
   }) {
     final theme = Theme.of(context);
     final ref = item.reference!;
@@ -456,6 +474,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                   height: 1.5,
                 ),
                 wordsOfJesusInRed: isRed,
+                addedWordsInItalics: addedWordsInItalics,
               ),
             ),
         ],

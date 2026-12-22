@@ -1,4 +1,6 @@
+import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
 import 'package:bsb/ui/shared/scripture_paragraph_style.dart';
 import 'package:material_ui/material_ui.dart';
@@ -287,6 +289,11 @@ class _PassageTrimDialogState extends State<PassageTrimDialog> {
                             height: 1.6,
                           ),
                           wordsOfJesusInRed: false,
+                          addedWordsInItalics: getIt.isRegistered<AppState>()
+                              ? getIt<AppState>()
+                                    .addedWordsInItalicsNotifier
+                                    .value
+                              : false,
                         ),
                       ),
                     ),

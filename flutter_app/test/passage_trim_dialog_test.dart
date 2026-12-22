@@ -1,8 +1,13 @@
+import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_dialog.dart';
+import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scripture/scripture.dart';
 import 'package:scripture/usfm.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final sampleLines = [
@@ -196,4 +201,70 @@ void main() {
 
     expect(result, isNull);
   });
+
+  testWidgets(
+    r'PassageTrimDialog respects addedWordsInItalics for \add words',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await getIt.reset();
+      addTearDown(getIt.reset);
+
+      final userSettings = UserSettings();
+      await userSettings.init();
+      getIt.registerSingleton<UserSettings>(userSettings);
+
+      final appState = AppState();
+      await appState.init();
+      getIt.registerSingleton<AppState>(appState);
+
+      final linesWithAdded = [
+        UsfmLine(
+          bookChapterVerse: 40005015,
+          text: r'Neither do \add people\add* light a lamp',
+          format: ParagraphFormat.p,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () {
+                  PassageTrimDialog.show(
+                    context: context,
+                    reference: Reference(bookId: 40, chapter: 5, verse: 15),
+                    lines: linesWithAdded,
+                  );
+                },
+                child: const Text('Open Trim Dialog'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Default OFF
+      await tester.tap(find.text('Open Trim Dialog'));
+      await tester.pumpAndSettle();
+
+      var people = tester.widget<WordWidget>(
+        find.byWidgetPredicate((w) => w is WordWidget && w.text == 'people'),
+      );
+      expect(people.style.fontStyle, isNot(FontStyle.italic));
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      // Enabled ON
+      await appState.setAddedWordsInItalics(true);
+      await tester.tap(find.text('Open Trim Dialog'));
+      await tester.pumpAndSettle();
+
+      people = tester.widget<WordWidget>(
+        find.byWidgetPredicate((w) => w is WordWidget && w.text == 'people'),
+      );
+      expect(people.style.fontStyle, equals(FontStyle.italic));
+    },
+  );
 }

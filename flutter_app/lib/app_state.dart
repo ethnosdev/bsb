@@ -23,6 +23,7 @@ class AppState extends ChangeNotifier {
     showVerseGridNotifier.addListener(notifyListeners);
     verseChooserStyleNotifier.addListener(notifyListeners);
     wordsOfJesusInRedNotifier.addListener(notifyListeners);
+    addedWordsInItalicsNotifier.addListener(notifyListeners);
     useBritishSpellingNotifier.addListener(notifyListeners);
     keepScreenAwakeNotifier.addListener(notifyListeners);
   }
@@ -50,6 +51,7 @@ class AppState extends ChangeNotifier {
     VerseChooserStyle.sidebar,
   );
   final wordsOfJesusInRedNotifier = ValueNotifier<bool>(false);
+  final addedWordsInItalicsNotifier = ValueNotifier<bool>(false);
   final useBritishSpellingNotifier = ValueNotifier<bool>(false);
   final keepScreenAwakeNotifier = ValueNotifier<bool>(true);
 
@@ -106,6 +108,7 @@ class AppState extends ChangeNotifier {
   bool get showVerseGrid => showVerseGridNotifier.value;
   VerseChooserStyle get verseChooserStyle => verseChooserStyleNotifier.value;
   bool get wordsOfJesusInRed => wordsOfJesusInRedNotifier.value;
+  bool get addedWordsInItalics => addedWordsInItalicsNotifier.value;
   bool get useBritishSpelling => useBritishSpellingNotifier.value;
   bool get keepScreenAwake => keepScreenAwakeNotifier.value;
 
@@ -130,6 +133,7 @@ class AppState extends ChangeNotifier {
     showVerseGridNotifier.value = userSettings.showVerseGrid;
     verseChooserStyleNotifier.value = userSettings.verseChooserStyle;
     wordsOfJesusInRedNotifier.value = userSettings.wordsOfJesusInRed;
+    addedWordsInItalicsNotifier.value = userSettings.addedWordsInItalics;
     final british = userSettings.useBritishSpelling;
     _effectiveDbHelper?.setUseBritishSpelling(british);
     useBritishSpellingNotifier.value = british;
@@ -207,6 +211,11 @@ class AppState extends ChangeNotifier {
     await userSettings.setWordsOfJesusInRed(value);
   }
 
+  Future<void> setAddedWordsInItalics(bool value) async {
+    addedWordsInItalicsNotifier.value = value;
+    await userSettings.setAddedWordsInItalics(value);
+  }
+
   Future<void> setUseBritishSpelling(bool value) async {
     _effectiveDbHelper?.setUseBritishSpelling(value);
     useBritishSpellingNotifier.value = value;
@@ -232,6 +241,7 @@ class AppState extends ChangeNotifier {
     showVerseGridNotifier.removeListener(notifyListeners);
     verseChooserStyleNotifier.removeListener(notifyListeners);
     wordsOfJesusInRedNotifier.removeListener(notifyListeners);
+    addedWordsInItalicsNotifier.removeListener(notifyListeners);
     useBritishSpellingNotifier.removeListener(notifyListeners);
     keepScreenAwakeNotifier.removeListener(notifyListeners);
     themeNotifier.dispose();
@@ -243,6 +253,7 @@ class AppState extends ChangeNotifier {
     showVerseGridNotifier.dispose();
     verseChooserStyleNotifier.dispose();
     wordsOfJesusInRedNotifier.dispose();
+    addedWordsInItalicsNotifier.dispose();
     useBritishSpellingNotifier.dispose();
     keepScreenAwakeNotifier.dispose();
     super.dispose();

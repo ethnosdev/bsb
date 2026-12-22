@@ -1434,6 +1434,9 @@ class _ChapterTextState extends State<ChapterText>
     final wordsOfJesusInRedListenable = getIt.isRegistered<AppState>()
         ? getIt<AppState>().wordsOfJesusInRedNotifier
         : ValueNotifier<bool>(false);
+    final addedWordsInItalicsListenable = getIt.isRegistered<AppState>()
+        ? getIt<AppState>().addedWordsInItalicsNotifier
+        : ValueNotifier<bool>(false);
 
     return ValueListenableBuilder<double>(
       valueListenable: textSizeListenable,
@@ -1450,7 +1453,10 @@ class _ChapterTextState extends State<ChapterText>
         return ValueListenableBuilder<bool>(
           valueListenable: wordsOfJesusInRedListenable,
           builder: (context, wordsOfJesusInRed, child) {
-            return ValueListenableBuilder<ChapterContent>(
+            return ValueListenableBuilder<bool>(
+              valueListenable: addedWordsInItalicsListenable,
+              builder: (context, addedWordsInItalics, child) {
+                return ValueListenableBuilder<ChapterContent>(
               valueListenable: manager.contentNotifier,
               builder: (context, content, child) {
                 final verseLines = content.lines;
@@ -1610,6 +1616,8 @@ class _ChapterTextState extends State<ChapterText>
                                                   ),
                                               wordsOfJesusInRed:
                                                   wordsOfJesusInRed,
+                                              addedWordsInItalics:
+                                                  addedWordsInItalics,
                                             ),
                                       ),
                                     ),
@@ -1642,6 +1650,8 @@ class _ChapterTextState extends State<ChapterText>
                     ],
                   ),
                 );
+              },
+            );
               },
             );
           },
@@ -1912,6 +1922,9 @@ class _FootnoteDetailsDialogState extends State<_FootnoteDetailsDialog> {
                         .copyWith(fontSize: widget.fontSize),
                     wordsOfJesusInRed: getIt.isRegistered<AppState>()
                         ? getIt<AppState>().wordsOfJesusInRedNotifier.value
+                        : false,
+                    addedWordsInItalics: getIt.isRegistered<AppState>()
+                        ? getIt<AppState>().addedWordsInItalicsNotifier.value
                         : false,
                   ),
                   showHeadings: false,

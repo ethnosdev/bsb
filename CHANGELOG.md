@@ -1,3 +1,7 @@
+## 2.11.0 - 2026.12.22
+
+- Add settings toggle to show translator-added words in italics. Default off.
+
 # 2.10.0 - 2026.12.19
 
 - New offline audio narration with a choice of Female or Male voices.
