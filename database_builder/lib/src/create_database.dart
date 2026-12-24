@@ -61,7 +61,7 @@ Future<void> createDatabase({
     print('Creating Indexes');
     dbHelper.createIndexes();
 
-    print('Finalizing Build (FTS4 optimize, user_version, ANALYZE, VACUUM)');
+    print('Finalizing Build (FTS5 optimize, user_version, ANALYZE, VACUUM)');
     dbHelper.finalizeBuild();
 
     print('Verifying Build Integrity');

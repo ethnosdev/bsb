@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     companion object {
         private const val CONTENT_URI_CHANNEL = "dev.ethnos.bsb/content_uri"
+        private const val DATABASE_STORAGE_CHANNEL = "dev.ethnos.bsb/database_storage"
         private const val DEFAULT_MAX_BYTES = 2 * 1024 * 1024 // 2 MiB
     }
 
@@ -63,6 +64,34 @@ class MainActivity : AudioServiceActivity() {
                     }
                 }
             }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DATABASE_STORAGE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "getDatabasesPath") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val dbDir = applicationContext.getDatabasePath("user_annotations.db").parentFile
+            if (dbDir == null) {
+                result.error(
+                    "STORAGE_ERROR",
+                    "Unable to resolve Android databases directory.",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            if (!dbDir.exists() && !dbDir.mkdirs() && !dbDir.exists()) {
+                result.error(
+                    "STORAGE_ERROR",
+                    "Unable to create Android databases directory: ${dbDir.absolutePath}",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            result.success(dbDir.absolutePath)
         }
     }
 

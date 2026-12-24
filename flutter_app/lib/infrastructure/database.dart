@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:bsb/infrastructure/audio/verse_timings.dart';
 import 'package:bsb/infrastructure/bsb_text_localizer.dart';
+import 'package:bsb/infrastructure/database_paths.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/search/hebrew_greek_normalizer.dart';
 import 'package:bsb/infrastructure/search/search_models.dart';
@@ -16,7 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 import 'package:scripture/usfm_core.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:database_builder/database_builder.dart';
 
 typedef DatabaseAssetLoader = Future<ByteData> Function(String assetPath);
@@ -31,7 +32,7 @@ class DatabaseHelper {
   );
 
   final Future<String> Function()? _databasesPathProvider;
-  final DatabaseFactory? _databaseFactoryOverride;
+  final DatabaseFactory _databaseFactory;
   final DatabaseAssetLoader _assetLoader;
   final DatabaseBackupExcluder? _backupExcluder;
   final bool _isApplePlatform;
@@ -50,30 +51,27 @@ class DatabaseHelper {
     DatabaseAssetLoader? assetLoader,
     this._backupExcluder,
     bool? isApplePlatform,
-  }) : _databaseFactoryOverride = databaseFactory,
+  }) : _databaseFactory = databaseFactory ?? databaseFactoryFfi,
        _assetLoader = assetLoader ?? rootBundle.load,
        _isApplePlatform =
            isApplePlatform ?? (!kIsWeb && (Platform.isIOS || Platform.isMacOS));
 
   Future<String> _resolveDatabasesPath() =>
-      _databasesPathProvider?.call() ??
-      (_databaseFactoryOverride?.getDatabasesPath() ?? getDatabasesPath());
+      _databasesPathProvider?.call() ?? resolveDatabasesPath();
 
-  Future<bool> _dbExists(String path) =>
-      _databaseFactoryOverride?.databaseExists(path) ?? databaseExists(path);
+  Future<bool> _dbExists(String path) => _databaseFactory.databaseExists(path);
 
-  Future<void> _deleteDb(String path) =>
-      _databaseFactoryOverride?.deleteDatabase(path) ?? deleteDatabase(path);
+  Future<void> _deleteDb(String path) => _databaseFactory.deleteDatabase(path);
 
-  Future<Database> _openDb(String path, {int? version}) {
-    final factory = _databaseFactoryOverride;
-    if (factory != null) {
-      return factory.openDatabase(
-        path,
-        options: OpenDatabaseOptions(version: version),
-      );
-    }
-    return openDatabase(path, version: version);
+  Future<void> _onConfigure(Database db) async {
+    await db.execute('PRAGMA busy_timeout = 5000');
+  }
+
+  Future<Database> _openDb(String path) {
+    return _databaseFactory.openDatabase(
+      path,
+      options: OpenDatabaseOptions(onConfigure: _onConfigure),
+    );
   }
 
   Future<void> close() async {
@@ -148,11 +146,14 @@ class DatabaseHelper {
     await _deleteDb(path);
     await _deleteStaleTempFile(path);
     await _copyDatabaseFromAssets(path);
-    final db = await _openDb(path, version: _databaseVersion);
-    if (!await _hasCoreBibleTable(db)) {
+    final db = await _openDb(path);
+    final version = await db.getVersion();
+    final hasBible = await _hasCoreBibleTable(db);
+    if (version != _databaseVersion || !hasBible) {
       await db.close();
       throw StateError(
-        'Copied database is missing ${Schema.bibleTextTable} table',
+        'Copied database failed validation '
+        '(version=$version, expected=$_databaseVersion, hasBible=$hasBible)',
       );
     }
     return db;
@@ -1011,7 +1012,7 @@ class DatabaseHelper {
     ];
   }
 
-  /// Builds parenthesis-free FTS4 `MATCH` clauses for [query].
+  /// Builds parenthesis-free FTS5 `MATCH` clauses for [query].
   @visibleForTesting
   static List<String> buildFtsCandidateClauses(
     String query, {
@@ -1025,38 +1026,22 @@ class DatabaseHelper {
     );
   }
 
-  /// Builds the FTS4 `docid` subquery and bound `MATCH` arguments for [clauses].
+  /// Builds the FTS5 `rowid` subquery and bound `MATCH` argument for [clauses].
   ///
-  /// Joins non-OR clauses with a space (implicit AND) rather than explicit
-  /// `AND` so queries work on SQLite builds without
-  /// `SQLITE_ENABLE_FTS3_PARENTHESIS` (such as stock Android), where `AND` is
-  /// treated as the literal search word `"and"`. Clauses containing ` OR `
-  /// are combined with SQL `INTERSECT` to avoid operator-precedence issues.
+  /// Joins clauses with explicit `AND`, wrapping any clause containing ` OR `
+  /// in parentheses as required by FTS5 grammar.
   @visibleForTesting
   static ({String sql, List<String> args}) buildFtsSubquery(
     List<String> clauses,
   ) {
-    final useIntersect =
-        clauses.length > 1 && clauses.any((c) => c.contains(' OR '));
-
-    if (!useIntersect) {
-      return (
-        sql:
-            'SELECT docid FROM ${Schema.verseSearchTable} '
-            'WHERE ${Schema.verseSearchTable} MATCH ?',
-        args: [clauses.join(' ')],
-      );
-    }
-
+    final formatted = clauses
+        .map((c) => c.contains(' OR ') ? '($c)' : c)
+        .join(' AND ');
     return (
-      sql: clauses
-          .map(
-            (_) =>
-                'SELECT docid FROM ${Schema.verseSearchTable} '
-                'WHERE ${Schema.verseSearchTable} MATCH ?',
-          )
-          .join(' INTERSECT '),
-      args: List<String>.from(clauses),
+      sql:
+          'SELECT rowid FROM ${Schema.verseSearchTable} '
+          'WHERE ${Schema.verseSearchTable} MATCH ?',
+      args: [formatted],
     );
   }
 

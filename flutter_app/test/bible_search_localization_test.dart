@@ -37,7 +37,7 @@ void main() {
           isExact: true,
           useBritishSpelling: true,
         ),
-        equals(['"in the*"']),
+        equals(['"in the"*']),
       );
       expect(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -124,41 +124,14 @@ void main() {
       }
     });
 
-    test('buildFtsSubquery uses implicit space-separated AND and never explicit AND', () {
-      final andOperatorRegex = RegExp(r'\bAND\b');
-
-      for (final useBritish in [false, true]) {
-        for (final query in [
-          'broken unbelief',
-          'broken off',
-          'broken off because of unbelief',
-          'faith hope love',
-        ]) {
-          for (final isExact in [false, true]) {
-            final clauses = DatabaseHelper.buildFtsCandidateClauses(
-              query,
-              isExact: isExact,
-              useBritishSpelling: useBritish,
-            );
-            final subquery = DatabaseHelper.buildFtsSubquery(clauses);
-            for (final arg in subquery.args) {
-              expect(
-                andOperatorRegex.hasMatch(arg),
-                isFalse,
-                reason:
-                    'Explicit AND breaks FTS4 without SQLITE_ENABLE_FTS3_PARENTHESIS '
-                    '(useBritish=$useBritish, isExact=$isExact, query="$query", arg="$arg")',
-              );
-            }
-          }
-        }
-      }
-
+    test('buildFtsSubquery formats FTS5 explicit AND with parenthesized OR groups', () {
       final usBrokenUnbelief = DatabaseHelper.buildFtsSubquery(
         DatabaseHelper.buildFtsCandidateClauses('broken unbelief'),
       );
+      expect(usBrokenUnbelief.sql, contains('SELECT rowid FROM verses_search WHERE verses_search MATCH ?'));
       expect(usBrokenUnbelief.sql.contains('INTERSECT'), isFalse);
-      expect(usBrokenUnbelief.args, equals(['broken* unbelief*']));
+      expect(usBrokenUnbelief.sql.contains('docid'), isFalse);
+      expect(usBrokenUnbelief.args, equals(['broken* AND unbelief*']));
 
       final ukBrokenOff = DatabaseHelper.buildFtsSubquery(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -166,8 +139,10 @@ void main() {
           useBritishSpelling: true,
         ),
       );
+      expect(ukBrokenOff.sql, contains('SELECT rowid FROM verses_search WHERE verses_search MATCH ?'));
       expect(ukBrokenOff.sql.contains('INTERSECT'), isFalse);
-      expect(ukBrokenOff.args, equals(['broken* off*']));
+      expect(ukBrokenOff.sql.contains('docid'), isFalse);
+      expect(ukBrokenOff.args, equals(['broken* AND off*']));
 
       final ukBurntOffering = DatabaseHelper.buildFtsSubquery(
         DatabaseHelper.buildFtsCandidateClauses(
@@ -176,8 +151,21 @@ void main() {
           useBritishSpelling: true,
         ),
       );
-      expect(ukBurntOffering.sql.contains('INTERSECT'), isTrue);
-      expect(ukBurntOffering.args, equals(['burnt OR burned', 'offering*']));
+      expect(ukBurntOffering.sql, contains('SELECT rowid FROM verses_search WHERE verses_search MATCH ?'));
+      expect(ukBurntOffering.sql.contains('INTERSECT'), isFalse);
+      expect(ukBurntOffering.sql.contains('docid'), isFalse);
+      expect(ukBurntOffering.args, equals(['(burnt OR burned) AND offering*']));
+
+      final exactInThe = DatabaseHelper.buildFtsSubquery(
+        DatabaseHelper.buildFtsCandidateClauses(
+          'in the',
+          isExact: true,
+        ),
+      );
+      expect(exactInThe.sql, contains('SELECT rowid FROM verses_search WHERE verses_search MATCH ?'));
+      expect(exactInThe.sql.contains('INTERSECT'), isFalse);
+      expect(exactInThe.sql.contains('docid'), isFalse);
+      expect(exactInThe.args, equals(['"in the"*']));
     });
 
     test('strict exact boundary rejects substring matches and empty tokens', () {
@@ -233,7 +221,7 @@ void main() {
     });
   });
 
-  group('SQLite FTS4 British English search & database localization', () {
+  group('SQLite FTS5 British English search & database localization', () {
     late Database db;
     late DatabaseHelper dbHelper;
     late BibleSearchService searchService;
@@ -599,7 +587,7 @@ void main() {
           isTrue,
         );
 
-        // Real FTS4: exact "faith hope and love" (1 Cor 13:13) and exact 1-char "I"
+        // Real FTS5: exact "faith hope and love" (1 Cor 13:13) and exact 1-char "I"
         final faithHopeLove = await searchService.searchVerses(
           query: 'faith hope and love ',
           isExact: true,
@@ -801,7 +789,7 @@ void main() {
       }
     });
 
-    test('AUD-47: FTS4 metacharacters, punctuation, and unbalanced quotes are safe', () async {
+    test('AUD-47: FTS5 metacharacters, punctuation, and unbalanced quotes are safe', () async {
       for (final isBritish in [false, true]) {
         dbHelper.setUseBritishSpelling(isBritish);
         final label = 'isBritish=$isBritish';
@@ -822,7 +810,7 @@ void main() {
           reason: label,
         );
 
-        // 'foo:bar' must not throw SQLite FTS4 column-filter error.
+        // 'foo:bar' must not throw SQLite FTS5 column-filter error.
         // Non-exact splits into foo* AND bar* (matching food+barren,
         // barefoot+fools, food+barley); exact searches adjacent "foo bar*".
         final fooBarNonExact = await searchService.searchVerses(
@@ -887,12 +875,30 @@ void main() {
       expect(res2.length, equals(res.length));
     });
 
+    test('bundled SQLite binary enables FTS5', () async {
+      final rows = await db.rawQuery('PRAGMA compile_options');
+      final options = rows
+          .map((r) => (r.values.first as String).toUpperCase())
+          .toSet();
+      expect(options, contains('ENABLE_FTS5'));
+    });
+
     test('finds Romans 11:20 for multi-word queries without literal "and" (US and UK, Exact ON/OFF)', () async {
       const rom1120 = 45011020;
 
       for (final isBritish in [false, true]) {
         dbHelper.setUseBritishSpelling(isBritish);
         final label = 'isBritish=$isBritish';
+
+        final brokenOfPrefix = await searchService.searchVerses(
+          query: 'broken of',
+          isExact: true,
+        );
+        expect(
+          brokenOfPrefix.map((r) => r.reference.packedVerse).toList(),
+          contains(rom1120),
+          reason: '$label query="broken of" isExact=true',
+        );
 
         final brokenUnbelief = await searchService.searchVerses(
           query: 'broken unbelief',

@@ -13,7 +13,7 @@ class SearchWordToken {
   /// Surface text of the token (e.g. `"God's"`, `"self-control"`, `"favour"`).
   final String raw;
 
-  /// Unicode alphanumeric segments matching SQLite FTS4 `unicode61` boundaries
+  /// Unicode alphanumeric segments matching SQLite FTS5 `unicode61` boundaries
   /// (e.g. `['God', 's']`, `['self', 'control']`, `['favour']`).
   final List<String> segments;
 
@@ -24,7 +24,7 @@ class SearchWordToken {
 
   /// True for possessives/contractions ending in apostrophe + 1 letter
   /// (`'s`, `’s`, `'t`, `’t`, `'d`, `’d`, `'m`, `’m`), which must NOT receive a
-  /// trailing FTS4 `*` wildcard (preventing `"god s*"` from matching
+  /// trailing FTS5 `*` wildcard (preventing `"god s*"` from matching
   /// `"God said"`).
   bool get isShortApostropheSuffix {
     if (separators.isEmpty) return false;
@@ -206,7 +206,7 @@ class CompiledSearchQuery {
   }
 }
 
-/// Shared query parser and parenthesis-free SQLite FTS4 clause builder.
+/// Shared query parser and parenthesis-free SQLite FTS5 clause builder.
 class SearchQueryParser {
   SearchQueryParser._();
 
@@ -304,11 +304,11 @@ class SearchQueryParser {
     );
   }
 
-  /// Builds parenthesis-free SQLite FTS4 `MATCH` candidate clauses for [query].
+  /// Builds parenthesis-free SQLite FTS5 `MATCH` candidate clauses for [query].
   ///
   /// All emitted terms are lowercase (or double-quoted phrases), so English
   /// words `and`, `or`, `not`, and `near` are never misinterpreted as
-  /// uppercase FTS4 boolean/proximity operators.
+  /// uppercase FTS5 boolean/proximity operators.
   static List<String> buildFtsCandidateClauses(
     String query, {
     bool isExact = false,
@@ -371,14 +371,14 @@ class SearchQueryParser {
       }
     }
 
-    // Fast path: no UK spelling expansion -> emit a single exact/prefix FTS4 phrase.
+    // Fast path: no UK spelling expansion -> emit a single exact/prefix FTS5 phrase.
     if (!didAnyExpand) {
       final allSegments = <String>[
         for (final t in phrase.tokens)
           for (final s in t.segments) s.toLowerCase(),
       ];
       final joined = allSegments.join(' ');
-      return [effectiveLastPrefix ? '"$joined*"' : '"$joined"'];
+      return [effectiveLastPrefix ? '"$joined"*' : '"$joined"'];
     }
 
     // British-expanded path: emit one parenthesis-free clause per token.
@@ -427,7 +427,7 @@ class SearchQueryParser {
     final lowerSegments = token.segments.map((s) => s.toLowerCase()).toList();
     if (!useBritishSpelling) {
       final joined = lowerSegments.join(' ');
-      return [effectivePrefix ? '"$joined*"' : '"$joined"'];
+      return [effectivePrefix ? '"$joined"*' : '"$joined"'];
     }
 
     // Expand each segment under British localization.
@@ -447,7 +447,7 @@ class SearchQueryParser {
 
     // For normal compounds (e.g., `neighbour's` -> `["neighbor s"]`,
     // `self-control` -> `["self control*"]`, `burnt's` -> `["burnt s" OR "burned s"]`),
-    // emit exact adjacent FTS4 phrase alternatives joined by OR.
+    // emit exact adjacent FTS5 phrase alternatives joined by OR.
     if (totalCombinations <= 8) {
       List<List<String>> combos = [const []];
       for (final alternatives in expandedPerSegment) {
@@ -458,13 +458,13 @@ class SearchQueryParser {
       }
       final phraseClauses = combos.map((segList) {
         final joined = segList.join(' ');
-        return effectivePrefix ? '"$joined*"' : '"$joined"';
+        return effectivePrefix ? '"$joined"*' : '"$joined"';
       });
       return [phraseClauses.join(' OR ')];
     }
 
     // Fallback for high-branching prefixes in a compound: separate clauses
-    // (combined via INTERSECT in DatabaseHelper.searchVerses).
+    // (combined with explicit AND in DatabaseHelper.buildFtsSubquery).
     final clauses = <String>[];
     for (int i = 0; i < expandedPerSegment.length; i++) {
       final isLastSeg = i == expandedPerSegment.length - 1;

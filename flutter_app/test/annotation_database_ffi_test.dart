@@ -1002,6 +1002,111 @@ void main() {
 
       final fkRows = await dbs[0].rawQuery('PRAGMA foreign_keys');
       expect(fkRows.single['foreign_keys'], 1);
+
+      final busyRows = await dbs[0].rawQuery('PRAGMA busy_timeout');
+      expect(busyRows.single['timeout'], 5000);
+
+      final journalRows = await dbs[0].rawQuery('PRAGMA journal_mode');
+      expect(
+        (journalRows.single['journal_mode'] as String).toLowerCase(),
+        'wal',
+      );
+
+      final syncRows = await dbs[0].rawQuery('PRAGMA synchronous');
+      expect(syncRows.single['synchronous'], 1);
+    });
+
+    test('existing v5 DELETE-mode user_annotations.db opens cleanly in WAL mode with data intact', () async {
+      final dir = Directory.systemTemp.createTempSync('bsb_ann_v5_wal_');
+      final dbPath = p.join(dir.path, 'user_annotations.db');
+      addTearDown(() async {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      // Seed a v5 database in DELETE journal mode using AnnotationDatabaseHelper schema
+      final seedHelper = AnnotationDatabaseHelper(
+        databasePath: dbPath,
+        databaseFactory: databaseFactoryFfi,
+      );
+      await seedHelper.insertHighlight(makeHighlight('h_existing'));
+      await seedHelper.insertNote(makeNote('n_existing'));
+      await seedHelper.savePlaylist(
+        Playlist(
+          id: 'p_existing',
+          title: 'Existing Playlist',
+          items: [
+            PlaylistItem.note(
+              id: 'pi_1',
+              noteTitle: 'Saved',
+              text: 'Keep me',
+              orderIndex: 0,
+            ),
+          ],
+        ),
+      );
+      await seedHelper.savePlanProgress(
+        makePlan('rp_existing', isActive: true, completedDays: {1, 2}),
+      );
+      await seedHelper.close();
+
+      // Convert back to DELETE journal mode like historical sqflite databases
+      final raw = await databaseFactoryFfi.openDatabase(dbPath);
+      await raw.rawQuery('PRAGMA journal_mode = DELETE');
+      final preJournal = await raw.rawQuery('PRAGMA journal_mode');
+      expect(
+        (preJournal.single['journal_mode'] as String).toLowerCase(),
+        'delete',
+      );
+      await raw.close();
+
+      // Re-open with AnnotationDatabaseHelper and verify WAL + data preserved
+      final reopened = AnnotationDatabaseHelper(
+        databasePath: dbPath,
+        databaseFactory: databaseFactoryFfi,
+      );
+      addTearDown(reopened.close);
+      final db = await reopened.database;
+      final postJournal = await db.rawQuery('PRAGMA journal_mode');
+      expect(
+        (postJournal.single['journal_mode'] as String).toLowerCase(),
+        'wal',
+      );
+      expect(await reopened.getHighlightById('h_existing'), isNotNull);
+      expect(await reopened.getNoteById('n_existing'), isNotNull);
+      final playlist = await reopened.getPlaylistById('p_existing');
+      expect(playlist?.title, 'Existing Playlist');
+      expect(playlist?.items, hasLength(1));
+      final plan = await reopened.getActivePlanProgress();
+      expect(plan?.planId, 'rp_existing');
+      expect(plan?.completedDays, {1, 2});
+    });
+
+    test('opening v6 user_annotations.db refuses downgrade and preserves user_version = 6', () async {
+      final dir = Directory.systemTemp.createTempSync('bsb_ann_downgrade_');
+      final dbPath = p.join(dir.path, 'user_annotations.db');
+      addTearDown(() async {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      final futureDb = await databaseFactoryFfi.openDatabase(
+        dbPath,
+        options: OpenDatabaseOptions(version: 6),
+      );
+      await futureDb.close();
+
+      final helper = AnnotationDatabaseHelper(
+        databasePath: dbPath,
+        databaseFactory: databaseFactoryFfi,
+      );
+      await expectLater(helper.database, throwsA(isA<StateError>()));
+      await helper.close();
+
+      final checkDb = await databaseFactoryFfi.openDatabase(
+        dbPath,
+        options: OpenDatabaseOptions(readOnly: true),
+      );
+      addTearDown(checkDb.close);
+      expect(await checkDb.getVersion(), 6);
     });
 
     test('restoreBackupTransaction merge reconciles completedDays and strips out-of-range days', () async {

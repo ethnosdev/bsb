@@ -38,7 +38,7 @@ class ParsedExactQuery {
   /// Parses [query] for exact-mode search, or returns `null` if it contains no
   /// searchable word characters.
   ///
-  /// Strips FTS4 metacharacters (`*`, `:`, `^`, `(`, `)`) and non-word
+  /// Strips FTS5 metacharacters (`*`, `:`, `^`, `(`, `)`) and non-word
   /// punctuation while preserving internal apostrophes (`'` / `’`) and hyphens
   /// (`-`). Disables last-word prefix matching if the input ended with
   /// whitespace, a closing quote, trailing punctuation/metacharacters (e.g.

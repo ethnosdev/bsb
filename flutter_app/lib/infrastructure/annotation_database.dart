@@ -1,10 +1,11 @@
 import 'dart:async';
 
 import 'package:path/path.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'annotation_backup.dart';
 import 'annotation_models.dart';
+import 'database_paths.dart';
 import 'playlist_models.dart';
 import 'reading_plan_models.dart';
 import 'reading_plan_service.dart';
@@ -14,13 +15,15 @@ class AnnotationDatabaseHelper {
   static const _databaseVersion = 5;
 
   final String? _databasePathOverride;
-  final DatabaseFactory? _databaseFactoryOverride;
+  final Future<String> Function()? _databasesPathProvider;
+  final DatabaseFactory _databaseFactory;
 
   AnnotationDatabaseHelper({
     String? databasePath,
+    this._databasesPathProvider,
     DatabaseFactory? databaseFactory,
   }) : _databasePathOverride = databasePath,
-       _databaseFactoryOverride = databaseFactory;
+       _databaseFactory = databaseFactory ?? databaseFactoryFfi;
 
   Database? _db;
   Future<Database>? _initFuture;
@@ -41,6 +44,19 @@ class AnnotationDatabaseHelper {
 
   Future<void> _onConfigure(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
+    await db.execute('PRAGMA busy_timeout = 5000');
+    await db.execute('PRAGMA journal_mode = WAL');
+    await db.execute('PRAGMA synchronous = NORMAL');
+  }
+
+  Future<void> _onDowngrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    throw StateError(
+      'Refusing to downgrade $_databaseName from v$oldVersion to v$newVersion',
+    );
   }
 
   Future<Database> _initDatabase() async {
@@ -48,28 +64,20 @@ class AnnotationDatabaseHelper {
     if (_databasePathOverride != null) {
       path = _databasePathOverride;
     } else {
-      final dbPath = await getDatabasesPath();
+      final dbPath = await (_databasesPathProvider?.call() ??
+          resolveDatabasesPath());
       path = join(dbPath, _databaseName);
     }
 
-    if (_databaseFactoryOverride != null) {
-      return await _databaseFactoryOverride.openDatabase(
-        path,
-        options: OpenDatabaseOptions(
-          version: _databaseVersion,
-          onConfigure: _onConfigure,
-          onCreate: _onCreate,
-          onUpgrade: _onUpgrade,
-        ),
-      );
-    }
-
-    return await openDatabase(
+    return await _databaseFactory.openDatabase(
       path,
-      version: _databaseVersion,
-      onConfigure: _onConfigure,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
+      options: OpenDatabaseOptions(
+        version: _databaseVersion,
+        onConfigure: _onConfigure,
+        onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
+        onDowngrade: _onDowngrade,
+      ),
     );
   }
 

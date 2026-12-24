@@ -1,7 +1,7 @@
 class Schema {
   /// Schema & content version stamped into `PRAGMA user_version` and checked
   /// by `flutter_app`'s `DatabaseHelper`.
-  static const int databaseVersion = 40;
+  static const int databaseVersion = 41;
 
   /// Non-verse paragraph formats excluded from verse search, section heading
   /// target resolution, and plain verse text extraction.
@@ -50,23 +50,23 @@ class Schema {
     ) VALUES (?, ?, ?)
   ''';
 
-  // Verse search table (Contentless FTS4)
+  // Verse search table (Contentless FTS5)
   static const String verseSearchTable = "verses_search";
   static const String colBookId = "book_id";
   static const String colChapter = "chapter";
   static const String colVerse = "verse";
 
   static const String createVerseSearchTable = '''
-  CREATE VIRTUAL TABLE IF NOT EXISTS $verseSearchTable USING fts4(
+  CREATE VIRTUAL TABLE IF NOT EXISTS $verseSearchTable USING fts5(
     $colText,
-    content="",
-    tokenize=unicode61
+    content='',
+    tokenize='unicode61'
   )
   ''';
 
   static const String insertVerseSearch = '''
     INSERT INTO $verseSearchTable (
-      docid, $colText
+      rowid, $colText
     ) VALUES (?, ?)
   ''';
 

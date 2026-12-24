@@ -51,7 +51,7 @@ void main() {
     });
   });
 
-  group('verses_search FTS4 table', () {
+  group('verses_search FTS5 table', () {
     late Database db;
 
     setUpAll(() {
@@ -62,24 +62,24 @@ void main() {
       db.close();
     });
 
-    test('verses_search table uses FTS4', () {
+    test('verses_search table uses FTS5', () {
       final rows = db.select(
         "SELECT sql FROM sqlite_master WHERE name = 'verses_search';",
       );
       expect(rows, isNotEmpty);
       final sql = (rows.first['sql'] as String).toLowerCase();
-      expect(sql, contains('fts4'));
+      expect(sql, contains('fts5'));
       expect(sql, contains('unicode61'));
-      expect(sql, isNot(contains('fts5')));
+      expect(sql, isNot(contains('fts4')));
     });
 
     test('matches words adjacent to Unicode curly quotes (Gen 2:18)', () {
       final results = db.select('''
-        SELECT docid FROM verses_search
+        SELECT rowid FROM verses_search
         WHERE verses_search MATCH ?
-        ORDER BY docid ASC;
+        ORDER BY rowid ASC;
       ''', ['"It is not good for the man"']);
-      expect(results.map((r) => r['docid']).toList(), equals([1002018]));
+      expect(results.map((r) => r['rowid']).toList(), equals([1002018]));
     });
 
     test('contains all 31,086 canonical verses', () {
@@ -91,26 +91,55 @@ void main() {
 
     test('matches prefix queries ordered canonically', () {
       final results = db.select('''
-        SELECT docid FROM verses_search
+        SELECT rowid FROM verses_search
         WHERE verses_search MATCH ?
-        ORDER BY docid ASC;
+        ORDER BY rowid ASC;
       ''', ['love*']);
       expect(results.length, greaterThan(200));
       // First canonical match is in Genesis
-      final firstRef = results.first['docid'] as int;
+      final firstRef = results.first['rowid'] as int;
       expect(firstRef ~/ 1000000, equals(1)); // Genesis
     });
 
     test('matches exact phrase queries', () {
       final results = db.select('''
-        SELECT docid FROM verses_search
+        SELECT rowid FROM verses_search
         WHERE verses_search MATCH ?
-        ORDER BY docid ASC;
+        ORDER BY rowid ASC;
       ''', ['"in the beginning"']);
       expect(results.length, greaterThanOrEqualTo(2));
-      expect(results.first['docid'], equals(1001001)); // Gen 1:1
-      final refs = results.map((r) => r['docid'] as int).toList();
+      expect(results.first['rowid'], equals(1001001)); // Gen 1:1
+      final refs = results.map((r) => r['rowid'] as int).toList();
       expect(refs, contains(43001001)); // John 1:1
+    });
+
+    test('supports FTS5 phrase-prefix syntax (Romans 11:20)', () {
+      final results = db.select('''
+        SELECT rowid FROM verses_search
+        WHERE verses_search MATCH ?
+        ORDER BY rowid ASC;
+      ''', ['"broken of"*']);
+      expect(results.map((r) => r['rowid']).toList(), contains(45011020));
+    });
+
+    test('supports parenthesized OR with explicit AND', () {
+      final results = db.select('''
+        SELECT rowid FROM verses_search
+        WHERE verses_search MATCH ?
+        ORDER BY rowid ASC;
+      ''', ['(burnt* OR burned*) AND offering*']);
+      expect(results, isNotEmpty);
+    });
+
+    test('treats lowercase english keywords literally without error', () {
+      for (final keyword in ['and', 'or', 'not', 'near']) {
+        final results = db.select('''
+          SELECT rowid FROM verses_search
+          WHERE verses_search MATCH ?
+          ORDER BY rowid ASC;
+        ''', [keyword]);
+        expect(results, isNotEmpty, reason: 'Expected results for "$keyword"');
+      }
     });
   });
 }

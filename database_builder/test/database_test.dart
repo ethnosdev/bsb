@@ -1198,13 +1198,13 @@ void main() {
     });
 
     test(
-      'contentless FTS4 search with bible subquery produces clean verse text',
+      'contentless FTS5 search with bible subquery produces clean verse text',
       () {
         final rows = db.select('''
         SELECT b.reference, group_concat(b.text, ' ') as text
         FROM bible b
         WHERE b.reference IN (
-          SELECT docid FROM verses_search WHERE verses_search MATCH 'light' AND docid < 40000000
+          SELECT rowid FROM verses_search WHERE verses_search MATCH 'light' AND rowid < 40000000
         )
           AND b.format NOT IN ('s1', 's2', 'r', 'd', 'ms', 'mr', 'b', 'qa')
         GROUP BY b.reference

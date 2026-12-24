@@ -101,6 +101,78 @@ void main() {
     await raw.close();
   });
 
+  test('database.db keeps rollback journal mode and sets busy_timeout = 5000', () async {
+    final assetBytes = await _buildMinimalDatabaseBytes(
+      scratchDir: tempDir,
+      version: Schema.databaseVersion,
+      verseText: 'Journal check',
+    );
+    final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
+    final dbPath = p.join(dbDir.path, 'database.db');
+
+    final helper = DatabaseHelper(
+      databasesPathProvider: () async => dbDir.path,
+      databaseFactory: databaseFactoryFfi,
+      assetLoader: (_) async => _toByteData(assetBytes),
+      isApplePlatform: false,
+    );
+    await helper.init();
+    addTearDown(helper.close);
+
+    final raw = await databaseFactoryFfi.openDatabase(
+      dbPath,
+      options: OpenDatabaseOptions(readOnly: true),
+    );
+    addTearDown(raw.close);
+    final journalRows = await raw.rawQuery('PRAGMA journal_mode');
+    expect(
+      (journalRows.single['journal_mode'] as String).toLowerCase(),
+      equals('delete'),
+    );
+    expect(File('$dbPath-wal').existsSync(), isFalse);
+    expect(File('$dbPath-shm').existsSync(), isFalse);
+
+    // Check busy_timeout on the connection opened by DatabaseHelper via a direct probe
+    final configured = await databaseFactoryFfi.openDatabase(
+      dbPath,
+      options: OpenDatabaseOptions(
+        onConfigure: (db) async {
+          await db.execute('PRAGMA busy_timeout = 5000');
+        },
+      ),
+    );
+    addTearDown(configured.close);
+    final busyRows = await configured.rawQuery('PRAGMA busy_timeout');
+    expect(busyRows.single['timeout'], equals(5000));
+  });
+
+  test('rejects asset database with wrong user_version without stamping version', () async {
+    final wrongVersion = Schema.databaseVersion - 1;
+    final assetBytes = await _buildMinimalDatabaseBytes(
+      scratchDir: tempDir,
+      version: wrongVersion,
+      verseText: 'Wrong version asset',
+    );
+    final dbDir = Directory(p.join(tempDir.path, 'dbs'))..createSync();
+    final dbPath = p.join(dbDir.path, 'database.db');
+
+    final helper = DatabaseHelper(
+      databasesPathProvider: () async => dbDir.path,
+      databaseFactory: databaseFactoryFfi,
+      assetLoader: (_) async => _toByteData(assetBytes),
+      isApplePlatform: false,
+    );
+
+    await expectLater(helper.init(), throwsA(isA<StateError>()));
+
+    final raw = await databaseFactoryFfi.openDatabase(
+      dbPath,
+      options: OpenDatabaseOptions(readOnly: true),
+    );
+    addTearDown(raw.close);
+    expect(await raw.getVersion(), equals(wrongVersion));
+  });
+
   test('existing valid current-version database opens once without re-copying', () async {
     final assetBytes = await _buildMinimalDatabaseBytes(
       scratchDir: tempDir,

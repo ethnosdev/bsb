@@ -187,10 +187,10 @@ class DatabaseHelper {
     print('Indexes created successfully.');
   }
 
-  /// Optimizes FTS4 segments, stamps `PRAGMA user_version`, gathers planner
+  /// Optimizes FTS5 segments, stamps `PRAGMA user_version`, gathers planner
   /// statistics (`ANALYZE`), and compacts the database file (`VACUUM`).
   void finalizeBuild() {
-    print('Optimizing FTS4 verses_search index...');
+    print('Optimizing FTS5 verses_search index...');
     _database.execute(
       "INSERT INTO ${Schema.verseSearchTable}(${Schema.verseSearchTable}) VALUES('optimize');",
     );
