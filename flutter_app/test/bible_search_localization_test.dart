@@ -124,6 +124,62 @@ void main() {
       }
     });
 
+    test('buildFtsSubquery uses implicit space-separated AND and never explicit AND', () {
+      final andOperatorRegex = RegExp(r'\bAND\b');
+
+      for (final useBritish in [false, true]) {
+        for (final query in [
+          'broken unbelief',
+          'broken off',
+          'broken off because of unbelief',
+          'faith hope love',
+        ]) {
+          for (final isExact in [false, true]) {
+            final clauses = DatabaseHelper.buildFtsCandidateClauses(
+              query,
+              isExact: isExact,
+              useBritishSpelling: useBritish,
+            );
+            final subquery = DatabaseHelper.buildFtsSubquery(clauses);
+            for (final arg in subquery.args) {
+              expect(
+                andOperatorRegex.hasMatch(arg),
+                isFalse,
+                reason:
+                    'Explicit AND breaks FTS4 without SQLITE_ENABLE_FTS3_PARENTHESIS '
+                    '(useBritish=$useBritish, isExact=$isExact, query="$query", arg="$arg")',
+              );
+            }
+          }
+        }
+      }
+
+      final usBrokenUnbelief = DatabaseHelper.buildFtsSubquery(
+        DatabaseHelper.buildFtsCandidateClauses('broken unbelief'),
+      );
+      expect(usBrokenUnbelief.sql.contains('INTERSECT'), isFalse);
+      expect(usBrokenUnbelief.args, equals(['broken* unbelief*']));
+
+      final ukBrokenOff = DatabaseHelper.buildFtsSubquery(
+        DatabaseHelper.buildFtsCandidateClauses(
+          'broken off',
+          useBritishSpelling: true,
+        ),
+      );
+      expect(ukBrokenOff.sql.contains('INTERSECT'), isFalse);
+      expect(ukBrokenOff.args, equals(['broken* off*']));
+
+      final ukBurntOffering = DatabaseHelper.buildFtsSubquery(
+        DatabaseHelper.buildFtsCandidateClauses(
+          'burnt offering',
+          isExact: true,
+          useBritishSpelling: true,
+        ),
+      );
+      expect(ukBurntOffering.sql.contains('INTERSECT'), isTrue);
+      expect(ukBurntOffering.args, equals(['burnt OR burned', 'offering*']));
+    });
+
     test('strict exact boundary rejects substring matches and empty tokens', () {
       expect(
         BibleSearchService.matchesLocalizedText(
@@ -829,6 +885,69 @@ void main() {
       await freshHelper.ensureSearchTableExists();
       final res2 = await freshHelper.searchVerses(query: 'beginning');
       expect(res2.length, equals(res.length));
+    });
+
+    test('finds Romans 11:20 for multi-word queries without literal "and" (US and UK, Exact ON/OFF)', () async {
+      const rom1120 = 45011020;
+
+      for (final isBritish in [false, true]) {
+        dbHelper.setUseBritishSpelling(isBritish);
+        final label = 'isBritish=$isBritish';
+
+        final brokenUnbelief = await searchService.searchVerses(
+          query: 'broken unbelief',
+          isExact: false,
+        );
+        expect(
+          brokenUnbelief.map((r) => r.reference.packedVerse).toList(),
+          equals([rom1120]),
+          reason: '$label query="broken unbelief" isExact=false',
+        );
+
+        final brokenOffNonExact = await searchService.searchVerses(
+          query: 'broken off',
+          isExact: false,
+        );
+        expect(
+          brokenOffNonExact.length,
+          equals(17),
+          reason: '$label query="broken off" isExact=false',
+        );
+        expect(
+          brokenOffNonExact.any((r) => r.reference.packedVerse == rom1120),
+          isTrue,
+          reason: '$label query="broken off" isExact=false',
+        );
+        // Verses without the word "and" must still match
+        expect(
+          brokenOffNonExact.any((r) => r.reference.packedVerse == 1017014),
+          isTrue,
+          reason: '$label query="broken off" Gen 17:14 missing',
+        );
+
+        final brokenOffExact = await searchService.searchVerses(
+          query: 'broken off',
+          isExact: true,
+        );
+        expect(
+          brokenOffExact.any((r) => r.reference.packedVerse == rom1120),
+          isTrue,
+          reason: '$label query="broken off" isExact=true',
+        );
+
+        for (final isExact in [false, true]) {
+          final fullPhrase = await searchService.searchVerses(
+            query: 'broken off because of unbelief',
+            isExact: isExact,
+          );
+          expect(
+            fullPhrase.map((r) => r.reference.packedVerse).toList(),
+            equals([rom1120]),
+            reason:
+                '$label query="broken off because of unbelief" isExact=$isExact',
+          );
+        }
+      }
     });
   });
 }

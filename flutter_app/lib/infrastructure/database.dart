@@ -1025,6 +1025,41 @@ class DatabaseHelper {
     );
   }
 
+  /// Builds the FTS4 `docid` subquery and bound `MATCH` arguments for [clauses].
+  ///
+  /// Joins non-OR clauses with a space (implicit AND) rather than explicit
+  /// `AND` so queries work on SQLite builds without
+  /// `SQLITE_ENABLE_FTS3_PARENTHESIS` (such as stock Android), where `AND` is
+  /// treated as the literal search word `"and"`. Clauses containing ` OR `
+  /// are combined with SQL `INTERSECT` to avoid operator-precedence issues.
+  @visibleForTesting
+  static ({String sql, List<String> args}) buildFtsSubquery(
+    List<String> clauses,
+  ) {
+    final useIntersect =
+        clauses.length > 1 && clauses.any((c) => c.contains(' OR '));
+
+    if (!useIntersect) {
+      return (
+        sql:
+            'SELECT docid FROM ${Schema.verseSearchTable} '
+            'WHERE ${Schema.verseSearchTable} MATCH ?',
+        args: [clauses.join(' ')],
+      );
+    }
+
+    return (
+      sql: clauses
+          .map(
+            (_) =>
+                'SELECT docid FROM ${Schema.verseSearchTable} '
+                'WHERE ${Schema.verseSearchTable} MATCH ?',
+          )
+          .join(' INTERSECT '),
+      args: List<String>.from(clauses),
+    );
+  }
+
   Future<List<SearchResult>> searchVerses({
     required String query,
     SearchScope scope = SearchScope.all,
@@ -1040,26 +1075,9 @@ class DatabaseHelper {
     );
     if (clauses.isEmpty) return [];
 
-    final useIntersect =
-        clauses.length > 1 && clauses.any((c) => c.contains(' OR '));
-    final List<Object?> args = [];
-    final String docIdSubquery;
-
-    if (!useIntersect) {
-      args.add(clauses.join(' AND '));
-      docIdSubquery =
-          'SELECT docid FROM ${Schema.verseSearchTable} '
-          'WHERE ${Schema.verseSearchTable} MATCH ?';
-    } else {
-      docIdSubquery = clauses
-          .map(
-            (_) =>
-                'SELECT docid FROM ${Schema.verseSearchTable} '
-                'WHERE ${Schema.verseSearchTable} MATCH ?',
-          )
-          .join(' INTERSECT ');
-      args.addAll(clauses);
-    }
+    final ftsSubquery = buildFtsSubquery(clauses);
+    final docIdSubquery = ftsSubquery.sql;
+    final args = <Object?>[...ftsSubquery.args];
 
     String scopeClause = '';
     switch (scope) {
