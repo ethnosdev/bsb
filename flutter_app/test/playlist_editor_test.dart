@@ -5,6 +5,7 @@ import 'package:bsb/infrastructure/playlist_service.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/playlist_editor_page.dart';
+import 'package:bsb/ui/playlists/widgets/playlist_note_editor_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scripture/usfm_core.dart';
@@ -117,18 +118,18 @@ void main() {
 
     expect(find.text('Add Note'), findsWidgets);
 
-    // Verify text fields in dialog do not have hint text
-    final dialogTextFields = tester
+    // Verify text fields in editor page do not have hint text
+    final editorTextFields = tester
         .widgetList<TextField>(
           find.descendant(
-            of: find.byType(AlertDialog),
+            of: find.byType(PlaylistNoteEditorPage),
             matching: find.byType(TextField),
           ),
         )
         .toList();
-    expect(dialogTextFields.length, 2);
-    expect(dialogTextFields[0].decoration?.hintText, isNull);
-    expect(dialogTextFields[1].decoration?.hintText, isNull);
+    expect(editorTextFields.length, 2);
+    expect(editorTextFields[0].decoration?.hintText, isNull);
+    expect(editorTextFields[1].decoration?.hintText, isNull);
 
     // Verify Save button is initially disabled when note is blank
     final saveButtonFinder = find.widgetWithText(FilledButton, 'Save');
@@ -211,7 +212,7 @@ void main() {
   );
 
   testWidgets(
-    'PlaylistEditorPage allows deleting a note from inside the note editor dialog',
+    'PlaylistEditorPage allows deleting a note from inside the note editor page',
     (tester) async {
       final playlist = Playlist(
         id: 'p3',
@@ -239,10 +240,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Edit Note'), findsOneWidget);
-      expect(find.text('Delete'), findsOneWidget);
+      final deleteButton = find.byTooltip('Delete note');
+      expect(deleteButton, findsOneWidget);
 
-      // Tap Delete button in the dialog
-      await tester.tap(find.text('Delete'));
+      // Tap Delete icon button in the app bar
+      await tester.tap(deleteButton);
       await tester.pumpAndSettle();
 
       // Confirm dialog
@@ -253,7 +255,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      await tester.tap(find.widgetWithText(TextButton, 'Delete').last);
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
       await tester.pumpAndSettle();
 
       // Note should now be removed
@@ -423,6 +425,36 @@ void main() {
       final saved = await playlistService.getPlaylist('p-clear-title');
       expect(saved!.items.single.noteTitle, isNull);
       expect(saved.items.single.noteText, 'Body text');
+    },
+  );
+
+  testWidgets(
+    'PlaylistEditorPage strips Markdown syntax in note tile previews',
+    (tester) async {
+      final playlist = Playlist(
+        id: 'p-md',
+        title: 'Markdown Study',
+        items: [
+          PlaylistItem.note(
+            id: 'note-md',
+            title: 'Formatted Note',
+            text: '## Key Point\n**Grace** and *peace*\n- First\n- ~~Old~~ item',
+            orderIndex: 0,
+          ),
+        ],
+      );
+      await playlistService.savePlaylist(playlist);
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistEditorPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Formatted Note'), findsOneWidget);
+      expect(find.text('Key Point Grace and peace First Old item'), findsOneWidget);
+      expect(find.textContaining('##'), findsNothing);
+      expect(find.textContaining('**'), findsNothing);
+      expect(find.textContaining('~~'), findsNothing);
     },
   );
 }

@@ -1,6 +1,8 @@
 ## 2.12.0 - Unpublished
 
 - Fix bug where scroll position is lost when switching tabs.
+- Show Bible highlights and note markers in playlists, with toggles in Settings and playlist menus to hide or show them.
+- Add a full-screen playlist note editor with a Markdown formatting toolbar and live preview.
 
 ## 2.11.0 - 2026.12.22
 

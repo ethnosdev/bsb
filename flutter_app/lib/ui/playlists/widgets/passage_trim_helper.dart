@@ -59,6 +59,325 @@ List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
       .toList();
 }
 
+/// Result of preparing a playlist passage for rendering in `UsfmWidget`,
+/// including the exact mapping from raw (unstripped `ChapterText`) word IDs
+/// to the word IDs emitted by `UsfmWidget` for [lines].
+class PreparedPlaylistPassage {
+  /// Footnote-stripped (and optionally trimmed) USFM lines ready for rendering.
+  final List<UsfmLine> lines;
+
+  /// Whether `UsfmWidget` should display verse numbers.
+  ///
+  /// When the entire kept passage belongs to a single verse whose first word
+  /// was trimmed away, keeping the real `bookChapterVerse` and setting
+  /// [showVerseNumbers] to `false` suppresses the verse number while retaining
+  /// real non-negative word IDs so highlights and note markers still render.
+  final bool showVerseNumbers;
+
+  /// Maps raw (unstripped) `BBCCCVVVWWW` word IDs to the rendered word IDs
+  /// produced by `UsfmWidget` for [lines].
+  final Map<int, int> rawToRenderedWordIds;
+
+  /// Ordered `(rawId, renderedId)` pairs for every rendered biblical word in
+  /// [lines], sorted ascending by `rawId`, used to clamp highlights and notes
+  /// that overlap passage boundaries.
+  final List<({int rawId, int renderedId})> keptWordIdPairs;
+
+  const PreparedPlaylistPassage({
+    required this.lines,
+    required this.showVerseNumbers,
+    required this.rawToRenderedWordIds,
+    required this.keptWordIdPairs,
+  });
+}
+
+/// Builds a batch map from raw (unstripped `ChapterText`) word IDs
+/// (`BBCCCVVVWWW`) to canonical footnote-stripped word IDs across all biblical
+/// lines in [rawLines].
+Map<int, int> buildRawToCanonicalWordIdMap(List<UsfmLine> rawLines) {
+  final map = <int, int>{};
+  int currentBcv = -1;
+  int rawOffset = 0;
+  int strippedOffset = 0;
+
+  for (final line in rawLines) {
+    if (line.format == ParagraphFormat.r ||
+        !line.format.isBiblicalText ||
+        line.verse <= 0) {
+      continue;
+    }
+
+    if (line.bookChapterVerse != currentBcv) {
+      currentBcv = line.bookChapterVerse;
+      rawOffset = 0;
+      strippedOffset = 0;
+    }
+
+    final elements = UsfmParser.getWords(line, rawOffset);
+    bool prevWasFootnote = false;
+    for (final element in elements) {
+      if (element is Footnote) {
+        prevWasFootnote = true;
+        continue;
+      }
+      if (element is UsfmWord) {
+        final mergedIntoPrev =
+            prevWasFootnote &&
+            isPunctuation(element.text) &&
+            strippedOffset > 0;
+        prevWasFootnote = false;
+        final mappedIndex = mergedIntoPrev
+            ? strippedOffset - 1
+            : strippedOffset;
+        map[element.id] = currentBcv * 1000 + mappedIndex;
+        rawOffset++;
+        if (!mergedIntoPrev) {
+          strippedOffset++;
+        }
+      } else {
+        prevWasFootnote = false;
+      }
+    }
+  }
+
+  return map;
+}
+
+/// Maps a raw (unstripped `ChapterText`) inclusive word range
+/// `[rawStartWordId, rawEndWordId]` onto the rendered word IDs of [passage],
+/// clamping to passage boundaries. Returns `null` if the range does not overlap
+/// any rendered word in [passage].
+({int startId, int endId})? mapRawRangeToRendered(
+  PreparedPlaylistPassage passage,
+  int rawStartWordId,
+  int rawEndWordId,
+) {
+  final pairs = passage.keptWordIdPairs;
+  if (pairs.isEmpty) return null;
+  if (rawEndWordId < pairs.first.rawId || rawStartWordId > pairs.last.rawId) {
+    return null;
+  }
+
+  // Binary search for first index with rawId >= rawStartWordId
+  int lo = 0;
+  int hi = pairs.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (pairs[mid].rawId < rawStartWordId) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo >= pairs.length || pairs[lo].rawId > rawEndWordId) {
+    return null;
+  }
+  final firstIdx = lo;
+
+  // Binary search for last index with rawId <= rawEndWordId
+  lo = firstIdx;
+  hi = pairs.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (pairs[mid].rawId <= rawEndWordId) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  final lastIdx = lo - 1;
+  if (lastIdx < firstIdx) return null;
+
+  final mappedStart = pairs[firstIdx].renderedId;
+  final mappedEnd = pairs[lastIdx].renderedId;
+  if (mappedStart < 0 || mappedEnd < 0) return null;
+  return mappedStart <= mappedEnd
+      ? (startId: mappedStart, endId: mappedEnd)
+      : (startId: mappedEnd, endId: mappedStart);
+}
+
+/// Maps a raw (unstripped) note anchor range `[rawStartWordId, rawEndWordId]`
+/// to a rendered word ID inside [passage].
+///
+/// Prefers the exact mapped [rawEndWordId], falling back to the last overlapping
+/// rendered word when the note's end was trimmed off a passage. Returns `null`
+/// if the note does not overlap any rendered word in [passage].
+int? mapRawNoteToRenderedWordId(
+  PreparedPlaylistPassage passage,
+  int rawStartWordId,
+  int rawEndWordId,
+) {
+  final exact = passage.rawToRenderedWordIds[rawEndWordId];
+  if (exact != null && exact >= 0) return exact;
+  final overlap = mapRawRangeToRendered(passage, rawStartWordId, rawEndWordId);
+  return overlap?.endId;
+}
+
+/// Prepares [rawLines] for rendering in `PlaylistPresentationPage`, combining
+/// footnote stripping, optional word-range trimming, and raw→rendered word-ID
+/// mapping for main-text highlights and note markers.
+PreparedPlaylistPassage preparePlaylistPassage(
+  List<UsfmLine> rawLines,
+  int? startWordId,
+  int? endWordId,
+) {
+  final rawToCanonical = buildRawToCanonicalWordIdMap(rawLines);
+  final cleanLines = stripFootnotesFromLines(rawLines);
+
+  if (startWordId == null && endWordId == null) {
+    final result = List<UsfmLine>.from(cleanLines);
+    while (result.isNotEmpty && result.last.format == ParagraphFormat.b) {
+      result.removeLast();
+    }
+    final pairs = <({int rawId, int renderedId})>[
+      for (final entry in rawToCanonical.entries)
+        (rawId: entry.key, renderedId: entry.value),
+    ];
+    return PreparedPlaylistPassage(
+      lines: result,
+      showVerseNumbers: true,
+      rawToRenderedWordIds: rawToCanonical,
+      keptWordIdPairs: pairs,
+    );
+  }
+
+  final effectiveStart = startWordId ?? 0;
+  final effectiveEnd = endWordId ?? 99999999999;
+
+  final keptEntries =
+      <({UsfmLine line, int originalBcv, int firstWordIndex})>[];
+  final distinctBcvs = <int>{};
+  int currentBcv = -1;
+  int currentWordOffset = 0;
+
+  for (final line in cleanLines) {
+    if (line.format == ParagraphFormat.r) continue;
+
+    if (!line.format.isBiblicalText || line.verse <= 0) {
+      if (keptEntries.isNotEmpty && line.format == ParagraphFormat.b) {
+        keptEntries.add((
+          line: line,
+          originalBcv: line.bookChapterVerse,
+          firstWordIndex: 0,
+        ));
+      }
+      continue;
+    }
+
+    if (line.bookChapterVerse != currentBcv) {
+      currentBcv = line.bookChapterVerse;
+      currentWordOffset = 0;
+    }
+
+    final elements = UsfmParser.getWords(line, currentWordOffset);
+    int lineWordCount = 0;
+    final keptWords = <(UsfmWord word, bool attachToPrevious)>[];
+    bool prevWasFootnote = false;
+
+    for (final element in elements) {
+      if (element is Footnote) {
+        prevWasFootnote = true;
+        continue;
+      }
+      if (element is UsfmWord) {
+        lineWordCount++;
+        final attach = prevWasFootnote && isPunctuation(element.text);
+        prevWasFootnote = false;
+        if (element.id >= effectiveStart && element.id <= effectiveEnd) {
+          keptWords.add((element, attach));
+        }
+      } else {
+        prevWasFootnote = false;
+      }
+    }
+    currentWordOffset += lineWordCount;
+
+    if (keptWords.isEmpty) continue;
+
+    distinctBcvs.add(line.bookChapterVerse);
+    final trimmedText = _serializeUsfmWords(keptWords);
+    keptEntries.add((
+      line: UsfmLine(
+        bookChapterVerse: line.bookChapterVerse,
+        text: trimmedText,
+        format: line.format,
+      ),
+      originalBcv: line.bookChapterVerse,
+      firstWordIndex: keptWords.first.$1.id % 1000,
+    ));
+  }
+
+  while (keptEntries.isNotEmpty &&
+      keptEntries.last.line.format == ParagraphFormat.b) {
+    keptEntries.removeLast();
+  }
+
+  final trimmedStartBcv =
+      (startWordId != null && (startWordId % 1000 > 0))
+          ? startWordId ~/ 1000
+          : null;
+  final hasMidVerseStart =
+      trimmedStartBcv != null && distinctBcvs.contains(trimmedStartBcv);
+  final isSingleVerseMidTrim = hasMidVerseStart && distinctBcvs.length == 1;
+
+  // When a single-verse passage starts mid-verse, keep the real
+  // bookChapterVerse and pass showVerseNumbers: false to UsfmWidget so words
+  // keep valid non-negative IDs (shifted down by firstKeptWordIndex).
+  // When a multi-verse passage starts mid-verse, zero out verse on the
+  // starting verse so subsequent verses still render their verse numbers.
+  int singleVerseShift = 0;
+  if (isSingleVerseMidTrim) {
+    for (final entry in keptEntries) {
+      if (entry.originalBcv == trimmedStartBcv) {
+        singleVerseShift = entry.firstWordIndex;
+        break;
+      }
+    }
+  }
+
+  final finalLines = <UsfmLine>[];
+  for (final entry in keptEntries) {
+    if (hasMidVerseStart &&
+        !isSingleVerseMidTrim &&
+        entry.originalBcv == trimmedStartBcv) {
+      final zeroedBcv = (entry.originalBcv ~/ 1000) * 1000;
+      finalLines.add(
+        UsfmLine(
+          bookChapterVerse: zeroedBcv,
+          text: entry.line.text,
+          format: entry.line.format,
+        ),
+      );
+    } else {
+      finalLines.add(entry.line);
+    }
+  }
+
+  final rawToRendered = <int, int>{};
+  final pairs = <({int rawId, int renderedId})>[];
+  for (final entry in rawToCanonical.entries) {
+    final canonicalId = entry.value;
+    if (canonicalId < effectiveStart || canonicalId > effectiveEnd) continue;
+    final bcv = canonicalId ~/ 1000;
+    if (hasMidVerseStart && !isSingleVerseMidTrim && bcv == trimmedStartBcv) {
+      // Starting verse has verse == 0 in UsfmWidget (word.id == -1)
+      continue;
+    }
+    final renderedId = (isSingleVerseMidTrim && bcv == trimmedStartBcv)
+        ? canonicalId - singleVerseShift
+        : canonicalId;
+    rawToRendered[entry.key] = renderedId;
+    pairs.add((rawId: entry.key, renderedId: renderedId));
+  }
+
+  return PreparedPlaylistPassage(
+    lines: finalLines,
+    showVerseNumbers: !isSingleVerseMidTrim,
+    rawToRenderedWordIds: rawToRendered,
+    keptWordIdPairs: pairs,
+  );
+}
+
 /// Maps a [rawWordId] (BBCCCVVVWWW) produced from unstripped USFM [rawLines]
 /// (such as `ChapterText` selection) to the canonical footnote-stripped word ID
 /// used by [extractWordsFromLines] and [trimPassageLines].

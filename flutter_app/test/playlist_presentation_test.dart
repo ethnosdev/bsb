@@ -1,4 +1,7 @@
+import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
+import 'package:bsb/infrastructure/annotation_models.dart';
+import 'package:bsb/infrastructure/annotation_service.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
@@ -7,6 +10,7 @@ import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/playlist_editor_page.dart';
 import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
+import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,9 +20,66 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class FakePlaylistDbHelper implements AnnotationDatabaseHelper {
   final List<Playlist> _playlists = [];
+  final List<Highlight> highlights = [];
+  final List<Note> notes = [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<List<Highlight>> getHighlightsForChapter(
+    int bookId,
+    int chapter,
+  ) async => highlights
+      .where((h) => h.bookId == bookId && h.chapter == chapter)
+      .toList();
+
+  @override
+  Future<void> insertHighlight(Highlight highlight) async {
+    highlights.removeWhere((h) => h.id == highlight.id);
+    highlights.add(highlight);
+  }
+
+  @override
+  Future<void> updateHighlight(Highlight highlight) async {
+    final idx = highlights.indexWhere((h) => h.id == highlight.id);
+    if (idx != -1) highlights[idx] = highlight;
+  }
+
+  @override
+  Future<void> deleteHighlight(String id) async {
+    highlights.removeWhere((h) => h.id == id);
+  }
+
+  @override
+  Future<List<Note>> getNotesForChapter(int bookId, int chapter) async =>
+      notes.where((n) => n.bookId == bookId && n.chapter == chapter).toList();
+
+  @override
+  Future<Note?> getNoteById(String id) async {
+    try {
+      return notes.firstWhere((n) => n.id == id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> insertNote(Note note) async {
+    notes.removeWhere((n) => n.id == note.id);
+    notes.add(note);
+  }
+
+  @override
+  Future<void> updateNote(Note note) async {
+    final idx = notes.indexWhere((n) => n.id == note.id);
+    if (idx != -1) notes[idx] = note;
+  }
+
+  @override
+  Future<void> deleteNote(String id) async {
+    notes.removeWhere((n) => n.id == id);
+  }
 
   @override
   Future<List<Playlist>> getAllPlaylists() async {
@@ -76,6 +137,9 @@ class FakePlaylistDbHelper implements AnnotationDatabaseHelper {
 class FakeDatabaseHelper implements DatabaseHelper {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  void setUseBritishSpelling(bool value) {}
 
   @override
   Future<List<UsfmLine>> getRange(Reference reference) async => [
@@ -461,6 +525,213 @@ void main() {
 
       expect(find.byType(Image), findsNothing);
       expect(find.text('Alt label'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PlaylistPresentationPage renders main-text highlights and note markers and toggles visibility',
+    (tester) async {
+      final appState = AppState();
+      await appState.init();
+      getIt.registerSingleton<AppState>(appState);
+
+      final annotationService = AnnotationService(dbHelper: fakePlaylistDb);
+      getIt.registerSingleton<AnnotationService>(annotationService);
+
+      await annotationService.addHighlight(
+        bookId: 43,
+        chapter: 3,
+        startWordId: 43003016001, // "God"
+        endWordId: 43003016004, // "world"
+        color: HighlightColor.yellow,
+      );
+      await annotationService.saveNote(
+        bookId: 43,
+        chapter: 3,
+        startWordId: 43003016001,
+        endWordId: 43003016004,
+        content: 'Key gospel verse',
+        passageText: 'God so loved the world',
+      );
+
+      final playlist = Playlist(
+        id: 'p-ann',
+        title: 'Annotated Study',
+        items: [
+          PlaylistItem.reference(
+            id: 'item-1',
+            reference: Reference(bookId: 43, chapter: 3, verse: 16),
+            orderIndex: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistPresentationPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      var usfm = tester.widget<UsfmWidget>(find.byType(UsfmWidget));
+      expect(usfm.highlights.length, 1);
+      expect(usfm.highlights.single.startId, 43003016001);
+      expect(usfm.highlights.single.endId, 43003016004);
+      expect(usfm.noteMarkers.length, 1);
+      expect(usfm.noteMarkers.single.wordId, 43003016004);
+      expect(find.byType(NoteMarkerWidget), findsOneWidget);
+
+      // Tap note marker to open NoteViewerSheet
+      await tester.tap(find.byType(NoteMarkerWidget));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteViewerSheet), findsOneWidget);
+      expect(find.text('Key gospel verse'), findsOneWidget);
+
+      // Close NoteViewerSheet
+      Navigator.of(tester.element(find.byType(NoteViewerSheet))).pop();
+      await tester.pumpAndSettle();
+
+      // Tap quick visibility toggle in AppBar to hide highlights & notes
+      await tester.tap(find.byTooltip('Hide highlights & notes'));
+      await tester.pumpAndSettle();
+
+      expect(appState.showHighlightsInPlaylists, isFalse);
+      usfm = tester.widget<UsfmWidget>(find.byType(UsfmWidget));
+      expect(usfm.highlights, isEmpty);
+      expect(usfm.noteMarkers, isEmpty);
+      expect(find.byType(NoteMarkerWidget), findsNothing);
+
+      // Tap again to show highlights & notes
+      await tester.tap(find.byTooltip('Show highlights & notes'));
+      await tester.pumpAndSettle();
+
+      expect(appState.showHighlightsInPlaylists, isTrue);
+      usfm = tester.widget<UsfmWidget>(find.byType(UsfmWidget));
+      expect(usfm.highlights.length, 1);
+      expect(usfm.noteMarkers.length, 1);
+    },
+  );
+
+  testWidgets(
+    'PlaylistPresentationPage renders highlights on single-verse mid-verse trimmed passage',
+    (tester) async {
+      final annotationService = AnnotationService(dbHelper: fakePlaylistDb);
+      getIt.registerSingleton<AnnotationService>(annotationService);
+
+      // Highlight "loved the world" (indices 3..5 in "For God so loved the world...")
+      await annotationService.addHighlight(
+        bookId: 43,
+        chapter: 3,
+        startWordId: 43003016003,
+        endWordId: 43003016005,
+        color: HighlightColor.green,
+      );
+
+      final playlist = Playlist(
+        id: 'p-trim-hl',
+        title: 'Trimmed Highlight',
+        items: [
+          PlaylistItem.reference(
+            id: 'item-trim',
+            reference: Reference(bookId: 43, chapter: 3, verse: 16),
+            // Trim starting at word 1 ("God")
+            startWordId: 43003016001,
+            orderIndex: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: PlaylistPresentationPage(playlist: playlist)),
+      );
+      await tester.pumpAndSettle();
+
+      // Verse number is still suppressed
+      expect(find.byType(VerseNumberWidget), findsNothing);
+      // Highlight is shifted by -1 to match rendered word IDs (2..4)
+      final usfm = tester.widget<UsfmWidget>(find.byType(UsfmWidget));
+      expect(usfm.highlights.length, 1);
+      expect(usfm.highlights.single.startId, 43003016002);
+      expect(usfm.highlights.single.endId, 43003016004);
+    },
+  );
+
+  testWidgets(
+    'PlaylistPresentationPage reacts to AnnotationService changes and defers while inactive',
+    (tester) async {
+      final annotationService = AnnotationService(dbHelper: fakePlaylistDb);
+      getIt.registerSingleton<AnnotationService>(annotationService);
+
+      final playlist = Playlist(
+        id: 'p-reactive',
+        title: 'Reactive Test',
+        items: [
+          PlaylistItem.reference(
+            id: 'item-1',
+            reference: Reference(bookId: 43, chapter: 3, verse: 16),
+            orderIndex: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlaylistPresentationPage(playlist: playlist, isTabActive: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights,
+        isEmpty,
+      );
+
+      // Live update while active
+      await annotationService.addHighlight(
+        bookId: 43,
+        chapter: 3,
+        startWordId: 43003016000,
+        endWordId: 43003016002,
+        color: HighlightColor.blue,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights.length,
+        1,
+      );
+
+      // Switch tab inactive, add another highlight, verify it loads upon reactivation
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlaylistPresentationPage(
+            playlist: playlist,
+            isTabActive: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await annotationService.addHighlight(
+        bookId: 43,
+        chapter: 3,
+        startWordId: 43003016005,
+        endWordId: 43003016007,
+        color: HighlightColor.pink,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights.length,
+        1,
+      );
+
+      // Reactivate tab -> deferred reload kicks in
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlaylistPresentationPage(playlist: playlist, isTabActive: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights.length,
+        2,
+      );
     },
   );
 }

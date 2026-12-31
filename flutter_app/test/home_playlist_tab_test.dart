@@ -1,3 +1,4 @@
+import 'package:bsb/app_state.dart';
 import 'package:bsb/infrastructure/annotation_database.dart';
 import 'package:bsb/infrastructure/annotation_models.dart';
 import 'package:bsb/infrastructure/annotation_service.dart';
@@ -16,12 +17,15 @@ import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/text/text_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scripture/usfm_core.dart';
+import 'package:scripture/usfm.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeDatabaseHelper implements DatabaseHelper {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  void setUseBritishSpelling(bool value) {}
 
   @override
   Future<List<UsfmLine>> getChapter(int bookId, int chapter) async => [
@@ -47,6 +51,7 @@ class FakeDatabaseHelper implements DatabaseHelper {
 
 class FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
   final List<Playlist> playlists = [];
+  final List<Highlight> highlights = [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -55,7 +60,15 @@ class FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
   Future<List<Highlight>> getHighlightsForChapter(
     int bookId,
     int chapter,
-  ) async => [];
+  ) async => highlights
+      .where((h) => h.bookId == bookId && h.chapter == chapter)
+      .toList();
+
+  @override
+  Future<void> insertHighlight(Highlight highlight) async {
+    highlights.removeWhere((h) => h.id == highlight.id);
+    highlights.add(highlight);
+  }
 
   @override
   Future<List<Note>> getNotesForChapter(int bookId, int chapter) async => [];
@@ -245,4 +258,72 @@ void main() {
     expect(find.byType(TextScreen), findsOneWidget);
     expect(find.byType(PlaylistPresentationPage), findsNothing);
   });
+
+  testWidgets(
+    'Overflow menu toggles highlights & notes visibility for embedded playlist tab',
+    (tester) async {
+      final appState = AppState();
+      await appState.init();
+      getIt.registerSingleton<AppState>(appState);
+
+      await getIt<AnnotationService>().addHighlight(
+        bookId: 43,
+        chapter: 1,
+        startWordId: 43001014000,
+        endWordId: 43001014002,
+        color: HighlightColor.yellow,
+      );
+
+      final playlist = Playlist(
+        id: 'pl-hl',
+        title: 'Highlighted Playlist',
+        items: [
+          PlaylistItem.reference(
+            reference: Reference(bookId: 43, chapter: 1, verse: 14),
+            orderIndex: 0,
+          ),
+        ],
+      );
+      await playlistService.savePlaylist(playlist);
+
+      await tester.pumpWidget(const MaterialApp(home: HomePage()));
+      await tester.pumpAndSettle();
+
+      tabManager.openPlaylistTab('pl-hl', 'Highlighted Playlist');
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights.length,
+        1,
+      );
+
+      // Open overflow menu and hide highlights
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('Hide Highlights & Notes'), findsOneWidget);
+
+      await tester.tap(find.text('Hide Highlights & Notes'));
+      await tester.pumpAndSettle();
+
+      expect(appState.showHighlightsInPlaylists, isFalse);
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights,
+        isEmpty,
+      );
+
+      // Open overflow menu again and show highlights
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('Show Highlights & Notes'), findsOneWidget);
+
+      await tester.tap(find.text('Show Highlights & Notes'));
+      await tester.pumpAndSettle();
+
+      expect(appState.showHighlightsInPlaylists, isTrue);
+      expect(
+        tester.widget<UsfmWidget>(find.byType(UsfmWidget)).highlights.length,
+        1,
+      );
+    },
+  );
 }

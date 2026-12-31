@@ -345,5 +345,158 @@ void main() {
       expect(canonicalizeWordId(lines, 41012011004), equals(41012011003));
       expect(canonicalizeWordId(lines, 41012011005), equals(41012011004));
     });
+
+    test(
+      'buildRawToCanonicalWordIdMap maps multi-verse lines with footnotes in one pass',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 41012011,
+            text:
+                r'in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?” And they',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 41012012,
+            text: 'Then the leaders',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        final map = buildRawToCanonicalWordIdMap(lines);
+        // v11 raw: 0=in, 1=our, 2=eyes’, 3=?” (merged into 2), 4=And->3, 5=they->4
+        expect(map[41012011000], equals(41012011000));
+        expect(map[41012011002], equals(41012011002));
+        expect(map[41012011003], equals(41012011002));
+        expect(map[41012011004], equals(41012011003));
+        expect(map[41012011005], equals(41012011004));
+        // v12 raw: unchanged
+        expect(map[41012012000], equals(41012012000));
+        expect(map[41012012002], equals(41012012002));
+      },
+    );
+
+    test(
+      'preparePlaylistPassage preserves real shifted word IDs on single-verse mid-verse trim',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 40005015,
+            text: r'\wj Neither do \add people\add* light a lamp\wj*',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        // Trim from "do" (index 1) to "lamp" (index 5)
+        final prepared = preparePlaylistPassage(lines, 40005015001, 40005015005);
+
+        expect(prepared.showVerseNumbers, isFalse);
+        expect(prepared.lines.single.verse, equals(15));
+
+        // Verify UsfmParser assigns matching rendered word IDs
+        final parsedIds = UsfmParser.parse(
+          prepared.lines,
+          showHeadings: false,
+        )
+            .paragraphs
+            .expand((p) => p.content)
+            .whereType<UsfmWord>()
+            .map((w) => w.id)
+            .toList();
+        expect(
+          parsedIds,
+          equals([
+            40005015000, // do
+            40005015001, // people
+            40005015002, // light
+            40005015003, // a
+            40005015004, // lamp
+          ]),
+        );
+
+        // Raw highlight on "light a lamp" (indices 3..5) maps to rendered 2..4
+        final mapped = mapRawRangeToRendered(prepared, 40005015003, 40005015005);
+        expect(mapped, equals((startId: 40005015002, endId: 40005015004)));
+
+        // Raw highlight on trimmed-out "Neither" (index 0) returns null
+        expect(
+          mapRawRangeToRendered(prepared, 40005015000, 40005015000),
+          isNull,
+        );
+
+        // Highlight starting before trim ("Neither do people", 0..2) clamps to "do people" (rendered 0..1)
+        expect(
+          mapRawRangeToRendered(prepared, 40005015000, 40005015002),
+          equals((startId: 40005015000, endId: 40005015001)),
+        );
+      },
+    );
+
+    test(
+      'preparePlaylistPassage handles multi-verse mid-verse trim and clamps highlights to kept verses',
+      () {
+        // Trim verse 16 mid-verse ("God") through verse 17 word 3
+        final prepared = preparePlaylistPassage(
+          sampleLines,
+          43003016001,
+          43003017003,
+        );
+
+        expect(prepared.showVerseNumbers, isTrue);
+        expect(prepared.lines.length, equals(2));
+        expect(prepared.lines[0].verse, equals(0));
+        expect(prepared.lines[1].verse, equals(17));
+
+        // Highlight completely in verse 16 (verse==0) is skipped
+        expect(
+          mapRawRangeToRendered(prepared, 43003016001, 43003016004),
+          isNull,
+        );
+
+        // Highlight spanning verse 16 into verse 17 clamps to verse 17
+        expect(
+          mapRawRangeToRendered(prepared, 43003016002, 43003017002),
+          equals((startId: 43003017000, endId: 43003017002)),
+        );
+
+        // Highlight in verse 17 extending past endWordId clamps to endWordId
+        expect(
+          mapRawRangeToRendered(prepared, 43003017001, 43003017010),
+          equals((startId: 43003017001, endId: 43003017003)),
+        );
+      },
+    );
+
+    test(
+      'mapRawRangeToRendered and mapRawNoteToRenderedWordId handle footnote drift and note fallback',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 41012011,
+            text:
+                r'in our eyes’\f + \fr 12:11 \ft Psalm 118:22–23\f*?” And they sought',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        final prepared = preparePlaylistPassage(lines, null, null);
+        // Raw: 0=in, 1=our, 2=eyes’, 3=?” (->2), 4=And (->3), 5=they (->4), 6=sought (->5)
+        expect(
+          mapRawRangeToRendered(prepared, 41012011002, 41012011005),
+          equals((startId: 41012011002, endId: 41012011004)),
+        );
+        expect(
+          mapRawNoteToRenderedWordId(prepared, 41012011004, 41012011006),
+          equals(41012011005),
+        );
+
+        // End-trimmed passage: note attached to whole verse (raw 0..6) anchors at last kept word
+        final trimmed = preparePlaylistPassage(lines, 41012011000, 41012011003);
+        expect(
+          mapRawNoteToRenderedWordId(trimmed, 41012011000, 41012011006),
+          equals(41012011003),
+        );
+      },
+    );
   });
 }

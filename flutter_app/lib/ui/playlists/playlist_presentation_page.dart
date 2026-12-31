@@ -3,6 +3,8 @@ import 'dart:developer';
 
 import 'package:bsb/app_state.dart';
 import 'package:bsb/core/font_scale.dart';
+import 'package:bsb/infrastructure/annotation_models.dart';
+import 'package:bsb/infrastructure/annotation_service.dart';
 import 'package:bsb/infrastructure/database.dart';
 import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
@@ -10,16 +12,16 @@ import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/playlist_editor_page.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
-import 'package:bsb/ui/shared/markdown_style.dart';
+import 'package:bsb/ui/playlists/widgets/playlist_note_markdown_view.dart';
+import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/shared/scripture_paragraph_style.dart';
 import 'package:bsb/ui/shared/zoom_wrapper.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
+import 'package:bsb/ui/text/note_viewer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:scripture/scripture.dart';
 import 'package:scripture/usfm.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 export 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart'
     show stripFootnotesFromLines;
@@ -54,10 +56,15 @@ class PlaylistPresentationPage extends StatefulWidget {
 class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
   final _dbHelper = getIt<DatabaseHelper>();
   late final AppState? _appState;
+  late final AnnotationService? _annotationService;
   Playlist? _playlist;
   bool _isDistractionFree = false;
 
-  final Map<String, List<UsfmLine>> _passageCache = {};
+  final Map<String, PreparedPlaylistPassage> _passageCache = {};
+  Map<(int, int), List<Highlight>> _chapterHighlights = {};
+  Map<(int, int), List<Note>> _chapterNotes = {};
+  int _annotationLoadGeneration = 0;
+  bool _localShowHighlights = true;
   final _selectionController = ScriptureSelectionController();
   final _scrollController = ScrollController();
   Timer? _scrollRestoreTimer;
@@ -68,6 +75,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
   bool _hasLoadedOrScrolled = false;
   bool _playlistDirty = false;
   bool _localizationDirty = false;
+  bool _annotationsDirty = false;
 
   @override
   void initState() {
@@ -82,11 +90,18 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     _appState =
         widget.appState ??
         (getIt.isRegistered<AppState>() ? getIt<AppState>() : null);
+    _annotationService = getIt.isRegistered<AnnotationService>()
+        ? getIt<AnnotationService>()
+        : null;
+    _localShowHighlights = getIt.isRegistered<UserSettings>()
+        ? getIt<UserSettings>().showHighlightsInPlaylists
+        : true;
     if (getIt.isRegistered<PlaylistService>()) {
       getIt<PlaylistService>().changeNotifier.addListener(
         _onPlaylistServiceChanged,
       );
     }
+    _annotationService?.changeNotifier.addListener(_onAnnotationsChanged);
     _appState?.useBritishSpellingNotifier.addListener(_onLocalizationChanged);
     _initPlaylist();
   }
@@ -138,6 +153,15 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     }
   }
 
+  void _onAnnotationsChanged() {
+    if (!mounted) return;
+    if (!widget.isTabActive) {
+      _annotationsDirty = true;
+      return;
+    }
+    unawaited(_loadAnnotations());
+  }
+
   Future<void> _onPlaylistServiceChanged() async {
     if (!mounted) return;
     if (!widget.isTabActive) {
@@ -184,15 +208,20 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       if (_playlistDirty) {
         _playlistDirty = false;
         _localizationDirty = false;
+        _annotationsDirty = false;
         unawaited(_reloadFromPlaylistService());
       } else if (_localizationDirty) {
         _localizationDirty = false;
+        _annotationsDirty = false;
         _prepareScrollRestoreForReload();
         setState(() {
           _passageCache.clear();
           _isLoading = true;
         });
         unawaited(_loadPassages());
+      } else if (_annotationsDirty) {
+        _annotationsDirty = false;
+        unawaited(_loadAnnotations());
       }
     }
     if (widget.playlist != oldWidget.playlist ||
@@ -201,8 +230,11 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       _scrollRestoreTimer = null;
       _playlistDirty = false;
       _localizationDirty = false;
+      _annotationsDirty = false;
       _hasLoadedOrScrolled = false;
       _passageCache.clear();
+      _chapterHighlights = {};
+      _chapterNotes = {};
       _isLoading = true;
       final initialOffset = widget.initialScrollOffset;
       if (initialOffset != null && initialOffset > 0.5) {
@@ -313,6 +345,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         _onPlaylistServiceChanged,
       );
     }
+    _annotationService?.changeNotifier.removeListener(_onAnnotationsChanged);
     _appState?.useBritishSpellingNotifier.removeListener(
       _onLocalizationChanged,
     );
@@ -334,7 +367,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       if (item.isReference && item.reference != null) {
         try {
           final lines = await _dbHelper.getRange(item.reference!);
-          _passageCache[item.id] = trimPassageLines(
+          _passageCache[item.id] = preparePlaylistPassage(
             lines,
             item.startWordId,
             item.endWordId,
@@ -344,6 +377,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         }
       }
     }
+    await _loadAnnotations(triggerSetState: false);
     if (mounted) {
       setState(() {
         _isLoading = false;
@@ -353,6 +387,172 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         _scheduleScrollRestore();
       }
     }
+  }
+
+  Future<void> _loadAnnotations({bool triggerSetState = true}) async {
+    final service = _annotationService;
+    final currentPlaylist = _playlist;
+    if (service == null || currentPlaylist == null) return;
+
+    final chapters = <(int, int)>{};
+    for (final item in currentPlaylist.items) {
+      final ref = item.reference;
+      if (!item.isReference || ref == null) continue;
+      final endChapter = ref.endChapter ?? ref.chapter;
+      for (int c = ref.chapter; c <= endChapter; c++) {
+        chapters.add((ref.bookId, c));
+      }
+    }
+
+    final generation = ++_annotationLoadGeneration;
+    if (chapters.isEmpty) {
+      if (!mounted || generation != _annotationLoadGeneration) return;
+      _chapterHighlights = {};
+      _chapterNotes = {};
+      if (triggerSetState) setState(() {});
+      return;
+    }
+
+    final chapterList = chapters.toList();
+    try {
+      final results = await Future.wait<Object>([
+        for (final (bookId, chapter) in chapterList)
+          service.getHighlights(bookId, chapter),
+        for (final (bookId, chapter) in chapterList)
+          service.getNotes(bookId, chapter),
+      ]);
+      if (!mounted || generation != _annotationLoadGeneration) return;
+
+      final nextHighlights = <(int, int), List<Highlight>>{};
+      final nextNotes = <(int, int), List<Note>>{};
+      final count = chapterList.length;
+      for (int i = 0; i < count; i++) {
+        final key = chapterList[i];
+        nextHighlights[key] = results[i] as List<Highlight>;
+        nextNotes[key] = results[count + i] as List<Note>;
+      }
+
+      _chapterHighlights = nextHighlights;
+      _chapterNotes = nextNotes;
+      if (triggerSetState) {
+        setState(() {});
+      }
+    } catch (e) {
+      log('Error loading playlist annotations: $e');
+    }
+  }
+
+  void _toggleShowHighlights() {
+    final appState = _appState;
+    if (appState != null) {
+      unawaited(
+        appState.setShowHighlightsInPlaylists(
+          !appState.showHighlightsInPlaylists,
+        ),
+      );
+      return;
+    }
+    final next = !_localShowHighlights;
+    setState(() {
+      _localShowHighlights = next;
+    });
+    if (getIt.isRegistered<UserSettings>()) {
+      unawaited(getIt<UserSettings>().setShowHighlightsInPlaylists(next));
+    }
+  }
+
+  Future<void> _onNoteTapped(String noteId) async {
+    final service = _annotationService;
+    if (service == null) return;
+    final note = await service.getNoteById(noteId);
+    if (note == null || !mounted) return;
+
+    final ref = Reference.fromWordId(
+      packedInt: note.startWordId,
+      packedIntEnd: note.endWordId,
+    );
+
+    String? passageText = note.passageText;
+    if (passageText == null || passageText.isEmpty) {
+      passageText = await _dbHelper.getTextForRange(
+        bookId: note.bookId,
+        chapter: note.chapter,
+        startWordId: note.startWordId,
+        endWordId: note.endWordId,
+      );
+    }
+    if (!mounted) return;
+
+    await NoteViewerSheet.show(
+      context: context,
+      title: ref.toString(),
+      passageText: passageText,
+      content: note.content,
+      onSave: (newContent) => service.saveNote(
+        bookId: note.bookId,
+        chapter: note.chapter,
+        startWordId: note.startWordId,
+        endWordId: note.endWordId,
+        content: newContent,
+        passageText: passageText,
+        existingNoteId: note.id,
+      ),
+      onDelete: () => service.deleteNote(note.id),
+    );
+  }
+
+  ({List<HighlightRange> highlights, List<NoteMarker> noteMarkers})
+  _resolvePassageAnnotations({
+    required PlaylistItem item,
+    required PreparedPlaylistPassage prepared,
+    required Brightness brightness,
+  }) {
+    final ref = item.reference;
+    if (ref == null || prepared.keptWordIdPairs.isEmpty) {
+      return (highlights: const [], noteMarkers: const []);
+    }
+
+    final endChapter = ref.endChapter ?? ref.chapter;
+    final highlightRanges = <HighlightRange>[];
+    final noteMarkers = <NoteMarker>[];
+
+    for (int c = ref.chapter; c <= endChapter; c++) {
+      final chapterHighlights = _chapterHighlights[(ref.bookId, c)];
+      if (chapterHighlights != null) {
+        for (final h in chapterHighlights) {
+          final mapped = mapRawRangeToRendered(
+            prepared,
+            h.startWordId,
+            h.endWordId,
+          );
+          if (mapped != null) {
+            highlightRanges.add(
+              HighlightRange(
+                startId: mapped.startId,
+                endId: mapped.endId,
+                color: h.color.resolve(brightness),
+              ),
+            );
+          }
+        }
+      }
+
+      final chapterNotes = _chapterNotes[(ref.bookId, c)];
+      if (chapterNotes != null) {
+        for (final n in chapterNotes) {
+          final mappedWordId = mapRawNoteToRenderedWordId(
+            prepared,
+            n.startWordId,
+            n.endWordId,
+          );
+          if (mappedWordId != null) {
+            noteMarkers.add(NoteMarker(id: n.id, wordId: mappedWordId));
+          }
+        }
+      }
+    }
+
+    return (highlights: highlightRanges, noteMarkers: noteMarkers);
   }
 
   Future<void> _openEditor() async {
@@ -408,6 +608,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       double currentTextSize,
       bool isRed,
       bool addedWordsInItalics,
+      bool showHighlights,
     ) {
       if (_isLoading) {
         return const Center(child: CircularProgressIndicator());
@@ -486,6 +687,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                       textSize: currentTextSize,
                       isRed: isRed,
                       addedWordsInItalics: addedWordsInItalics,
+                      showHighlights: showHighlights,
                     );
                   } else {
                     return _buildNoteView(context, item, currentTextSize);
@@ -506,15 +708,24 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
               return ValueListenableBuilder<bool>(
                 valueListenable: appState.addedWordsInItalicsNotifier,
                 builder: (context, addedWordsInItalics, _) {
-                  return ZoomWrapper(
-                    initialScale: currentSize,
-                    minScale: FontScale.minBaseSize,
-                    maxScale: FontScale.maxBaseSize,
-                    onScaleChanged: (newScale) {
-                      appState.setTextSize(newScale);
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: appState.showHighlightsInPlaylistsNotifier,
+                    builder: (context, showHighlights, _) {
+                      return ZoomWrapper(
+                        initialScale: currentSize,
+                        minScale: FontScale.minBaseSize,
+                        maxScale: FontScale.maxBaseSize,
+                        onScaleChanged: (newScale) {
+                          appState.setTextSize(newScale);
+                        },
+                        builder: (context, scale) => buildContent(
+                          scale,
+                          isRed,
+                          addedWordsInItalics,
+                          showHighlights,
+                        ),
+                      );
                     },
-                    builder: (context, scale) =>
-                        buildContent(scale, isRed, addedWordsInItalics),
                   );
                 },
               );
@@ -527,6 +738,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         baseTextSize,
         defaultIsRed,
         defaultAddedItalics,
+        _localShowHighlights,
       );
     }
 
@@ -567,6 +779,38 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                   child: AppBar(
                     title: Text(_playlist?.title ?? ''),
                     actions: [
+                      if (appState != null)
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              appState.showHighlightsInPlaylistsNotifier,
+                          builder: (context, showHighlights, _) => IconButton(
+                            icon: Icon(
+                              showHighlights
+                                  ? Icons.border_color
+                                  : Icons.format_color_reset_outlined,
+                            ),
+                            tooltip: showHighlights
+                                ? 'Hide highlights & notes'
+                                : 'Show highlights & notes',
+                            onPressed: _playlist == null
+                                ? null
+                                : _toggleShowHighlights,
+                          ),
+                        )
+                      else
+                        IconButton(
+                          icon: Icon(
+                            _localShowHighlights
+                                ? Icons.border_color
+                                : Icons.format_color_reset_outlined,
+                          ),
+                          tooltip: _localShowHighlights
+                              ? 'Hide highlights & notes'
+                              : 'Show highlights & notes',
+                          onPressed: _playlist == null
+                              ? null
+                              : _toggleShowHighlights,
+                        ),
                       IconButton(
                         icon: const Icon(Icons.edit_outlined),
                         tooltip: 'Edit playlist',
@@ -590,10 +834,22 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     required double textSize,
     required bool isRed,
     required bool addedWordsInItalics,
+    required bool showHighlights,
   }) {
     final theme = Theme.of(context);
     final ref = item.reference!;
-    final lines = _passageCache[item.id] ?? [];
+    final prepared = _passageCache[item.id];
+    final lines = prepared?.lines ?? const <UsfmLine>[];
+    final annotations = (showHighlights && prepared != null)
+        ? _resolvePassageAnnotations(
+            item: item,
+            prepared: prepared,
+            brightness: theme.brightness,
+          )
+        : (
+            highlights: const <HighlightRange>[],
+            noteMarkers: const <NoteMarker>[],
+          );
     final titleStyle = theme.textTheme.bodyMedium?.copyWith(
       fontSize: textSize,
       fontWeight: FontWeight.bold,
@@ -648,7 +904,10 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
               selectionController: _selectionController,
               showSelectionHandles: false,
               showHeadings: false,
-              showVerseNumbers: true,
+              showVerseNumbers: prepared?.showVerseNumbers ?? true,
+              highlights: annotations.highlights,
+              noteMarkers: annotations.noteMarkers,
+              onNoteTapped: showHighlights ? _onNoteTapped : null,
               onTapWhitespace: toggleDistraction,
               onWordTapped: (_) => toggleDistraction?.call(),
               styleBuilder: (format) => buildScriptureParagraphStyle(
@@ -672,17 +931,6 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     PlaylistItem item,
     double textSize,
   ) {
-    final theme = Theme.of(context);
-    final hasTitle =
-        item.noteTitle != null && item.noteTitle!.trim().isNotEmpty;
-    final noteTitle = hasTitle ? item.noteTitle!.trim() : null;
-    final noteColor = theme.colorScheme.primary;
-    final titleStyle = theme.textTheme.bodyMedium?.copyWith(
-      fontSize: textSize,
-      fontWeight: FontWeight.bold,
-      color: noteColor,
-    );
-
     final VoidCallback? toggleDistraction = widget.embedded
         ? widget.onToggleDistractionFree
         : _toggleDistractionFree;
@@ -690,90 +938,11 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: toggleDistraction,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Note Title (Left aligned)
-          if (noteTitle != null) ...[
-            Text(noteTitle, textAlign: TextAlign.left, style: titleStyle),
-            const SizedBox(height: 8),
-          ],
-          MarkdownBody(
-            data: item.noteText ?? '',
-            imageBuilder: (Uri uri, String? title, String? alt) {
-              final fallback = (alt != null && alt.trim().isNotEmpty)
-                  ? alt.trim()
-                  : (title != null && title.trim().isNotEmpty
-                        ? title.trim()
-                        : null);
-              if (fallback == null) return const SizedBox.shrink();
-              return Text(
-                fallback,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontSize: textSize * 0.95,
-                  fontStyle: FontStyle.italic,
-                  color: noteColor,
-                ),
-              );
-            },
-            onTapLink: (String text, String? href, String title) =>
-                _handleNoteLinkTap(context, href),
-            styleSheet: markdownStyleSheetFromTheme(theme).copyWith(
-              p: theme.textTheme.bodyMedium?.copyWith(
-                fontSize: textSize * 0.95,
-                height: 1.5,
-                color: noteColor,
-              ),
-              pPadding: EdgeInsets.zero,
-              h1: theme.textTheme.headlineLarge?.copyWith(color: noteColor),
-              h2: theme.textTheme.headlineMedium?.copyWith(color: noteColor),
-              h3: theme.textTheme.headlineSmall?.copyWith(color: noteColor),
-              h4: theme.textTheme.titleLarge?.copyWith(color: noteColor),
-              h5: theme.textTheme.titleMedium?.copyWith(color: noteColor),
-              h6: theme.textTheme.titleSmall?.copyWith(color: noteColor),
-              em: TextStyle(color: noteColor, fontStyle: FontStyle.italic),
-              strong: TextStyle(color: noteColor, fontWeight: FontWeight.bold),
-              blockquote: theme.textTheme.bodyMedium?.copyWith(
-                fontSize: textSize * 0.95,
-                color: noteColor,
-              ),
-              listBullet: theme.textTheme.bodyMedium?.copyWith(
-                color: noteColor,
-              ),
-            ),
-          ),
-        ],
+      child: PlaylistNoteMarkdownView(
+        title: item.noteTitle,
+        data: item.noteText ?? '',
+        textSize: textSize,
       ),
     );
-  }
-
-  Future<void> _handleNoteLinkTap(BuildContext context, String? href) async {
-    if (href == null || href.trim().isEmpty) return;
-    final uri = Uri.tryParse(href.trim());
-    if (uri == null) return;
-    final scheme = uri.scheme.toLowerCase();
-    if (scheme != 'http' && scheme != 'https') {
-      return;
-    }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Open external link?'),
-        content: Text(uri.toString()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Open'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true && await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
   }
 }

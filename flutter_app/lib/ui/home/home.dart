@@ -522,6 +522,29 @@ class _HomePageState extends State<HomePage> {
                                             );
                                           }
                                         }
+                                      } else if (value ==
+                                          'toggle_playlist_highlights') {
+                                        final appState =
+                                            getIt.isRegistered<AppState>()
+                                            ? getIt<AppState>()
+                                            : null;
+                                        if (appState != null) {
+                                          await appState
+                                              .setShowHighlightsInPlaylists(
+                                                !appState
+                                                    .showHighlightsInPlaylists,
+                                              );
+                                        } else if (getIt
+                                            .isRegistered<UserSettings>()) {
+                                          final settings =
+                                              getIt<UserSettings>();
+                                          await settings
+                                              .setShowHighlightsInPlaylists(
+                                                !settings
+                                                    .showHighlightsInPlaylists,
+                                              );
+                                          if (mounted) setState(() {});
+                                        }
                                       } else if (value == 'play') {
                                         if (activeTab.bookId != null &&
                                             activeTab.chapter != null) {
@@ -532,62 +555,87 @@ class _HomePageState extends State<HomePage> {
                                         }
                                       }
                                     },
-                                    itemBuilder: (context) =>
-                                        activeTab.isPlaylist
-                                        ? [
-                                            const PopupMenuItem(
-                                              value: 'edit_playlist',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.edit_outlined),
-                                                  SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Text(
-                                                      'Edit Playlist',
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
+                                    itemBuilder: (context) {
+                                      if (!activeTab.isPlaylist) {
+                                        return const [
+                                          PopupMenuItem(
+                                            value: 'search',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.search),
+                                                SizedBox(width: 12),
+                                                Expanded(child: Text('Search')),
+                                              ],
                                             ),
-                                            const PopupMenuItem(
-                                              value: 'search',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.search),
-                                                  SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Text('Search'),
-                                                  ),
-                                                ],
-                                              ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'play',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.play_arrow),
+                                                SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Text('Play Audio'),
+                                                ),
+                                              ],
                                             ),
-                                          ]
-                                        : [
-                                            const PopupMenuItem(
-                                              value: 'search',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.search),
-                                                  SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Text('Search'),
-                                                  ),
-                                                ],
+                                          ),
+                                        ];
+                                      }
+                                      final showHighlights =
+                                          getIt.isRegistered<AppState>()
+                                          ? getIt<AppState>()
+                                                .showHighlightsInPlaylists
+                                          : (getIt.isRegistered<UserSettings>()
+                                                ? getIt<UserSettings>()
+                                                      .showHighlightsInPlaylists
+                                                : true);
+                                      return [
+                                        const PopupMenuItem(
+                                          value: 'edit_playlist',
+                                          child: Row(
+                                            children: [
+                                              Icon(Icons.edit_outlined),
+                                              SizedBox(width: 12),
+                                              Expanded(
+                                                child: Text('Edit Playlist'),
                                               ),
-                                            ),
-                                            const PopupMenuItem(
-                                              value: 'play',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.play_arrow),
-                                                  SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Text('Play Audio'),
-                                                  ),
-                                                ],
+                                            ],
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'toggle_playlist_highlights',
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                showHighlights
+                                                    ? Icons
+                                                          .format_color_reset_outlined
+                                                    : Icons.border_color,
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Text(
+                                                  showHighlights
+                                                      ? 'Hide Highlights & Notes'
+                                                      : 'Show Highlights & Notes',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'search',
+                                          child: Row(
+                                            children: [
+                                              Icon(Icons.search),
+                                              SizedBox(width: 12),
+                                              Expanded(child: Text('Search')),
+                                            ],
+                                          ),
+                                        ),
+                                      ];
+                                    },
                                   ),
                                 ],
                               ),

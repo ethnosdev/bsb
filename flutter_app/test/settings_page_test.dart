@@ -114,6 +114,7 @@ void main() {
     expect(find.text('Color Theme'), findsOneWidget);
     expect(find.text('Text Size'), findsOneWidget);
     expect(find.text('Words of Jesus in Color'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Book Chooser'), 100);
     expect(find.text('Navigation'), findsOneWidget);
     expect(find.text('Book Chooser'), findsOneWidget);
 
@@ -139,6 +140,7 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(find.text('Book Chooser'), 100);
       expect(find.text('Book Chooser'), findsOneWidget);
       expect(find.text('Grid'), findsOneWidget);
 
@@ -355,6 +357,59 @@ void main() {
     expect(userSettings.keepScreenAwake, isTrue);
     expect(appState.keepScreenAwake, isTrue);
   });
+
+  testWidgets(
+    'SettingsPage allows toggling Show Highlights & Notes in Playlists',
+    (tester) async {
+      final userSettings = getIt<UserSettings>();
+      final appState = getIt<AppState>();
+      expect(userSettings.showHighlightsInPlaylists, isTrue);
+      expect(appState.showHighlightsInPlaylists, isTrue);
+
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Show Highlights & Notes in Playlists'),
+        100,
+      );
+      expect(find.text('Show Highlights & Notes in Playlists'), findsOneWidget);
+      expect(
+        find.text(
+          'Display your Bible highlights and notes when viewing playlists',
+        ),
+        findsOneWidget,
+      );
+      final switchFinder = find.widgetWithText(
+        SwitchListTile,
+        'Show Highlights & Notes in Playlists',
+      );
+      expect(switchFinder, findsOneWidget);
+
+      final switchWidget = tester.widget<SwitchListTile>(switchFinder);
+      expect(switchWidget.value, isTrue);
+
+      // Tap to turn off
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      expect(userSettings.showHighlightsInPlaylists, isFalse);
+      expect(appState.showHighlightsInPlaylists, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('showHighlightsInPlaylists'), isFalse);
+      final updatedSwitch = tester.widget<SwitchListTile>(switchFinder);
+      expect(updatedSwitch.value, isFalse);
+
+      // Tap to turn back on
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      expect(userSettings.showHighlightsInPlaylists, isTrue);
+      expect(appState.showHighlightsInPlaylists, isTrue);
+      expect(prefs.containsKey('showHighlightsInPlaylists'), isFalse);
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+    },
+  );
 
   testWidgets(
     'SettingsPage allows changing Light-Dark Mode between Light, Device, and Dark',

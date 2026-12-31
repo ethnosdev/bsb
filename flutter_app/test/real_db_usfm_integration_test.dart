@@ -19,11 +19,13 @@ import 'package:bsb/ui/text/chapter/chapter_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scripture/scripture.dart';
-import 'package:scripture/usfm_core.dart';
+import 'package:scripture/usfm.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
+  final List<Highlight> highlights = [];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
@@ -31,7 +33,15 @@ class _FakeAnnotationDbHelper implements AnnotationDatabaseHelper {
   Future<List<Highlight>> getHighlightsForChapter(
     int bookId,
     int chapter,
-  ) async => [];
+  ) async => highlights
+      .where((h) => h.bookId == bookId && h.chapter == chapter)
+      .toList();
+
+  @override
+  Future<void> insertHighlight(Highlight highlight) async {
+    highlights.removeWhere((h) => h.id == highlight.id);
+    highlights.add(highlight);
+  }
 
   @override
   Future<List<Note>> getNotesForChapter(int bookId, int chapter) async => [];
@@ -506,6 +516,54 @@ void main() {
         expect(words[1].style.fontStyle, equals(FontStyle.italic));
         expect(words[0].style.fontStyle, isNot(equals(FontStyle.italic)));
         expect(words[2].style.fontStyle, isNot(equals(FontStyle.italic)));
+      },
+    );
+
+    testWidgets(
+      r'PlaylistPresentationPage maps real-DB main-text highlight onto mid-verse trimmed Matthew 5:15',
+      (tester) async {
+        await getIt<AnnotationService>().addHighlight(
+          bookId: 40,
+          chapter: 5,
+          startWordId: 40005015003, // "light"
+          endWordId: 40005015005, // "lamp"
+          color: HighlightColor.yellow,
+        );
+
+        final playlist = Playlist(
+          id: 'real-db-mid-verse-hl-test',
+          title: 'Highlighted Mid-Verse',
+          createdAt: DateTime(2026, 12, 31),
+          updatedAt: DateTime(2026, 12, 31),
+          items: [
+            PlaylistItem.reference(
+              id: 'item-1',
+              orderIndex: 0,
+              reference: Reference(
+                bookId: 40,
+                chapter: 5,
+                verse: 14,
+                endVerse: 16,
+              ),
+              startWordId: 40005015001, // "do"
+              endWordId: 40005015005, // "lamp"
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light(),
+            home: PlaylistPresentationPage(playlist: playlist),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        expect(find.byType(VerseNumberWidget), findsNothing);
+        final usfm = tester.widget<UsfmWidget>(find.byType(UsfmWidget));
+        expect(usfm.highlights.length, equals(1));
+        expect(usfm.highlights.single.startId, equals(40005015002));
+        expect(usfm.highlights.single.endId, equals(40005015004));
       },
     );
 

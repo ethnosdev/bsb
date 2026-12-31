@@ -328,6 +328,21 @@ class UserSettings {
     }
   }
 
+  static const _showHighlightsInPlaylistsKey = 'showHighlightsInPlaylists';
+
+  /// Whether to display Bible highlights and notes when viewing playlists.
+  /// Defaults to `true`.
+  bool get showHighlightsInPlaylists =>
+      _prefs.getBool(_showHighlightsInPlaylistsKey) ?? true;
+
+  Future<void> setShowHighlightsInPlaylists(bool value) async {
+    if (value) {
+      await _prefs.remove(_showHighlightsInPlaylistsKey);
+    } else {
+      await _prefs.setBool(_showHighlightsInPlaylistsKey, false);
+    }
+  }
+
   static const _audioSpeedKey = 'audioSpeed';
   static const _audioPauseBetweenVersesEnabledKey =
       'audioPauseBetweenVersesEnabled';

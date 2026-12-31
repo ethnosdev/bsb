@@ -266,6 +266,16 @@ class _SettingsPageState extends State<SettingsPage> {
                     appState.setKeepScreenAwake(value);
                   },
                 ),
+                SwitchListTile(
+                  title: const Text('Show Highlights & Notes in Playlists'),
+                  subtitle: const Text(
+                    'Display your Bible highlights and notes when viewing playlists',
+                  ),
+                  value: appState.showHighlightsInPlaylists,
+                  onChanged: (bool value) {
+                    appState.setShowHighlightsInPlaylists(value);
+                  },
+                ),
                 const Divider(),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),

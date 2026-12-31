@@ -26,6 +26,7 @@ class AppState extends ChangeNotifier {
     addedWordsInItalicsNotifier.addListener(notifyListeners);
     useBritishSpellingNotifier.addListener(notifyListeners);
     keepScreenAwakeNotifier.addListener(notifyListeners);
+    showHighlightsInPlaylistsNotifier.addListener(notifyListeners);
   }
 
   DatabaseHelper? get _effectiveDbHelper =>
@@ -54,6 +55,7 @@ class AppState extends ChangeNotifier {
   final addedWordsInItalicsNotifier = ValueNotifier<bool>(false);
   final useBritishSpellingNotifier = ValueNotifier<bool>(false);
   final keepScreenAwakeNotifier = ValueNotifier<bool>(true);
+  final showHighlightsInPlaylistsNotifier = ValueNotifier<bool>(true);
 
   ThemeMode get themeMode => themeNotifier.value;
   String get appThemeId => appThemeIdNotifier.value;
@@ -111,6 +113,7 @@ class AppState extends ChangeNotifier {
   bool get addedWordsInItalics => addedWordsInItalicsNotifier.value;
   bool get useBritishSpelling => useBritishSpellingNotifier.value;
   bool get keepScreenAwake => keepScreenAwakeNotifier.value;
+  bool get showHighlightsInPlaylists => showHighlightsInPlaylistsNotifier.value;
 
   Brightness _safePlatformBrightness() {
     try {
@@ -138,6 +141,8 @@ class AppState extends ChangeNotifier {
     _effectiveDbHelper?.setUseBritishSpelling(british);
     useBritishSpellingNotifier.value = british;
     keepScreenAwakeNotifier.value = userSettings.keepScreenAwake;
+    showHighlightsInPlaylistsNotifier.value =
+        userSettings.showHighlightsInPlaylists;
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -227,6 +232,11 @@ class AppState extends ChangeNotifier {
     await userSettings.setKeepScreenAwake(value);
   }
 
+  Future<void> setShowHighlightsInPlaylists(bool value) async {
+    showHighlightsInPlaylistsNotifier.value = value;
+    await userSettings.setShowHighlightsInPlaylists(value);
+  }
+
   @override
   void dispose() {
     themeNotifier.removeListener(_invalidateThemeCache);
@@ -244,6 +254,7 @@ class AppState extends ChangeNotifier {
     addedWordsInItalicsNotifier.removeListener(notifyListeners);
     useBritishSpellingNotifier.removeListener(notifyListeners);
     keepScreenAwakeNotifier.removeListener(notifyListeners);
+    showHighlightsInPlaylistsNotifier.removeListener(notifyListeners);
     themeNotifier.dispose();
     appThemeIdNotifier.dispose();
     customThemeNotifier.dispose();
@@ -256,6 +267,7 @@ class AppState extends ChangeNotifier {
     addedWordsInItalicsNotifier.dispose();
     useBritishSpellingNotifier.dispose();
     keepScreenAwakeNotifier.dispose();
+    showHighlightsInPlaylistsNotifier.dispose();
     super.dispose();
   }
 }

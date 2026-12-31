@@ -5,9 +5,10 @@ import 'package:bsb/infrastructure/playlist_models.dart';
 import 'package:bsb/infrastructure/playlist_service.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/ui/playlists/playlist_share_handler.dart';
+import 'package:bsb/ui/playlists/widgets/markdown_format_helper.dart';
 import 'package:bsb/ui/playlists/widgets/passage_range_picker_dialog.dart';
 import 'package:bsb/ui/playlists/widgets/passage_trim_helper.dart';
-import 'package:bsb/ui/playlists/widgets/playlist_note_editor_dialog.dart';
+import 'package:bsb/ui/playlists/widgets/playlist_note_editor_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 class PlaylistEditorPage extends StatefulWidget {
@@ -182,7 +183,7 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
   }
 
   Future<void> _addNote() async {
-    final result = await PlaylistNoteEditorDialog.show(context);
+    final result = await PlaylistNoteEditorPage.show(context);
     if (result != null && result.text.isNotEmpty) {
       final newItem = PlaylistItem.note(
         noteTitle: result.title,
@@ -197,7 +198,7 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
   }
 
   Future<void> _editNote(PlaylistItem item, int index) async {
-    final result = await PlaylistNoteEditorDialog.show(
+    final result = await PlaylistNoteEditorPage.show(
       context,
       initialTitle: item.noteTitle,
       initialText: item.noteText,
@@ -469,7 +470,7 @@ class _PlaylistEditorPageState extends State<PlaylistEditorPage> {
       ),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
       subtitle: Text(
-        item.noteText ?? '',
+        MarkdownFormatHelper.stripMarkdownToPlainText(item.noteText ?? ''),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.bodySmall,
