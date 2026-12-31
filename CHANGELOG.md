@@ -1,3 +1,7 @@
+## 2.12.0 - Unpublished
+
+- Fix bug where scroll position is lost when switching tabs.
+
 ## 2.11.0 - 2026.12.22
 
 - Add settings toggle to show translator-added words in italics. Default off.

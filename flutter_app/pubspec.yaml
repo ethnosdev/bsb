@@ -1,7 +1,7 @@
 name: bsb
 description: "Berean Standard Bible"
 publish_to: 'none' 
-version: 2.11.0+41
+version: 2.12.0+42
 
 environment:
   sdk: ^3.14.0
