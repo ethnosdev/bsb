@@ -11,6 +11,26 @@ import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  setupServiceLocator();
+  try {
+    await initializeAppServices();
+    runApp(const MyApp());
+  } catch (e, stack) {
+    debugPrint('Fatal startup initialization error: $e\n$stack');
+    runApp(
+      StartupErrorApp(
+        error: e,
+        onRetry: () async {
+          await initializeAppServices();
+          runApp(const MyApp());
+        },
+      ),
+    );
+  }
+}
+
 @visibleForTesting
 Future<void> initializeAppServices() async {
   sqfliteFfiInit();
@@ -31,26 +51,6 @@ Future<void> initializeAppServices() async {
     getIt<AppState>().init(),
     initAudioService(),
   ]);
-}
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  setupServiceLocator();
-  try {
-    await initializeAppServices();
-    runApp(const MyApp());
-  } catch (e, stack) {
-    debugPrint('Fatal startup initialization error: $e\n$stack');
-    runApp(
-      StartupErrorApp(
-        error: e,
-        onRetry: () async {
-          await initializeAppServices();
-          runApp(const MyApp());
-        },
-      ),
-    );
-  }
 }
 
 class StartupErrorApp extends StatefulWidget {

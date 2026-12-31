@@ -32,6 +32,9 @@ class ChapterManager {
   final contentNotifier = ValueNotifier<ChapterContent>(const ChapterContent());
   AppState? _appState;
   bool _disposed = false;
+  bool _isTabActive = true;
+  bool _annotationsDirty = false;
+  bool _localizationDirty = false;
   int _currentBookId = 0;
   int _currentChapter = 0;
   int _requestId = 0;
@@ -54,14 +57,37 @@ class ChapterManager {
     contentNotifier.dispose();
   }
 
+  void setTabActive(bool isActive) {
+    if (_isTabActive == isActive) return;
+    _isTabActive = isActive;
+    if (_isTabActive && !_disposed && _currentBookId != 0 && _currentChapter != 0) {
+      if (_localizationDirty) {
+        _localizationDirty = false;
+        _annotationsDirty = false;
+        requestText(bookId: _currentBookId, chapter: _currentChapter);
+      } else if (_annotationsDirty) {
+        _annotationsDirty = false;
+        _loadAnnotations(_currentBookId, _currentChapter);
+      }
+    }
+  }
+
   void _onLocalizationChanged() {
     if (_disposed || _currentBookId == 0 || _currentChapter == 0) return;
+    if (!_isTabActive) {
+      _localizationDirty = true;
+      return;
+    }
     requestText(bookId: _currentBookId, chapter: _currentChapter);
   }
 
   void _onAnnotationsChanged() {
     if (_disposed) return;
     if (_currentBookId != 0 && _currentChapter != 0) {
+      if (!_isTabActive) {
+        _annotationsDirty = true;
+        return;
+      }
       _loadAnnotations(_currentBookId, _currentChapter);
     }
   }
@@ -146,6 +172,8 @@ class ChapterManager {
   Future<void> requestText({required int bookId, required int chapter}) async {
     _currentBookId = bookId;
     _currentChapter = chapter;
+    _localizationDirty = false;
+    _annotationsDirty = false;
     final requestId = ++_requestId;
 
     final results = await Future.wait<Object>([

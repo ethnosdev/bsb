@@ -36,9 +36,13 @@ class TextScreen extends StatefulWidget {
     super.key,
     required this.bookId,
     required this.chapter,
+    this.tabId,
+    this.isTabActive = true,
     this.initialSectionHeading,
     this.initialTargetVerse,
     this.chapterChooserNotifier,
+    this.loadScrollAnchor,
+    this.onSaveScrollAnchor,
     this.onChapterChanged,
     this.onToggleDistractionFree,
     this.isDistractionFree = false,
@@ -46,9 +50,15 @@ class TextScreen extends StatefulWidget {
 
   final int bookId;
   final int chapter;
+  final String? tabId;
+  final bool isTabActive;
   final String? initialSectionHeading;
   final int? initialTargetVerse;
   final ValueNotifier<(int, int, int?)?>? chapterChooserNotifier;
+  final ChapterScrollAnchor? Function(int bookId, int chapter)?
+      loadScrollAnchor;
+  final void Function(int bookId, int chapter, ChapterScrollAnchor anchor)?
+      onSaveScrollAnchor;
   final void Function(
     int bookId,
     int chapter, [
@@ -74,6 +84,7 @@ class _TextScreenState extends State<TextScreen>
   final _showBottomBarNotifier = ValueNotifier<bool>(false);
   final _isWordSelectionModeNotifier = ValueNotifier<bool>(false);
   late final ValueNotifier<int> _activePageIndexNotifier;
+  late final ValueNotifier<bool> _isTabActiveNotifier;
   final _showScrubberNotifier = ValueNotifier<int>(0);
   bool _hasHorizontalUserDrag = false;
   double _horizontalDragStartPixels = 0.0;
@@ -118,10 +129,10 @@ class _TextScreenState extends State<TextScreen>
       chapter: widget.chapter,
     );
     _activePageIndexNotifier = ValueNotifier<int>(_pageIndex);
+    _isTabActiveNotifier = ValueNotifier<bool>(widget.isTabActive);
     _pageController = PageController(
       initialPage: _initialPageOffset + _pageIndex,
-      // trick to keep adjacent page scroll position in memory
-      viewportFraction: 0.99,
+      viewportFraction: 1.0,
     );
     _pageController.addListener(() {
       final page = _pageController.page ?? _initialPageOffset;
@@ -146,10 +157,12 @@ class _TextScreenState extends State<TextScreen>
         if (_isWordSelectionModeNotifier.value) {
           _isWordSelectionModeNotifier.value = false;
         }
-        final (bookId, chapter) = _screenManager.bookAndChapterForPageIndex(
-          _pageIndex,
-        );
-        widget.onChapterChanged?.call(bookId, chapter);
+        if (widget.isTabActive) {
+          final (bookId, chapter) = _screenManager.bookAndChapterForPageIndex(
+            _pageIndex,
+          );
+          widget.onChapterChanged?.call(bookId, chapter);
+        }
       }
     });
   }
@@ -157,6 +170,31 @@ class _TextScreenState extends State<TextScreen>
   @override
   void didUpdateWidget(covariant TextScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.tabId != oldWidget.tabId) {
+      if (getIt.isRegistered<ScreenWakeService>()) {
+        final oldLease = oldWidget.tabId != null
+            ? 'reader_${oldWidget.tabId}'
+            : 'reader';
+        getIt<ScreenWakeService>().release(oldLease);
+      }
+      _cachedPageView = null;
+      final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+      _updateWakelock(isCurrent);
+    }
+    if (widget.isTabActive != oldWidget.isTabActive) {
+      _isTabActiveNotifier.value = widget.isTabActive;
+      _cachedPageView = null;
+      if (!widget.isTabActive) {
+        _activeController?.clear();
+        _showBottomBarNotifier.value = false;
+        _isWordSelectionModeNotifier.value = false;
+        _updateWakelock(false);
+      } else {
+        final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+        _updateWakelock(isCurrent);
+      }
+    }
+
     if (widget.isDistractionFree != oldWidget.isDistractionFree ||
         widget.onToggleDistractionFree != oldWidget.onToggleDistractionFree) {
       _cachedPageView = null;
@@ -172,7 +210,9 @@ class _TextScreenState extends State<TextScreen>
         widget.initialTargetVerse != null &&
         widget.initialTargetVerse != oldWidget.initialTargetVerse;
 
-    if (bookOrChapterChanged && _chapterNotifier.value != null) {
+    if (widget.isTabActive &&
+        bookOrChapterChanged &&
+        _chapterNotifier.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _chapterNotifier.value = null;
@@ -235,6 +275,9 @@ class _TextScreenState extends State<TextScreen>
     _updateWakelock(isCurrent);
   }
 
+  String get _wakeLeaseName =>
+      widget.tabId != null ? 'reader_${widget.tabId}' : 'reader';
+
   void _updateWakelock(bool isVisible) {
     if (!getIt.isRegistered<ScreenWakeService>()) return;
     final keepAwakeSetting = getIt.isRegistered<AppState>()
@@ -242,12 +285,12 @@ class _TextScreenState extends State<TextScreen>
         : (getIt.isRegistered<UserSettings>()
               ? getIt<UserSettings>().keepScreenAwake
               : true);
-    final shouldKeepAwake = isVisible && keepAwakeSetting;
+    final shouldKeepAwake = isVisible && widget.isTabActive && keepAwakeSetting;
     final wakeService = getIt<ScreenWakeService>();
     if (shouldKeepAwake) {
-      wakeService.acquire('reader');
+      wakeService.acquire(_wakeLeaseName);
     } else {
-      wakeService.release('reader');
+      wakeService.release(_wakeLeaseName);
     }
   }
 
@@ -265,6 +308,7 @@ class _TextScreenState extends State<TextScreen>
     _showBottomBarNotifier.dispose();
     _isWordSelectionModeNotifier.dispose();
     _activePageIndexNotifier.dispose();
+    _isTabActiveNotifier.dispose();
     _showScrubberNotifier.dispose();
     _zoomStartNotifier.dispose();
     _internalChapterNotifier.dispose();
@@ -276,8 +320,8 @@ class _TextScreenState extends State<TextScreen>
     return Stack(
       children: [
         _cachedPageView ??= _buildChapterTextPageView(),
-        _buildChapterChooserOverlay(),
-        _buildBottomMenuBar(),
+        if (widget.isTabActive) _buildChapterChooserOverlay(),
+        if (widget.isTabActive) _buildBottomMenuBar(),
       ],
     );
   }
@@ -348,6 +392,7 @@ class _TextScreenState extends State<TextScreen>
       },
       child: PageView.builder(
         controller: _pageController,
+        allowImplicitScrolling: widget.isTabActive,
         physics: const SnappyScrollPhysics(),
         itemBuilder: (context, index) {
           final pageIndex = index - _initialPageOffset;
@@ -359,6 +404,9 @@ class _TextScreenState extends State<TextScreen>
             bookId: bookId,
             chapter: chapter,
             activePageIndexListenable: _activePageIndexNotifier,
+            isTabActiveListenable: _isTabActiveNotifier,
+            loadScrollAnchor: widget.loadScrollAnchor,
+            onSaveScrollAnchor: widget.onSaveScrollAnchor,
             showScrubberNotifier: _showScrubberNotifier,
             zoomStartNotifier: _zoomStartNotifier,
             pageIndex: pageIndex,
@@ -385,9 +433,11 @@ class _TextScreenState extends State<TextScreen>
                 _cachedPageView = null;
               }
               if (getIt.isRegistered<TabManager>()) {
-                final activeTab = getIt<TabManager>().activeTab;
-                if (activeTab != null) {
-                  activeTab.sectionHeading = null;
+                final tab = widget.tabId != null
+                    ? getIt<TabManager>().tabById(widget.tabId!)
+                    : getIt<TabManager>().activeTab;
+                if (tab != null) {
+                  tab.sectionHeading = null;
                 }
               }
             },
@@ -406,9 +456,11 @@ class _TextScreenState extends State<TextScreen>
                 _cachedPageView = null;
               }
               if (getIt.isRegistered<TabManager>()) {
-                final activeTab = getIt<TabManager>().activeTab;
-                if (activeTab != null) {
-                  activeTab.targetVerse = null;
+                final tab = widget.tabId != null
+                    ? getIt<TabManager>().tabById(widget.tabId!)
+                    : getIt<TabManager>().activeTab;
+                if (tab != null) {
+                  tab.targetVerse = null;
                 }
               }
             },

@@ -17,6 +17,7 @@ import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
 import 'package:bsb/ui/playlists/playlist_share_handler.dart';
 import 'package:bsb/ui/search/search_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
+import 'package:bsb/ui/tabs/bible_tab.dart';
 import 'package:bsb/ui/tabs/chapter_tabs_bar.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
 import 'package:bsb/ui/text/text_screen.dart';
@@ -32,6 +33,11 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  static const int _maxLiveTabs = 3;
+  // LRU order: index 0 is least recently used, last is most recently used.
+  // Never pre-populated with unvisited restored tabs so session restore is lazy.
+  final List<String> _liveTabIds = [];
+
   final _tabManager = getIt<TabManager>();
   final _chapterChooserNotifier = ValueNotifier<(int, int, int?)?>(null);
   AudioPlaybackManager? _cachedAudioManager;
@@ -55,6 +61,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _syncLiveTabs();
     _tabManager.addListener(_onTabManagerChanged);
     if (getIt.isRegistered<AudioPlaybackManager>()) {
       _attachAudioManager(getIt<AudioPlaybackManager>());
@@ -67,7 +74,108 @@ class _HomePageState extends State<HomePage> {
     unawaited(_deepLinkHandler!.init(context));
   }
 
+  void _syncLiveTabs() {
+    // Drop any live tabs that have been closed or reconciled away.
+    _liveTabIds.removeWhere((id) => _tabManager.tabById(id) == null);
+
+    // Promote the currently active tab to most-recently-used.
+    final activeId = _tabManager.activeTab?.id;
+    if (activeId != null && _tabManager.tabById(activeId) != null) {
+      _liveTabIds.remove(activeId);
+      _liveTabIds.add(activeId);
+    }
+
+    // Evict least-recently-used tabs beyond the cache cap.
+    while (_liveTabIds.length > _maxLiveTabs) {
+      _liveTabIds.removeAt(0);
+    }
+  }
+
+  Widget _buildLiveTabSlot({
+    required BibleTab tab,
+    required bool isVisible,
+    required AudioPlaybackManager? audioManager,
+  }) {
+    final tabId = tab.id;
+    final Widget child = tab.isPlaylist
+        ? SafeArea(
+            top: false,
+            bottom: false,
+            child: PlaylistPresentationPage(
+              key: ValueKey('playlist_tab_$tabId'),
+              playlistId: tab.playlistId,
+              embedded: true,
+              isTabActive: isVisible,
+              initialScrollOffset: _tabManager.getPlaylistScrollOffset(tabId),
+              onScrollOffsetChanged: (offset) =>
+                  _tabManager.savePlaylistScrollOffset(tabId, offset),
+              onToggleDistractionFree: _toggleDistractionFree,
+            ),
+          )
+        : SafeArea(
+            top: false,
+            bottom: false,
+            child: TextScreen(
+              key: ValueKey('text_tab_$tabId'),
+              tabId: tabId,
+              bookId: tab.bookId!,
+              chapter: tab.chapter!,
+              isTabActive: isVisible,
+              initialSectionHeading: tab.sectionHeading,
+              initialTargetVerse: tab.targetVerse,
+              chapterChooserNotifier: isVisible
+                  ? _chapterChooserNotifier
+                  : null,
+              loadScrollAnchor: (b, c) =>
+                  _tabManager.getChapterScrollAnchor(tabId, b, c),
+              onSaveScrollAnchor: (b, c, anchor) =>
+                  _tabManager.saveChapterScrollAnchor(tabId, b, c, anchor),
+              onToggleDistractionFree: _toggleDistractionFree,
+              isDistractionFree: _isDistractionFree,
+              onChapterChanged:
+                  (bookId, chapter, [sectionHeading, targetVerse]) {
+                    _tabManager.updateTabChapter(
+                      tabId,
+                      bookId,
+                      chapter,
+                      sectionHeading,
+                      targetVerse,
+                    );
+                    if (audioManager != null &&
+                        audioManager.isPlayerVisible.value &&
+                        audioManager.audioTabIdNotifier.value == tabId) {
+                      final currentAudioBook =
+                          _syncedAudioBookId ??
+                          audioManager.audioHandler.currentBookId;
+                      final currentAudioChapter =
+                          _syncedAudioChapter ??
+                          audioManager.audioHandler.currentChapter;
+                      if (bookId != currentAudioBook ||
+                          chapter != currentAudioChapter) {
+                        _syncedAudioBookId = bookId;
+                        _syncedAudioChapter = chapter;
+                        unawaited(
+                          audioManager.navigateTabToChapter(
+                            bookId,
+                            chapter,
+                            targetVerse: targetVerse,
+                          ),
+                        );
+                      }
+                    }
+                  },
+            ),
+          );
+
+    return Offstage(
+      key: ValueKey('tab_slot_$tabId'),
+      offstage: !isVisible,
+      child: TickerMode(enabled: isVisible, child: child),
+    );
+  }
+
   void _onTabManagerChanged() {
+    _syncLiveTabs();
     if (_chapterChooserNotifier.value != null) {
       _chapterChooserNotifier.value = null;
     }
@@ -521,66 +629,21 @@ class _HomePageState extends State<HomePage> {
                             ),
                         ],
                       ),
-                body: (!hasTabs || isAdding)
-                    ? SafeArea(child: _buildBookChooser())
-                    : activeTab.isPlaylist
-                    ? SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: PlaylistPresentationPage(
-                          key: ValueKey('playlist_${activeTab.playlistId}'),
-                          playlistId: activeTab.playlistId,
-                          embedded: true,
-                          onToggleDistractionFree: _toggleDistractionFree,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final liveTabId in _liveTabIds)
+                      if (_tabManager.tabById(liveTabId) case final tab?)
+                        _buildLiveTabSlot(
+                          tab: tab,
+                          isVisible:
+                              hasTabs && !isAdding && tab.id == activeTab.id,
+                          audioManager: audioManager,
                         ),
-                      )
-                    : SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: TextScreen(
-                          key: const ValueKey('text_reader_screen'),
-                          bookId: activeTab.bookId!,
-                          chapter: activeTab.chapter!,
-                          initialSectionHeading: activeTab.sectionHeading,
-                          initialTargetVerse: activeTab.targetVerse,
-                          chapterChooserNotifier: _chapterChooserNotifier,
-                          onToggleDistractionFree: _toggleDistractionFree,
-                          isDistractionFree: _isDistractionFree,
-                          onChapterChanged:
-                              (bookId, chapter, [sectionHeading, targetVerse]) {
-                                final tabId = activeTab.id;
-                                _tabManager.updateActiveChapter(
-                                  bookId,
-                                  chapter,
-                                  sectionHeading,
-                                  targetVerse,
-                                );
-                                if (audioManager != null &&
-                                    audioManager.isPlayerVisible.value &&
-                                    audioManager.audioTabIdNotifier.value ==
-                                        tabId) {
-                                  final currentAudioBook =
-                                      _syncedAudioBookId ??
-                                      audioManager.audioHandler.currentBookId;
-                                  final currentAudioChapter =
-                                      _syncedAudioChapter ??
-                                      audioManager.audioHandler.currentChapter;
-                                  if (bookId != currentAudioBook ||
-                                      chapter != currentAudioChapter) {
-                                    _syncedAudioBookId = bookId;
-                                    _syncedAudioChapter = chapter;
-                                    unawaited(
-                                      audioManager.navigateTabToChapter(
-                                        bookId,
-                                        chapter,
-                                        targetVerse: targetVerse,
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                        ),
-                      ),
+                    if (!hasTabs || isAdding)
+                      SafeArea(child: _buildBookChooser()),
+                  ],
+                ),
                 bottomNavigationBar:
                     (!_isDistractionFree &&
                         audioManager != null &&

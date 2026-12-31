@@ -35,6 +35,9 @@ class ChapterText extends StatefulWidget {
     this.targetSection,
     this.targetVerse,
     this.activePageIndexListenable,
+    this.isTabActiveListenable,
+    this.loadScrollAnchor,
+    this.onSaveScrollAnchor,
     this.showScrubberNotifier,
     this.zoomStartNotifier,
     this.pageIndex,
@@ -51,6 +54,11 @@ class ChapterText extends StatefulWidget {
   final String? targetSection;
   final int? targetVerse;
   final ValueListenable<int>? activePageIndexListenable;
+  final ValueListenable<bool>? isTabActiveListenable;
+  final ChapterScrollAnchor? Function(int bookId, int chapter)?
+      loadScrollAnchor;
+  final void Function(int bookId, int chapter, ChapterScrollAnchor anchor)?
+      onSaveScrollAnchor;
   final ValueListenable<int>? showScrubberNotifier;
   final ValueListenable<int>? zoomStartNotifier;
   final int? pageIndex;
@@ -96,6 +104,17 @@ class _ChapterTextState extends State<ChapterText>
   Timer? _sectionScrollTimer;
   Timer? _verseScrollTimer;
   Timer? _resizeRestoreTimer;
+  Timer? _anchorRestoreTimer;
+
+  bool _lastKnownIsTabActive = true;
+  bool _hasBeenActiveOrScrolled = false;
+  ChapterScrollAnchor? _pendingScrollAnchor;
+  ChapterScrollAnchor? _lastKnownScrollAnchor;
+  ChapterScrollAnchor? _anchorAtDeactivate;
+  double? _textSizeAtDeactivate;
+  double? _screenHeightAtDeactivate;
+  bool _hasPendingAnchorRestore = false;
+  bool _isAnchorRestoreScheduled = false;
 
   List<UsfmLine>? _cachedVerseLines;
   List<int> _cachedSortedVerses = const [];
@@ -160,6 +179,8 @@ class _ChapterTextState extends State<ChapterText>
     }
   }
 
+  bool get _isTabActive => widget.isTabActiveListenable?.value ?? true;
+
   @override
   bool get wantKeepAlive {
     final activeListenable = widget.activePageIndexListenable;
@@ -167,7 +188,13 @@ class _ChapterTextState extends State<ChapterText>
     if (activeListenable == null || pageIndex == null) {
       return true;
     }
-    return (pageIndex - activeListenable.value).abs() <= _keepAlivePageDistance;
+    final distance = (pageIndex - activeListenable.value).abs();
+    if (!_isTabActive) {
+      // Inactive tabs keep only their current chapter mounted; ±1 neighbors
+      // are dropped and remounted when the tab becomes active again.
+      return distance == 0;
+    }
+    return distance <= _keepAlivePageDistance;
   }
 
   String get _chapterTitle {
@@ -179,12 +206,14 @@ class _ChapterTextState extends State<ChapterText>
     return '$book ${widget.chapter}';
   }
 
-  bool get _isActive {
+  bool get _isPageActive {
     if (widget.activePageIndexListenable == null || widget.pageIndex == null) {
       return true;
     }
     return widget.activePageIndexListenable!.value == widget.pageIndex;
   }
+
+  bool get _isActive => _isTabActive && _isPageActive;
 
   bool get _isVerseSidebarEnabled {
     final appState = getIt.isRegistered<AppState>() ? getIt<AppState>() : null;
@@ -238,6 +267,11 @@ class _ChapterTextState extends State<ChapterText>
   }
 
   void _handleActivePageChange() {
+    if (_isActive) {
+      _hasBeenActiveOrScrolled = true;
+    } else if (_hasBeenActiveOrScrolled && !_hasPendingAnchorRestore) {
+      _saveCurrentScrollAnchor();
+    }
     updateKeepAlive();
     if (!_isVerseSidebarEnabled) return;
     if (_isActive && _doesContentOverflow) {
@@ -245,6 +279,90 @@ class _ChapterTextState extends State<ChapterText>
     } else {
       _hideVerseScrubber();
     }
+  }
+
+  void _handleTabActiveChange() {
+    final isTabActive = _isTabActive;
+    if (isTabActive == _lastKnownIsTabActive) return;
+    _lastKnownIsTabActive = isTabActive;
+    manager.setTabActive(isTabActive);
+
+    if (!isTabActive) {
+      // Save scroll anchor before clearing transient UI and dropping neighbors.
+      if (_isPageActive &&
+          _hasBeenActiveOrScrolled &&
+          !_hasPendingAnchorRestore) {
+        final anchor = _computeScrollAnchor() ?? _lastKnownScrollAnchor;
+        _anchorAtDeactivate = anchor;
+        _textSizeAtDeactivate = _lastRenderedTextSize;
+        _screenHeightAtDeactivate = _lastScreenHeight;
+        if (anchor != null) {
+          _lastKnownScrollAnchor = anchor;
+          widget.onSaveScrollAnchor?.call(
+            widget.bookId,
+            widget.chapter,
+            anchor,
+          );
+        }
+      }
+      _cancelContinuedLongPressTimer();
+      _isScrubbing = false;
+      _hideVerseScrubber();
+      _selectionController.clear();
+      _setWordSelectionMode(false);
+    } else {
+      if (_isPageActive) {
+        _hasBeenActiveOrScrolled = true;
+      }
+      // If text size or screen height changed while inactive, restore using
+      // the saved verse anchor so the user lands back on the same verse.
+      final anchor = _anchorAtDeactivate;
+      final textSizeChanged =
+          _textSizeAtDeactivate != null &&
+          _lastRenderedTextSize != null &&
+          (_lastRenderedTextSize! - _textSizeAtDeactivate!).abs() > 0.01;
+      final heightChanged =
+          _screenHeightAtDeactivate != null &&
+          _lastScreenHeight != null &&
+          (_lastScreenHeight! - _screenHeightAtDeactivate!).abs() > 10.0;
+      _anchorAtDeactivate = null;
+      _textSizeAtDeactivate = null;
+      _screenHeightAtDeactivate = null;
+
+      final activeVerse = _activeAudioVerse();
+      final audioWillAutoScroll =
+          _isPageActive &&
+          activeVerse != null &&
+          activeVerse > 0 &&
+          !_isAutoScrollPaused &&
+          widget.targetVerse == null;
+      if (_isPageActive &&
+          anchor != null &&
+          (textSizeChanged || heightChanged) &&
+          !audioWillAutoScroll) {
+        _scheduleAnchorRestore(anchor);
+      }
+      if (_isPageActive) {
+        if (activeVerse != _lastRenderedAudioVerse) {
+          _lastRenderedAudioVerse = activeVerse;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              setState(() {});
+            }
+          });
+        }
+        if (activeVerse != null && activeVerse > 0) {
+          if (_isAutoScrollPaused) {
+            _scheduleOffScreenCheck(activeVerse);
+          } else if (activeVerse != _lastAutoScrolledVerse &&
+              widget.targetVerse == null) {
+            _scheduleAudioAutoScroll(activeVerse);
+          }
+        }
+      }
+    }
+
+    updateKeepAlive();
   }
 
   void _handleShowScrubberRequest() {
@@ -273,6 +391,7 @@ class _ChapterTextState extends State<ChapterText>
   }
 
   void _scrollFromScrubber(int verse) {
+    _cancelPendingAnchorRestore();
     _verseScrollTimer?.cancel();
     _activeTargetVerse = null;
     _lastScrolledVerse = widget.targetVerse;
@@ -282,7 +401,11 @@ class _ChapterTextState extends State<ChapterText>
   @override
   void initState() {
     super.initState();
+    _lastKnownIsTabActive = _isTabActive;
+    _hasBeenActiveOrScrolled = _isActive;
+    manager.setTabActive(_lastKnownIsTabActive);
     widget.activePageIndexListenable?.addListener(_handleActivePageChange);
+    widget.isTabActiveListenable?.addListener(_handleTabActiveChange);
     widget.showScrubberNotifier?.addListener(_handleShowScrubberRequest);
     widget.zoomStartNotifier?.addListener(_handleZoomStart);
     _scrollController.addListener(_onScrollPositionChanged);
@@ -294,6 +417,17 @@ class _ChapterTextState extends State<ChapterText>
     }
     if (widget.targetVerse != null) {
       _scrollToTargetVerse(widget.targetVerse);
+    }
+    if (widget.targetSection == null && widget.targetVerse == null) {
+      final savedAnchor = widget.loadScrollAnchor?.call(
+        widget.bookId,
+        widget.chapter,
+      );
+      if (savedAnchor != null &&
+          (savedAnchor.verse > 1 || savedAnchor.verseOffset > 0.5)) {
+        _pendingScrollAnchor = savedAnchor;
+        _hasPendingAnchorRestore = true;
+      }
     }
   }
 
@@ -308,6 +442,12 @@ class _ChapterTextState extends State<ChapterText>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final topInset = MediaQuery.paddingOf(context).top;
+    if (!_isTabActive) {
+      if (_maxTopInset == 0.0 && topInset > 0.0) {
+        _maxTopInset = topInset;
+      }
+      return;
+    }
     if (!widget.isDistractionFree) {
       _maxTopInset = topInset;
     } else if (topInset > _maxTopInset) {
@@ -342,6 +482,11 @@ class _ChapterTextState extends State<ChapterText>
     } else if (widget.pageIndex != oldWidget.pageIndex) {
       updateKeepAlive();
     }
+    if (widget.isTabActiveListenable != oldWidget.isTabActiveListenable) {
+      oldWidget.isTabActiveListenable?.removeListener(_handleTabActiveChange);
+      widget.isTabActiveListenable?.addListener(_handleTabActiveChange);
+      _handleTabActiveChange();
+    }
     if (widget.showScrubberNotifier != oldWidget.showScrubberNotifier) {
       oldWidget.showScrubberNotifier?.removeListener(
         _handleShowScrubberRequest,
@@ -354,6 +499,16 @@ class _ChapterTextState extends State<ChapterText>
     }
     if (widget.bookId != oldWidget.bookId ||
         widget.chapter != oldWidget.chapter) {
+      if (_hasBeenActiveOrScrolled && !_hasPendingAnchorRestore) {
+        _saveCurrentScrollAnchor(
+          bookId: oldWidget.bookId,
+          chapter: oldWidget.chapter,
+        );
+      }
+      _cancelPendingAnchorRestore();
+      _lastKnownScrollAnchor = null;
+      _anchorAtDeactivate = null;
+      _hasBeenActiveOrScrolled = _isActive;
       _hasInitiallyShownScrubber = false;
       _updateScrubberState(canScroll: false, isVisible: false);
       _cachedRawHighlights = null;
@@ -377,6 +532,17 @@ class _ChapterTextState extends State<ChapterText>
       _pointerDownPosition = null;
       _pointerMovedBeyondSlop = false;
       manager.requestText(bookId: widget.bookId, chapter: widget.chapter);
+      if (widget.targetSection == null && widget.targetVerse == null) {
+        final savedAnchor = widget.loadScrollAnchor?.call(
+          widget.bookId,
+          widget.chapter,
+        );
+        if (savedAnchor != null &&
+            (savedAnchor.verse > 1 || savedAnchor.verseOffset > 0.5)) {
+          _pendingScrollAnchor = savedAnchor;
+          _hasPendingAnchorRestore = true;
+        }
+      }
     }
     if (oldWidget.isDistractionFree && !widget.isDistractionFree) {
       _maxTopInset = MediaQuery.paddingOf(context).top;
@@ -404,26 +570,38 @@ class _ChapterTextState extends State<ChapterText>
     if (widget.targetSection != null &&
         (widget.targetSection != oldWidget.targetSection ||
             widget.targetSection != _lastScrolledSection)) {
+      _cancelPendingAnchorRestore();
       _scrollToTargetSection(widget.targetSection);
     }
     if (widget.targetVerse != null &&
         (widget.targetVerse != oldWidget.targetVerse ||
             widget.targetVerse != _lastScrolledVerse)) {
+      _cancelPendingAnchorRestore();
       _scrollToTargetVerse(widget.targetVerse);
     }
   }
 
   @override
   void dispose() {
+    if (_hasBeenActiveOrScrolled && !_hasPendingAnchorRestore) {
+      final anchor = _isActive
+          ? (_computeScrollAnchor() ?? _lastKnownScrollAnchor)
+          : (_anchorAtDeactivate ?? _lastKnownScrollAnchor);
+      if (anchor != null) {
+        widget.onSaveScrollAnchor?.call(widget.bookId, widget.chapter, anchor);
+      }
+    }
     _cancelContinuedLongPressTimer();
     _verseScrubberTimer?.cancel();
     _sectionScrollTimer?.cancel();
     _verseScrollTimer?.cancel();
     _resizeRestoreTimer?.cancel();
+    _anchorRestoreTimer?.cancel();
     _detachAudioListeners();
     _scrollController.removeListener(_onScrollPositionChanged);
     widget.showScrubberNotifier?.removeListener(_handleShowScrubberRequest);
     widget.zoomStartNotifier?.removeListener(_handleZoomStart);
+    widget.isTabActiveListenable?.removeListener(_handleTabActiveChange);
     widget.activePageIndexListenable?.removeListener(_handleActivePageChange);
     _selectionController.removeListener(_handleSelectionChange);
     _selectionController.dispose();
@@ -530,10 +708,20 @@ class _ChapterTextState extends State<ChapterText>
         _activeTargetSection = null;
         return;
       }
-      final success = _performScrollToSection(target);
-      if (success) {
+      final targetOffset = _performScrollToSection(
+        target,
+        animate: _isTabActive,
+      );
+      if (targetOffset != null) {
         _lastScrolledSection = target;
         _activeTargetSection = null;
+        final targetAnchor = _anchorForPixels(targetOffset);
+        if (targetAnchor != null) {
+          _recordScrollAnchor(targetAnchor);
+          if (!_isTabActive) {
+            _anchorAtDeactivate = targetAnchor;
+          }
+        }
         if (target == widget.targetSection) {
           widget.onTargetSectionScrolled?.call();
         }
@@ -551,12 +739,12 @@ class _ChapterTextState extends State<ChapterText>
     });
   }
 
-  bool _performScrollToSection(String target) {
-    if (!_scrollController.hasClients) return false;
-    if (!_scrollController.position.hasContentDimensions) return false;
+  double? _performScrollToSection(String target, {bool animate = true}) {
+    if (!_scrollController.hasClients) return null;
+    if (!_scrollController.position.hasContentDimensions) return null;
 
     final renderObject = context.findRenderObject();
-    if (renderObject == null || !renderObject.attached) return false;
+    if (renderObject == null || !renderObject.attached) return null;
 
     RenderPassage? passage;
     void findPassage(RenderObject ro) {
@@ -570,7 +758,7 @@ class _ChapterTextState extends State<ChapterText>
 
     findPassage(renderObject);
 
-    if (passage == null || !passage!.hasSize) return false;
+    if (passage == null || !passage!.hasSize) return null;
 
     RenderBox? child = passage!.firstChild;
     while (child != null) {
@@ -582,20 +770,24 @@ class _ChapterTextState extends State<ChapterText>
           final targetOffset = passageOffset + parentData.offset.dy;
           final maxScroll = _scrollController.position.maxScrollExtent;
           if (targetOffset > 50.0 && maxScroll <= 0.0) {
-            return false;
+            return null;
           }
           final scrollOffset = targetOffset.clamp(0.0, maxScroll);
-          _scrollController.animateTo(
-            scrollOffset,
-            duration: const Duration(milliseconds: 350),
-            curve: Curves.easeInOut,
-          );
-          return true;
+          if (animate) {
+            _scrollController.animateTo(
+              scrollOffset,
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeInOut,
+            );
+          } else {
+            _scrollController.jumpTo(scrollOffset);
+          }
+          return scrollOffset;
         }
       }
       child = (child.parentData as PassageParentData).nextSibling;
     }
-    return false;
+    return null;
   }
 
   void _scrollToTargetVerse([int? verse, int attempt = 0]) {
@@ -612,10 +804,15 @@ class _ChapterTextState extends State<ChapterText>
         _activeTargetVerse = null;
         return;
       }
-      final success = _performScrollToVerse(target);
+      final success = _performScrollToVerse(target, animate: _isTabActive);
       if (success) {
         _lastScrolledVerse = target;
         _activeTargetVerse = null;
+        final targetAnchor = ChapterScrollAnchor(verse: target);
+        _recordScrollAnchor(targetAnchor);
+        if (!_isTabActive) {
+          _anchorAtDeactivate = targetAnchor;
+        }
         if (target == widget.targetVerse) {
           widget.onTargetVerseScrolled?.call();
         }
@@ -805,6 +1002,121 @@ class _ChapterTextState extends State<ChapterText>
     return null;
   }
 
+  ChapterScrollAnchor? _anchorForPixels(double pixels) {
+    if (pixels <= 0.5) {
+      return const ChapterScrollAnchor(verse: 1, verseOffset: 0.0);
+    }
+    final passage = _findRenderPassage();
+    if (passage == null || !passage.hasSize) return null;
+    final passageOffset = _getPassageOffsetInColumn(passage);
+    final verse = _getVerseAtPassageY(passage, pixels - passageOffset) ?? 1;
+    final verseTop = _getVerseOffset(passage, verse) ?? 0.0;
+    final verseOffset = (pixels - verseTop).clamp(0.0, 2000.0);
+    return ChapterScrollAnchor(verse: verse, verseOffset: verseOffset);
+  }
+
+  ChapterScrollAnchor? _computeScrollAnchor() {
+    if (!_scrollController.hasClients ||
+        !_scrollController.position.hasContentDimensions) {
+      return null;
+    }
+    return _anchorForPixels(_scrollController.position.pixels);
+  }
+
+  void _recordScrollAnchor(
+    ChapterScrollAnchor anchor, {
+    int? bookId,
+    int? chapter,
+  }) {
+    _lastKnownScrollAnchor = anchor;
+    widget.onSaveScrollAnchor?.call(
+      bookId ?? widget.bookId,
+      chapter ?? widget.chapter,
+      anchor,
+    );
+  }
+
+  void _saveCurrentScrollAnchor({int? bookId, int? chapter}) {
+    final anchor = _computeScrollAnchor();
+    if (anchor == null) return;
+    _recordScrollAnchor(anchor, bookId: bookId, chapter: chapter);
+  }
+
+  void _cancelPendingAnchorRestore() {
+    _anchorRestoreTimer?.cancel();
+    _anchorRestoreTimer = null;
+    _isAnchorRestoreScheduled = false;
+    _pendingScrollAnchor = null;
+    _hasPendingAnchorRestore = false;
+  }
+
+  bool _performScrollToAnchor(ChapterScrollAnchor anchor) {
+    if (!_scrollController.hasClients ||
+        !_scrollController.position.hasContentDimensions) {
+      return false;
+    }
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    if (anchor.verse <= 1) {
+      if (anchor.verseOffset > 50.0 && maxScroll <= 0.0) {
+        return false;
+      }
+      _scrollController.jumpTo(anchor.verseOffset.clamp(0.0, maxScroll));
+      return true;
+    }
+    final passage = _findRenderPassage();
+    if (passage == null || !passage.hasSize) return false;
+    final verseTop = _getVerseOffset(passage, anchor.verse);
+    if (verseTop == null) return false;
+    final targetOffset = verseTop + anchor.verseOffset;
+    if (targetOffset > 50.0 && maxScroll <= 0.0) {
+      return false;
+    }
+    _scrollController.jumpTo(targetOffset.clamp(0.0, maxScroll));
+    return true;
+  }
+
+  void _scheduleAnchorRestore(ChapterScrollAnchor anchor, [int attempt = 0]) {
+    _anchorRestoreTimer?.cancel();
+    _anchorRestoreTimer = null;
+    _pendingScrollAnchor = anchor;
+    _hasPendingAnchorRestore = true;
+    _isAnchorRestoreScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasPendingAnchorRestore) {
+        _isAnchorRestoreScheduled = false;
+        return;
+      }
+      final current = _pendingScrollAnchor;
+      if (current == null) {
+        _hasPendingAnchorRestore = false;
+        _isAnchorRestoreScheduled = false;
+        return;
+      }
+      final success = _performScrollToAnchor(current);
+      if (success) {
+        _lastKnownScrollAnchor = current;
+        _pendingScrollAnchor = null;
+        _hasPendingAnchorRestore = false;
+        _isAnchorRestoreScheduled = false;
+        _anchorRestoreTimer = null;
+      } else if (attempt < 15) {
+        _anchorRestoreTimer = Timer(const Duration(milliseconds: 50), () {
+          _anchorRestoreTimer = null;
+          if (mounted && _hasPendingAnchorRestore) {
+            _scheduleAnchorRestore(current, attempt + 1);
+          } else {
+            _isAnchorRestoreScheduled = false;
+          }
+        });
+      } else {
+        _pendingScrollAnchor = null;
+        _hasPendingAnchorRestore = false;
+        _isAnchorRestoreScheduled = false;
+        _anchorRestoreTimer = null;
+      }
+    });
+  }
+
   bool _performScrollToVerse(int targetVerse, {bool animate = true}) {
     if (!_scrollController.hasClients) return false;
     if (!_scrollController.position.hasContentDimensions) return false;
@@ -912,6 +1224,16 @@ class _ChapterTextState extends State<ChapterText>
   void _onAudioStateChanged() {
     if (!mounted) return;
     final activeVerse = _activeAudioVerse();
+
+    if (!_isTabActive) {
+      if (activeVerse == null) {
+        _lastAutoScrolledVerse = null;
+        _isAutoScrollPaused = false;
+        _lastManualScrollTime = null;
+        _isCurrentVerseOffScreen = false;
+      }
+      return;
+    }
 
     if (activeVerse == null) {
       if (_lastRenderedAudioVerse == null &&
@@ -1422,6 +1744,7 @@ class _ChapterTextState extends State<ChapterText>
     super.build(context);
     final screenHeight = MediaQuery.sizeOf(context).height;
     if (_lastScreenHeight != null &&
+        _isActive &&
         (screenHeight - _lastScreenHeight!).abs() > 10) {
       final verseToRestore = _getTopVisibleVerse();
       _scheduleRestoreVerseAfterResize(verseToRestore);
@@ -1444,9 +1767,11 @@ class _ChapterTextState extends State<ChapterText>
         if (_lastRenderedTextSize != null &&
             (currentTextSize - _lastRenderedTextSize!).abs() > 0.01) {
           _invalidateVerseBoundsCache();
-          final verseToRestore = _verseAtZoomStart ?? _getTopVisibleVerse();
-          _verseAtZoomStart = null;
-          _scheduleRestoreVerseAfterResize(verseToRestore);
+          if (_isActive) {
+            final verseToRestore = _verseAtZoomStart ?? _getTopVisibleVerse();
+            _verseAtZoomStart = null;
+            _scheduleRestoreVerseAfterResize(verseToRestore);
+          }
         }
         _lastRenderedTextSize = currentTextSize;
 
@@ -1472,6 +1797,14 @@ class _ChapterTextState extends State<ChapterText>
                     widget.targetVerse != null &&
                     _lastScrolledVerse != widget.targetVerse) {
                   _scrollToTargetVerse(widget.targetVerse);
+                }
+                if (verseLines.isNotEmpty &&
+                    _hasPendingAnchorRestore &&
+                    _pendingScrollAnchor != null &&
+                    widget.targetSection == null &&
+                    widget.targetVerse == null &&
+                    !_isAnchorRestoreScheduled) {
+                  _scheduleAnchorRestore(_pendingScrollAnchor!);
                 }
                 if (!identical(verseLines, _cachedVerseLines)) {
                   _cachedVerseLines = verseLines;
@@ -1520,6 +1853,8 @@ class _ChapterTextState extends State<ChapterText>
                         onNotification: (notification) {
                           if (notification is ScrollStartNotification &&
                               notification.dragDetails != null) {
+                            _hasBeenActiveOrScrolled = true;
+                            _cancelPendingAnchorRestore();
                             _isUserDragging = true;
                             _pauseAutoScrollForManualInteraction();
                             if (_isVerseScrubberVisible && !_isScrubbing) {
@@ -1529,6 +1864,10 @@ class _ChapterTextState extends State<ChapterText>
                               notification.dragDetails != null) {
                             _lastManualScrollTime = DateTime.now();
                           } else if (notification is ScrollEndNotification) {
+                            if (_hasBeenActiveOrScrolled &&
+                                !_hasPendingAnchorRestore) {
+                              _saveCurrentScrollAnchor();
+                            }
                             if (_isUserDragging || _isAutoScrollPaused) {
                               _isUserDragging = false;
                               _lastManualScrollTime = DateTime.now();
@@ -1683,65 +2022,81 @@ class _ChapterTextState extends State<ChapterText>
   }
 
   Widget _buildVerseScrubberWidget(List<int> sortedVerses) {
-    return ValueListenableBuilder<({bool canScroll, bool isVisible})>(
-      valueListenable: _scrubberStateNotifier,
-      builder: (context, scrubberState, _) {
-        if (widget.activePageIndexListenable != null &&
-            widget.pageIndex != null) {
-          return ValueListenableBuilder<int>(
-            valueListenable: widget.activePageIndexListenable!,
-            builder: (context, activeIndex, _) {
-              final isCurrentActivePage = activeIndex == widget.pageIndex;
-              return VerseScrubber(
-                verses: sortedVerses,
-                isActive: isCurrentActivePage,
-                isVisible: scrubberState.isVisible,
-                canScroll: scrubberState.canScroll,
-                isDistractionFree: widget.isDistractionFree,
-                onVerseSelected: (verse) {
-                  _scrollFromScrubber(verse);
-                  _hideVerseScrubber();
-                },
-                onDismiss: () {
-                  _hideVerseScrubber();
-                },
-                onInteractionStart: () {
-                  _isScrubbing = true;
-                  _verseScrubberTimer?.cancel();
-                },
-                onInteractionEnd: () {
-                  _isScrubbing = false;
-                  if (_isVerseScrubberVisible) {
-                    _showVerseScrubberWithTimeout();
-                  }
-                },
-              );
+    Widget buildForActiveTab() {
+      return ValueListenableBuilder<({bool canScroll, bool isVisible})>(
+        valueListenable: _scrubberStateNotifier,
+        builder: (context, scrubberState, _) {
+          if (widget.activePageIndexListenable != null &&
+              widget.pageIndex != null) {
+            return ValueListenableBuilder<int>(
+              valueListenable: widget.activePageIndexListenable!,
+              builder: (context, activeIndex, _) {
+                final isCurrentActivePage = activeIndex == widget.pageIndex;
+                return VerseScrubber(
+                  verses: sortedVerses,
+                  isActive: isCurrentActivePage,
+                  isVisible: scrubberState.isVisible,
+                  canScroll: scrubberState.canScroll,
+                  isDistractionFree: widget.isDistractionFree,
+                  onVerseSelected: (verse) {
+                    _scrollFromScrubber(verse);
+                    _hideVerseScrubber();
+                  },
+                  onDismiss: () {
+                    _hideVerseScrubber();
+                  },
+                  onInteractionStart: () {
+                    _isScrubbing = true;
+                    _verseScrubberTimer?.cancel();
+                  },
+                  onInteractionEnd: () {
+                    _isScrubbing = false;
+                    if (_isVerseScrubberVisible) {
+                      _showVerseScrubberWithTimeout();
+                    }
+                  },
+                );
+              },
+            );
+          }
+          return VerseScrubber(
+            verses: sortedVerses,
+            isVisible: scrubberState.isVisible,
+            canScroll: scrubberState.canScroll,
+            isDistractionFree: widget.isDistractionFree,
+            onVerseSelected: (verse) {
+              _scrollFromScrubber(verse);
+              _hideVerseScrubber();
+            },
+            onDismiss: () {
+              _hideVerseScrubber();
+            },
+            onInteractionStart: () {
+              _isScrubbing = true;
+              _verseScrubberTimer?.cancel();
+            },
+            onInteractionEnd: () {
+              _isScrubbing = false;
+              if (_isVerseScrubberVisible) {
+                _showVerseScrubberWithTimeout();
+              }
             },
           );
+        },
+      );
+    }
+
+    final tabActiveListenable = widget.isTabActiveListenable;
+    if (tabActiveListenable == null) {
+      return buildForActiveTab();
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: tabActiveListenable,
+      builder: (context, isTabActive, _) {
+        if (!isTabActive) {
+          return const SizedBox.shrink();
         }
-        return VerseScrubber(
-          verses: sortedVerses,
-          isVisible: scrubberState.isVisible,
-          canScroll: scrubberState.canScroll,
-          isDistractionFree: widget.isDistractionFree,
-          onVerseSelected: (verse) {
-            _scrollFromScrubber(verse);
-            _hideVerseScrubber();
-          },
-          onDismiss: () {
-            _hideVerseScrubber();
-          },
-          onInteractionStart: () {
-            _isScrubbing = true;
-            _verseScrubberTimer?.cancel();
-          },
-          onInteractionEnd: () {
-            _isScrubbing = false;
-            if (_isVerseScrubberVisible) {
-              _showVerseScrubberWithTimeout();
-            }
-          },
-        );
+        return buildForActiveTab();
       },
     );
   }

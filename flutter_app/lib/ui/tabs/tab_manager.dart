@@ -6,14 +6,50 @@ import 'package:flutter/foundation.dart';
 
 import 'bible_tab.dart';
 
+/// In-memory session scroll anchor for a Bible chapter.
+///
+/// Storing the top visible verse plus a fine pixel offset within that verse
+/// keeps scroll restoration resilient to font-size and orientation changes.
+class ChapterScrollAnchor {
+  const ChapterScrollAnchor({
+    required this.verse,
+    this.verseOffset = 0.0,
+  });
+
+  final int verse;
+  final double verseOffset;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChapterScrollAnchor &&
+          runtimeType == other.runtimeType &&
+          verse == other.verse &&
+          verseOffset == other.verseOffset;
+
+  @override
+  int get hashCode => Object.hash(verse, verseOffset);
+
+  @override
+  String toString() =>
+      'ChapterScrollAnchor(verse: $verse, verseOffset: $verseOffset)';
+}
+
 class TabManager extends ChangeNotifier {
   final _userSettings = getIt<UserSettings>();
+
+  static const int maxChapterScrollAnchorsPerTab = 50;
 
   final List<BibleTab> _tabs = [];
   String? _activeTabId;
   final List<String> _history = [];
   bool _isAddingTab = false;
   Future<void> _saveQueue = Future<void>.value();
+
+  // Session-only, never persisted to SharedPreferences.
+  final Map<String, Map<(int, int), ChapterScrollAnchor>>
+      _chapterScrollAnchors = {};
+  final Map<String, double> _playlistScrollOffsets = {};
 
   @visibleForTesting
   Future<void> flushPendingSaves() => _saveQueue;
@@ -42,6 +78,8 @@ class TabManager extends ChangeNotifier {
   Future<void> init() async {
     _tabs.clear();
     _history.clear();
+    _chapterScrollAnchors.clear();
+    _playlistScrollOffsets.clear();
     var droppedInvalid = false;
 
     final savedJsonList = _userSettings.savedTabsJson;
@@ -208,6 +246,7 @@ class TabManager extends ChangeNotifier {
     final isClosingActive = _activeTabId == tabId;
     _tabs.removeAt(index);
     _history.removeWhere((id) => id == tabId);
+    _clearTabScrollState(tabId);
 
     if (isClosingActive) {
       if (_history.isNotEmpty) {
@@ -238,6 +277,8 @@ class TabManager extends ChangeNotifier {
   void closeAllTabs() {
     _tabs.clear();
     _history.clear();
+    _chapterScrollAnchors.clear();
+    _playlistScrollOffsets.clear();
     _activeTabId = null;
     _isAddingTab = false;
     _saveToPrefs();
@@ -315,6 +356,7 @@ class TabManager extends ChangeNotifier {
       if (pid == null || !playlistTitlesById.containsKey(pid)) {
         _tabs.remove(tab);
         _history.removeWhere((id) => id == tab.id);
+        _clearTabScrollState(tab.id);
         removedTabIds.add(tab.id);
         changed = true;
       } else {
@@ -354,6 +396,66 @@ class TabManager extends ChangeNotifier {
       if (tab.id == tabId) return tab;
     }
     return null;
+  }
+
+  /// Returns the session-only scroll anchor for [bookId]:[chapter] in [tabId],
+  /// or `null` if none has been recorded.
+  ChapterScrollAnchor? getChapterScrollAnchor(
+    String tabId,
+    int bookId,
+    int chapter,
+  ) {
+    return _chapterScrollAnchors[tabId]?[(bookId, chapter)];
+  }
+
+  /// Records a session-only scroll anchor for [bookId]:[chapter] in [tabId].
+  ///
+  /// Does not persist to SharedPreferences and does not notify listeners.
+  void saveChapterScrollAnchor(
+    String tabId,
+    int bookId,
+    int chapter,
+    ChapterScrollAnchor anchor,
+  ) {
+    final tab = tabById(tabId);
+    if (tab == null || tab.isPlaylist) return;
+    final map = _chapterScrollAnchors.putIfAbsent(tabId, () => {});
+    final key = (bookId, chapter);
+    map.remove(key);
+    map[key] = anchor;
+    while (map.length > maxChapterScrollAnchorsPerTab) {
+      map.remove(map.keys.first);
+    }
+  }
+
+  /// Returns the session-only pixel scroll offset for playlist tab [tabId].
+  double? getPlaylistScrollOffset(String tabId) {
+    return _playlistScrollOffsets[tabId];
+  }
+
+  /// Records a session-only pixel scroll offset for playlist tab [tabId].
+  ///
+  /// Does not persist to SharedPreferences and does not notify listeners.
+  void savePlaylistScrollOffset(String tabId, double offset) {
+    final tab = tabById(tabId);
+    if (tab == null || !tab.isPlaylist) return;
+    _playlistScrollOffsets[tabId] = offset < 0.0 ? 0.0 : offset;
+  }
+
+  @visibleForTesting
+  int chapterScrollAnchorCountForTab(String tabId) {
+    return _chapterScrollAnchors[tabId]?.length ?? 0;
+  }
+
+  @visibleForTesting
+  bool hasAnyScrollStateForTab(String tabId) {
+    return _chapterScrollAnchors.containsKey(tabId) ||
+        _playlistScrollOffsets.containsKey(tabId);
+  }
+
+  void _clearTabScrollState(String tabId) {
+    _chapterScrollAnchors.remove(tabId);
+    _playlistScrollOffsets.remove(tabId);
   }
 
   void updateActiveChapter(

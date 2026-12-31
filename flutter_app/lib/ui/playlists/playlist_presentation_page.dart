@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:bsb/app_state.dart';
@@ -28,6 +29,9 @@ class PlaylistPresentationPage extends StatefulWidget {
   final String? playlistId;
   final AppState? appState;
   final bool embedded;
+  final bool isTabActive;
+  final double? initialScrollOffset;
+  final ValueChanged<double>? onScrollOffsetChanged;
   final VoidCallback? onToggleDistractionFree;
 
   const PlaylistPresentationPage({
@@ -36,6 +40,9 @@ class PlaylistPresentationPage extends StatefulWidget {
     this.playlistId,
     this.appState,
     this.embedded = false,
+    this.isTabActive = true,
+    this.initialScrollOffset,
+    this.onScrollOffsetChanged,
     this.onToggleDistractionFree,
   }) : assert(playlist != null || playlistId != null);
 
@@ -52,12 +59,26 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
 
   final Map<String, List<UsfmLine>> _passageCache = {};
   final _selectionController = ScriptureSelectionController();
+  final _scrollController = ScrollController();
+  Timer? _scrollRestoreTimer;
   bool _isLoading = true;
+  bool _needsScrollRestore = false;
+  double? _pendingScrollOffset;
+  double _lastSavedScrollOffset = 0.0;
+  bool _hasLoadedOrScrolled = false;
+  bool _playlistDirty = false;
+  bool _localizationDirty = false;
 
   @override
   void initState() {
     super.initState();
     _playlist = widget.playlist;
+    final initialOffset = widget.initialScrollOffset;
+    if (initialOffset != null && initialOffset > 0.5) {
+      _pendingScrollOffset = initialOffset;
+      _needsScrollRestore = true;
+      _lastSavedScrollOffset = initialOffset;
+    }
     _appState =
         widget.appState ??
         (getIt.isRegistered<AppState>() ? getIt<AppState>() : null);
@@ -70,8 +91,26 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
     _initPlaylist();
   }
 
+  void _prepareScrollRestoreForReload() {
+    if (!_needsScrollRestore && _hasLoadedOrScrolled) {
+      final offset = _scrollController.hasClients
+          ? _scrollController.offset.clamp(0.0, double.infinity)
+          : _lastSavedScrollOffset;
+      _lastSavedScrollOffset = offset;
+      if (offset > 0.5) {
+        _pendingScrollOffset = offset;
+        _needsScrollRestore = true;
+      }
+    }
+  }
+
   void _onLocalizationChanged() {
     if (!mounted) return;
+    if (!widget.isTabActive) {
+      _localizationDirty = true;
+      return;
+    }
+    _prepareScrollRestoreForReload();
     setState(() {
       _passageCache.clear();
       _isLoading = true;
@@ -100,11 +139,24 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
   }
 
   Future<void> _onPlaylistServiceChanged() async {
+    if (!mounted) return;
+    if (!widget.isTabActive) {
+      _playlistDirty = true;
+      return;
+    }
+    await _reloadFromPlaylistService();
+  }
+
+  Future<void> _reloadFromPlaylistService() async {
     final id = _playlist?.id ?? widget.playlistId ?? widget.playlist?.id;
     if (id != null && getIt.isRegistered<PlaylistService>()) {
       final updated = await getIt<PlaylistService>().getPlaylist(id);
       if (!mounted) return;
       if (updated == null) {
+        _scrollRestoreTimer?.cancel();
+        _scrollRestoreTimer = null;
+        _needsScrollRestore = false;
+        _pendingScrollOffset = null;
         setState(() {
           _playlist = null;
           _passageCache.clear();
@@ -112,6 +164,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
         });
         return;
       }
+      _prepareScrollRestoreForReload();
       setState(() {
         _playlist = updated;
         _passageCache.clear();
@@ -124,12 +177,114 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
   @override
   void didUpdateWidget(covariant PlaylistPresentationPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isTabActive && !widget.isTabActive) {
+      _saveScrollOffset();
+      _selectionController.clear();
+    } else if (!oldWidget.isTabActive && widget.isTabActive) {
+      if (_playlistDirty) {
+        _playlistDirty = false;
+        _localizationDirty = false;
+        unawaited(_reloadFromPlaylistService());
+      } else if (_localizationDirty) {
+        _localizationDirty = false;
+        _prepareScrollRestoreForReload();
+        setState(() {
+          _passageCache.clear();
+          _isLoading = true;
+        });
+        unawaited(_loadPassages());
+      }
+    }
     if (widget.playlist != oldWidget.playlist ||
         widget.playlistId != oldWidget.playlistId) {
+      _scrollRestoreTimer?.cancel();
+      _scrollRestoreTimer = null;
+      _playlistDirty = false;
+      _localizationDirty = false;
+      _hasLoadedOrScrolled = false;
       _passageCache.clear();
       _isLoading = true;
+      final initialOffset = widget.initialScrollOffset;
+      if (initialOffset != null && initialOffset > 0.5) {
+        _pendingScrollOffset = initialOffset;
+        _needsScrollRestore = true;
+        _lastSavedScrollOffset = initialOffset;
+      } else {
+        _pendingScrollOffset = null;
+        _needsScrollRestore = false;
+        _lastSavedScrollOffset = 0.0;
+      }
       _initPlaylist();
     }
+  }
+
+  void _saveScrollOffset() {
+    if (_needsScrollRestore) return;
+    if (_scrollController.hasClients) {
+      _lastSavedScrollOffset = _scrollController.offset.clamp(
+        0.0,
+        double.infinity,
+      );
+      _hasLoadedOrScrolled = true;
+    }
+    if (_hasLoadedOrScrolled) {
+      widget.onScrollOffsetChanged?.call(_lastSavedScrollOffset);
+    }
+  }
+
+  void _scheduleScrollRestore([
+    int attempt = 0,
+    double previousMaxScroll = -1.0,
+  ]) {
+    final targetOffset = _pendingScrollOffset;
+    if (!_needsScrollRestore || targetOffset == null) return;
+    _scrollRestoreTimer?.cancel();
+    _scrollRestoreTimer = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_needsScrollRestore) return;
+      if (!_scrollController.hasClients ||
+          !_scrollController.position.hasContentDimensions) {
+        if (attempt < 15) {
+          _scrollRestoreTimer = Timer(const Duration(milliseconds: 50), () {
+            _scrollRestoreTimer = null;
+            if (mounted && _needsScrollRestore) {
+              _scheduleScrollRestore(attempt + 1, previousMaxScroll);
+            }
+          });
+        } else {
+          _needsScrollRestore = false;
+          _pendingScrollOffset = null;
+        }
+        return;
+      }
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      if (targetOffset > 50.0 && maxScroll <= 0.0 && attempt < 15) {
+        _scrollRestoreTimer = Timer(const Duration(milliseconds: 50), () {
+          _scrollRestoreTimer = null;
+          if (mounted && _needsScrollRestore) {
+            _scheduleScrollRestore(attempt + 1, maxScroll);
+          }
+        });
+        return;
+      }
+      _scrollController.jumpTo(targetOffset.clamp(0.0, maxScroll));
+      final reachedTarget =
+          (_scrollController.offset - targetOffset).abs() <= 2.0;
+      final maxScrollGrew = maxScroll > previousMaxScroll + 1.0;
+      if (!reachedTarget && attempt < 15 && (attempt == 0 || maxScrollGrew)) {
+        _scrollRestoreTimer = Timer(const Duration(milliseconds: 50), () {
+          _scrollRestoreTimer = null;
+          if (mounted && _needsScrollRestore) {
+            _scheduleScrollRestore(attempt + 1, maxScroll);
+          }
+        });
+        return;
+      }
+      _lastSavedScrollOffset = _scrollController.offset;
+      _hasLoadedOrScrolled = true;
+      _needsScrollRestore = false;
+      _pendingScrollOffset = null;
+    });
   }
 
   double _maxTopInset = 0.0;
@@ -145,6 +300,14 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
 
   @override
   void dispose() {
+    if (_hasLoadedOrScrolled && !_needsScrollRestore) {
+      final offset = _scrollController.hasClients
+          ? _scrollController.offset.clamp(0.0, double.infinity)
+          : _lastSavedScrollOffset;
+      widget.onScrollOffsetChanged?.call(offset);
+    }
+    _scrollRestoreTimer?.cancel();
+    _scrollRestoreTimer = null;
     if (getIt.isRegistered<PlaylistService>()) {
       getIt<PlaylistService>().changeNotifier.removeListener(
         _onPlaylistServiceChanged,
@@ -154,6 +317,7 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       _onLocalizationChanged,
     );
     _selectionController.dispose();
+    _scrollController.dispose();
     if (!widget.embedded && _isDistractionFree) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -181,7 +345,13 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
       }
     }
     if (mounted) {
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+        _hasLoadedOrScrolled = true;
+      });
+      if (_needsScrollRestore) {
+        _scheduleScrollRestore();
+      }
     }
   }
 
@@ -284,29 +454,44 @@ class _PlaylistPresentationPageState extends State<PlaylistPresentationPage> {
                 style: theme.textTheme.bodyMedium,
               ),
             )
-          : ListView.separated(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: topPadding,
-                bottom: 40,
-              ),
-              itemCount: items.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 32),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                if (item.isReference) {
-                  return _buildPassageView(
-                    context: context,
-                    item: item,
-                    textSize: currentTextSize,
-                    isRed: isRed,
-                    addedWordsInItalics: addedWordsInItalics,
-                  );
-                } else {
-                  return _buildNoteView(context, item, currentTextSize);
+          : NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification &&
+                    notification.dragDetails != null) {
+                  _scrollRestoreTimer?.cancel();
+                  _needsScrollRestore = false;
+                  _pendingScrollOffset = null;
+                  _hasLoadedOrScrolled = true;
+                } else if (notification is ScrollEndNotification) {
+                  _saveScrollOffset();
                 }
+                return false;
               },
+              child: ListView.separated(
+                controller: _scrollController,
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: topPadding,
+                  bottom: 40,
+                ),
+                itemCount: items.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 32),
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  if (item.isReference) {
+                    return _buildPassageView(
+                      context: context,
+                      item: item,
+                      textSize: currentTextSize,
+                      isRed: isRed,
+                      addedWordsInItalics: addedWordsInItalics,
+                    );
+                  } else {
+                    return _buildNoteView(context, item, currentTextSize);
+                  }
+                },
+              ),
             );
     }
 
