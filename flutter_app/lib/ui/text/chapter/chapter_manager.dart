@@ -6,6 +6,7 @@ import 'package:bsb/infrastructure/extrabiblical_texts.dart';
 import 'package:bsb/infrastructure/reference.dart';
 import 'package:bsb/infrastructure/service_locator.dart';
 import 'package:bsb/infrastructure/source_texts.dart';
+import 'package:bsb/infrastructure/usfm_line_utils.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:scripture/scripture.dart';
@@ -272,7 +273,7 @@ class ChapterManager {
     final reference = Reference.tryParse(keyword);
     if (reference != null) {
       final lines = await _dbHelper.getRange(reference);
-      return lines.where((line) => line.format != ParagraphFormat.r).toList();
+      return normalizeLinesWithoutHeadings(lines);
     }
 
     if (sourceTexts.containsKey(keyword)) {

@@ -1,4 +1,5 @@
 import 'package:bsb/infrastructure/reference.dart';
+import 'package:bsb/infrastructure/usfm_line_utils.dart';
 import 'package:scripture/usfm_core.dart';
 
 /// Information about a single biblical word in a passage, including its packed word ID.
@@ -34,7 +35,7 @@ final _wordStartAfterFootnoteRegex = RegExp(r'[a-zA-Z\\]');
 /// lines so footnote markers are omitted and punctuation adjacent to footnotes
 /// attaches cleanly to the preceding word.
 List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
-  return lines
+  final stripped = lines
       .where((line) => line.format != ParagraphFormat.r)
       .map((line) {
         final strippedText = line.text.replaceAllMapped(_footnoteStripRegex, (
@@ -57,6 +58,7 @@ List<UsfmLine> stripFootnotesFromLines(List<UsfmLine> lines) {
             line.format == ParagraphFormat.b || line.text.trim().isNotEmpty,
       )
       .toList();
+  return normalizeLinesWithoutHeadings(stripped);
 }
 
 /// Result of preparing a playlist passage for rendering in `UsfmWidget`,

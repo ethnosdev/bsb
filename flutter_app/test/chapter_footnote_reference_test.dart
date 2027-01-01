@@ -333,6 +333,70 @@ void main() {
         manager.dispose();
       },
     );
+
+    test(
+      'lookupFootnoteDetails replaces hidden section headings between paragraphs with blank-line breaks',
+      () async {
+        fakeDb.returnLines = [
+          UsfmLine(
+            bookChapterVerse: 3025000,
+            text: 'Leading Heading',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'But the open pastureland around their cities may not be sold.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'Redemption of the Poor',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025035,
+            text: 'Now if your countryman becomes destitute...',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025038,
+            text: 'Redemption of Bondmen',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025038,
+            text: 'Exodus 21:1–11',
+            format: ParagraphFormat.r,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025039,
+            text: 'If a countryman among you becomes destitute...',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025039,
+            text: 'Trailing Heading',
+            format: ParagraphFormat.s1,
+          ),
+        ];
+
+        final manager = ChapterManager();
+        final lines = await manager.lookupFootnoteDetails('Leviticus 25:34–39');
+
+        expect(lines, isNotNull);
+        expect(
+          lines!.map((l) => l.format).toList(),
+          equals([
+            ParagraphFormat.p,
+            ParagraphFormat.b,
+            ParagraphFormat.p,
+            ParagraphFormat.b,
+            ParagraphFormat.p,
+          ]),
+        );
+        manager.dispose();
+      },
+    );
   });
 
   group('formatFootnote with chapter references', () {
@@ -755,6 +819,105 @@ void main() {
           matching: find.byType(FootnoteWidget),
         );
         expect(dialogFootnotes, findsNWidgets(2));
+      },
+    );
+
+    testWidgets(
+      'Footnote reference popup preserves vertical spacing where hidden section headings separated paragraphs',
+      (tester) async {
+        fakeDb.chapterLines = [
+          UsfmLine(
+            bookChapterVerse: 8003009,
+            text:
+                r'Spread the corner of your garment over me, for you are a kinsman-redeemer.\f + \fr 3:9 \ft See \ref Leviticus 25:25–55|LEV 25:25-55\ref*.\f*',
+            format: ParagraphFormat.p,
+          ),
+        ];
+        fakeDb.returnLines = [
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'First paragraph before heading.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'Redemption of the Poor',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025035,
+            text: 'Second paragraph after first heading.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025038,
+            text: 'Redemption of Bondmen',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025039,
+            text: 'Third paragraph after second heading.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025041,
+            text: '',
+            format: ParagraphFormat.b,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025042,
+            text: 'Fourth paragraph after explicit break.',
+            format: ParagraphFormat.p,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: ChapterText(bookId: 8, chapter: 3)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(FootnoteWidget));
+        await tester.pumpAndSettle();
+
+        final selectableWidget = tester.widget<SelectableText>(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(SelectableText),
+          ),
+        );
+        TextSpan? refSpan;
+        selectableWidget.textSpan!.visitChildren((span) {
+          if (span is TextSpan && span.text == 'Leviticus 25:25–55') {
+            refSpan = span;
+            return false;
+          }
+          return true;
+        });
+        expect(refSpan, isNotNull);
+        (refSpan!.recognizer as TapGestureRecognizer).onTap!();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(Dialog), findsOneWidget);
+        final passageWidget = tester.widget<PassageWidget>(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(PassageWidget),
+          ),
+        );
+
+        // 4 paragraphs separated by 3 vertical 16px spacers (no adjacent paragraphs without spacing)
+        expect(passageWidget.children.length, equals(7));
+        for (var i = 0; i < passageWidget.children.length; i++) {
+          if (i.isEven) {
+            expect(passageWidget.children[i], isA<ParagraphWidget>());
+          } else {
+            final spacer = passageWidget.children[i];
+            expect(spacer, isA<SizedBox>());
+            expect((spacer as SizedBox).height, equals(16.0));
+          }
+        }
       },
     );
   });

@@ -498,5 +498,49 @@ void main() {
         );
       },
     );
+
+    test(
+      'stripFootnotesFromLines converts hidden headings between paragraphs to ParagraphFormat.b',
+      () {
+        final lines = [
+          UsfmLine(
+            bookChapterVerse: 3025000,
+            text: 'Leading Heading',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'Before heading.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025034,
+            text: 'Redemption of the Poor',
+            format: ParagraphFormat.s1,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025035,
+            text: 'After heading.',
+            format: ParagraphFormat.p,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025035,
+            text: '',
+            format: ParagraphFormat.b,
+          ),
+          UsfmLine(
+            bookChapterVerse: 3025035,
+            text: 'Trailing Heading',
+            format: ParagraphFormat.s1,
+          ),
+        ];
+
+        final stripped = stripFootnotesFromLines(lines);
+        expect(
+          stripped.map((l) => l.format).toList(),
+          equals([ParagraphFormat.p, ParagraphFormat.b, ParagraphFormat.p]),
+        );
+      },
+    );
   });
 }

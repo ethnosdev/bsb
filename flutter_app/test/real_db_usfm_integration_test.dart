@@ -15,7 +15,9 @@ import 'package:database_builder/database_builder.dart';
 import 'package:bsb/ui/playlists/playlist_presentation_page.dart';
 import 'package:bsb/ui/settings/user_settings.dart';
 import 'package:bsb/ui/tabs/tab_manager.dart';
+import 'package:bsb/ui/text/chapter/chapter_manager.dart';
 import 'package:bsb/ui/text/chapter/chapter_text.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scripture/scripture.dart';
@@ -611,5 +613,93 @@ void main() {
       );
       expect(lampHeading.verse, equals(1));
     });
+
+    testWidgets(
+      'Ruth 3:9 second footnote popup for Leviticus 25:25-55 spaces every paragraph',
+      (tester) async {
+        // Verify normalized lines directly from ChapterManager against real DB
+        final manager = ChapterManager();
+        final details = await tester.runAsync(
+          () => manager.lookupFootnoteDetails('Leviticus 25:25–55'),
+        );
+        manager.dispose();
+        expect(details, isNotNull);
+        expect(
+          details!.where((l) => l.format == ParagraphFormat.b).length,
+          equals(9),
+        );
+        expect(
+          details.any((l) => !l.format.isBiblicalText),
+          isFalse,
+        );
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: ChapterText(bookId: 8, chapter: 3)),
+          ),
+        );
+        await pumpUntilWordsLoaded(tester);
+
+        // Tap the second footnote in Ruth 3:9 (links to Leviticus 25:25–55)
+        final levFootnoteFinder = find.byWidgetPredicate(
+          (w) =>
+              w is FootnoteWidget && w.text.contains('Leviticus 25:25–55'),
+        );
+        expect(levFootnoteFinder, findsOneWidget);
+        await tester.ensureVisible(levFootnoteFinder);
+        await tester.pump();
+        await tester.tap(levFootnoteFinder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final selectableWidget = tester.widget<SelectableText>(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(SelectableText),
+          ),
+        );
+        TextSpan? levSpan;
+        selectableWidget.textSpan!.visitChildren((span) {
+          if (span is TextSpan && span.text == 'Leviticus 25:25–55') {
+            levSpan = span;
+            return false;
+          }
+          return true;
+        });
+        expect(levSpan, isNotNull);
+        (levSpan!.recognizer as TapGestureRecognizer).onTap!();
+
+        for (int i = 0; i < 40; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (find.byType(Dialog).evaluate().isNotEmpty) {
+            await tester.pump(const Duration(milliseconds: 300));
+            break;
+          }
+        }
+
+        expect(find.byType(Dialog), findsOneWidget);
+        final passageWidget = tester.widget<PassageWidget>(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(PassageWidget),
+          ),
+        );
+
+        // Leviticus 25:25-55 has 10 paragraphs -> 10 ParagraphWidgets alternating with 9 SizedBox(height: 16.0)
+        expect(passageWidget.children.length, equals(19));
+        for (var i = 0; i < passageWidget.children.length; i++) {
+          if (i.isEven) {
+            expect(passageWidget.children[i], isA<ParagraphWidget>());
+          } else {
+            final spacer = passageWidget.children[i];
+            expect(spacer, isA<SizedBox>());
+            expect((spacer as SizedBox).height, equals(16.0));
+          }
+        }
+      },
+    );
   });
 }

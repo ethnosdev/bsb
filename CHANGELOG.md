@@ -3,6 +3,7 @@
 - Fix bug where scroll position is lost when switching tabs.
 - Optionally show Bible highlights and note markers in playlists.
 - Add a full-screen playlist note editor.
+- Fix missing paragraph spacing in footnote links.
 
 ## 2.11.0 - 2026.12.22
 
