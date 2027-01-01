@@ -1,4 +1,4 @@
-## 2.12.0 - Unpublished
+## 2.12.0 - 2027.01.01
 
 - Fix bug where scroll position is lost when switching tabs.
 - Optionally show Bible highlights and note markers in playlists.
